@@ -1,0 +1,262 @@
+{
+ "name": "Switch console icon, front with joy-cons (simplified; measured from New folder/Nintendo-Switch-wJoyCons-BlRd-Standing-FL.png; drawn in code)",
+ "media": "console-switch",
+ "size_mm": [
+  239,
+  102
+ ],
+ "px_per_mm": 3,
+ "colour": "#2b2b30",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.08,
+  "dark": 0.86,
+  "darker": 0.7,
+  "gradient": 0,
+  "bevel_inset": 0.4,
+  "bevel_light": 0.8,
+  "bevel_dark": 1.2
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 14
+  },
+  "tr": {
+   "type": "round",
+   "r": 14
+  },
+  "bl": {
+   "type": "round",
+   "r": 14
+  },
+  "br": {
+   "type": "round",
+   "r": 14
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    0,
+    0,
+    52,
+    102
+   ],
+   "r": 14,
+   "colour": "#2fb7e8",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    187,
+    0,
+    52,
+    102
+   ],
+   "r": 14,
+   "colour": "#f2514c",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    38,
+    0,
+    163,
+    102
+   ],
+   "r": 0,
+   "colour": "#2b2b30",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    44,
+    6,
+    151,
+    90
+   ],
+   "r": 3,
+   "colour": "#1c1c20",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    50,
+    11,
+    139,
+    80
+   ],
+   "r": 1,
+   "colour": "#3d3d44",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    11,
+    18,
+    16,
+    16
+   ],
+   "r": 8,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    14,
+    21,
+    10,
+    10
+   ],
+   "r": 5,
+   "colour": "#3a3a40",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    15.8,
+    50.3,
+    6.4,
+    6.4
+   ],
+   "r": 3.2,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    22.3,
+    56.8,
+    6.4,
+    6.4
+   ],
+   "r": 3.2,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    15.8,
+    63.3,
+    6.4,
+    6.4
+   ],
+   "r": 3.2,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    9.3,
+    56.8,
+    6.4,
+    6.4
+   ],
+   "r": 3.2,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    216.8,
+    16.3,
+    6.4,
+    6.4
+   ],
+   "r": 3.2,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    223.3,
+    22.8,
+    6.4,
+    6.4
+   ],
+   "r": 3.2,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    216.8,
+    29.3,
+    6.4,
+    6.4
+   ],
+   "r": 3.2,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    210.3,
+    22.8,
+    6.4,
+    6.4
+   ],
+   "r": 3.2,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    212,
+    58,
+    16,
+    16
+   ],
+   "r": 8,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    215,
+    61,
+    10,
+    10
+   ],
+   "r": 5,
+   "colour": "#3a3a40",
+   "depth": 0
+  }
+ ],
+ "wording": [],
+ "mode": "rect"
+}

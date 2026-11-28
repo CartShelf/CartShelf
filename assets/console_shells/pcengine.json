@@ -1,0 +1,137 @@
+{
+ "name": "PC Engine console icon, from above (measured from Console Images/processed-2026-11-22/pcengine.png; drawn in code)",
+ "media": "console-pcengine",
+ "size_mm": [
+  140,
+  140
+ ],
+ "px_per_mm": 2,
+ "colour": "#ecebe6",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.15,
+  "dark": 0.82,
+  "darker": 0.66,
+  "gradient": 0,
+  "bevel_inset": 0.5,
+  "bevel_light": 1.0,
+  "bevel_dark": 1.5
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 6
+  },
+  "tr": {
+   "type": "round",
+   "r": 6
+  },
+  "bl": {
+   "type": "round",
+   "r": 6
+  },
+  "br": {
+   "type": "round",
+   "r": 6
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    25,
+    38,
+    90,
+    9
+   ],
+   "r": 2,
+   "colour": "#202022",
+   "depth": 0
+  },
+  {
+   "type": "line",
+   "x0": 20,
+   "y0": 98,
+   "x1": 120,
+   "y1": 98,
+   "width": 1.0
+  },
+  {
+   "type": "line",
+   "x0": 20,
+   "y0": 104,
+   "x1": 120,
+   "y1": 104,
+   "width": 1.0
+  },
+  {
+   "type": "line",
+   "x0": 20,
+   "y0": 110,
+   "x1": 120,
+   "y1": 110,
+   "width": 1.0
+  },
+  {
+   "type": "line",
+   "x0": 20,
+   "y0": 116,
+   "x1": 120,
+   "y1": 116,
+   "width": 1.0
+  },
+  {
+   "type": "window",
+   "rect": [
+    8,
+    112,
+    16,
+    22
+   ],
+   "r": 2,
+   "colour": "#2c9a5a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    124,
+    124,
+    8,
+    8
+   ],
+   "r": 4,
+   "colour": "#3a3a3e",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 88,
+   "y": 22,
+   "size": 8,
+   "colour": "#e0402a",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ],
+ "mode": "rect"
+}

@@ -1,0 +1,161 @@
+{
+ "name": "Dreamcast console icon, from above (measured from Console Images/processed-2026-11-22/dreamcast.png; drawn in code)",
+ "media": "console-dreamcast",
+ "size_mm": [
+  190,
+  195
+ ],
+ "px_per_mm": 2,
+ "colour": "#e9e8e4",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.15,
+  "dark": 0.82,
+  "darker": 0.66,
+  "gradient": 0,
+  "bevel_inset": 0.5,
+  "bevel_light": 1.0,
+  "bevel_dark": 1.5
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 16
+  },
+  "tr": {
+   "type": "round",
+   "r": 16
+  },
+  "bl": {
+   "type": "round",
+   "r": 16
+  },
+  "br": {
+   "type": "round",
+   "r": 16
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    27,
+    14,
+    136,
+    136
+   ],
+   "r": 68,
+   "colour": "#f3f2ef",
+   "depth": 0
+  },
+  {
+   "type": "ring",
+   "x": 95,
+   "y": 82,
+   "r": 68,
+   "colour": "#cdccc8",
+   "width": 1.4
+  },
+  {
+   "type": "window",
+   "rect": [
+    31,
+    143,
+    14,
+    14
+   ],
+   "r": 7,
+   "colour": "#c4c3bf",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    145,
+    143,
+    14,
+    14
+   ],
+   "r": 7,
+   "colour": "#c4c3bf",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    22,
+    176,
+    26,
+    11
+   ],
+   "r": 2,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    62,
+    176,
+    26,
+    11
+   ],
+   "r": 2,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    102,
+    176,
+    26,
+    11
+   ],
+   "r": 2,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    142,
+    176,
+    26,
+    11
+   ],
+   "r": 2,
+   "colour": "#2a2a2e",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 95,
+   "y": 158,
+   "size": 8.5,
+   "colour": "#b2b1ad",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ],
+ "mode": "rect"
+}

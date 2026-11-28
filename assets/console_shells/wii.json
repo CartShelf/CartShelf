@@ -1,0 +1,141 @@
+{
+ "name": "Wii console icon, standing, front view (simplified; measured from New folder/Wii-Console.png; drawn in code)",
+ "media": "console-wii",
+ "size_mm": [
+  44,
+  157
+ ],
+ "px_per_mm": 4,
+ "colour": "#ececef",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.08,
+  "dark": 0.86,
+  "darker": 0.7,
+  "gradient": 0,
+  "bevel_inset": 0.4,
+  "bevel_light": 0.8,
+  "bevel_dark": 1.2
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 4
+  },
+  "tr": {
+   "type": "round",
+   "r": 4
+  },
+  "bl": {
+   "type": "round",
+   "r": 4
+  },
+  "br": {
+   "type": "round",
+   "r": 4
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    19.5,
+    18,
+    5,
+    112
+   ],
+   "r": 2.5,
+   "colour": "#1a1a1e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    18.5,
+    17,
+    7,
+    114
+   ],
+   "r": 3.5,
+   "colour": "#8fd3ff",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    19.5,
+    18,
+    5,
+    112
+   ],
+   "r": 2.5,
+   "colour": "#1a1a1e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    8,
+    138,
+    12,
+    6
+   ],
+   "r": 2,
+   "colour": "#d4d4d8",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    24,
+    138,
+    12,
+    6
+   ],
+   "r": 2,
+   "colour": "#d4d4d8",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    20.8,
+    8.8,
+    2.4,
+    2.4
+   ],
+   "r": 1.2,
+   "colour": "#3fb3ff",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 22,
+   "y": 151,
+   "size": 3.4,
+   "colour": "#a9a9b0",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ],
+ "mode": "rect"
+}

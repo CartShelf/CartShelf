@@ -1,0 +1,150 @@
+{
+ "name": "PC Engine CD console icon, from above: PC Engine docked beside the CD unit (drawn in code)",
+ "media": "console-pcenginecd",
+ "size_mm": [
+  280,
+  140
+ ],
+ "px_per_mm": 2,
+ "colour": "#ecebe6",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.15,
+  "dark": 0.82,
+  "darker": 0.66,
+  "gradient": 0,
+  "bevel_inset": 0.5,
+  "bevel_light": 1.0,
+  "bevel_dark": 1.5
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 6
+  },
+  "tr": {
+   "type": "round",
+   "r": 6
+  },
+  "bl": {
+   "type": "round",
+   "r": 6
+  },
+  "br": {
+   "type": "round",
+   "r": 6
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    25,
+    38,
+    90,
+    9
+   ],
+   "r": 2,
+   "colour": "#202022",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    8,
+    112,
+    16,
+    22
+   ],
+   "r": 2,
+   "colour": "#2c9a5a",
+   "depth": 0
+  },
+  {
+   "type": "line",
+   "x0": 142,
+   "y0": 4,
+   "x1": 142,
+   "y1": 136,
+   "width": 1.0
+  },
+  {
+   "type": "window",
+   "rect": [
+    160,
+    18,
+    104,
+    104
+   ],
+   "r": 52,
+   "colour": "#f2f1ec",
+   "depth": 0
+  },
+  {
+   "type": "ring",
+   "x": 212,
+   "y": 70,
+   "r": 52,
+   "colour": "#c9c8c2",
+   "width": 1.4
+  },
+  {
+   "type": "ring",
+   "x": 212,
+   "y": 70,
+   "r": 14,
+   "colour": "#c9c8c2",
+   "width": 1.0
+  },
+  {
+   "type": "window",
+   "rect": [
+    257,
+    123,
+    10,
+    10
+   ],
+   "r": 5,
+   "colour": "#3a3a3e",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 70,
+   "y": 22,
+   "size": 8,
+   "colour": "#e0402a",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  },
+  {
+   "text": "CD-ROM",
+   "x": 212,
+   "y": 132,
+   "size": 6,
+   "colour": "#a8a7a2",
+   "font": "plain",
+   "bold": true
+  }
+ ],
+ "mode": "rect"
+}

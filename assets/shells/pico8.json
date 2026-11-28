@@ -1,0 +1,103 @@
+{
+ "name": "PICO-8 (measured from the owner's cart picture, New folder/Pico8_cartridge.png; 1 px = 0.25 mm)",
+ "media": "pico8",
+ "size_mm": [
+  40,
+  51.25
+ ],
+ "px_per_mm": 8,
+ "colour": "#646464",
+ "style": "flat",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.14,
+  "dark": 0.8,
+  "darker": 0.62,
+  "gradient": 0,
+  "bevel_inset": 0.125,
+  "bevel_light": 0.25,
+  "bevel_dark": 0.375
+ },
+ "outline": {
+  "width": 0.25,
+  "k": 0.05
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 0.75
+  },
+  "tr": {
+   "type": "round",
+   "r": 0.75
+  },
+  "bl": {
+   "type": "round",
+   "r": 0.75
+  },
+  "br": {
+   "type": "cut",
+   "size": 2.5
+  }
+ },
+ "side_steps": [],
+ "grips": [],
+ "panels": [],
+ "recess": {
+  "rect": [
+   3.75,
+   5.75,
+   32.5,
+   32.5
+  ],
+  "r": 0,
+  "depth": 0
+ },
+ "label": {
+  "rect": [
+   4.0,
+   6.0,
+   32.0,
+   32.0
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    3.75,
+    5.75,
+    32.5,
+    32.5
+   ],
+   "r": 0,
+   "colour": "#000408",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    3.75,
+    40.75,
+    32.75,
+    8.0
+   ],
+   "r": 0,
+   "colour": "#343434",
+   "depth": 0
+  }
+ ],
+ "slot": "the black-framed square screen",
+ "mode": "rect",
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 3.75,
+   "y": 2.95,
+   "size": 2.25,
+   "colour": "#f2f0ea",
+   "font": "pixel",
+   "align": "left"
+  }
+ ]
+}

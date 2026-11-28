@@ -1,0 +1,137 @@
+{
+ "name": "Moonlight 'stream stick' cart (owner picked shape A via the manager; geometry from the Moonlight session's mock cart_a; drawn in code, no logos, no wording)",
+ "media": "stream",
+ "size_mm": [
+  62.0,
+  100.0
+ ],
+ "px_per_mm": 4,
+ "colour": "#3a3e4a",
+ "style": "flat",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.1,
+  "dark": 0.85,
+  "darker": 0.7,
+  "gradient": 123,
+  "bevel_inset": 0.2,
+  "bevel_light": 0.4,
+  "bevel_dark": 0.6
+ },
+ "outline": {
+  "width": 0.77,
+  "k": 0.24
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 12.4
+  },
+  "tr": {
+   "type": "round",
+   "r": 12.4
+  },
+  "bl": {
+   "type": "round",
+   "r": 3.85
+  },
+  "br": {
+   "type": "round",
+   "r": 3.85
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   8.68,
+   34.0,
+   44.64,
+   52.0
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    7.53,
+    32.85,
+    46.95,
+    54.31
+   ],
+   "r": 2.31,
+   "colour": "#101218",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    3.72,
+    30.0,
+    1.54,
+    60.0
+   ],
+   "r": 0.77,
+   "colour": "#46c8e6",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    56.74,
+    30.0,
+    1.54,
+    60.0
+   ],
+   "r": 0.77,
+   "colour": "#46c8e6",
+   "depth": 0
+  },
+  {
+   "type": "arc",
+   "x": 31.0,
+   "y": 20.0,
+   "r": 5.79,
+   "start": 0.8,
+   "stop": 2.34,
+   "width": 1.54,
+   "colour": "#46c8e6"
+  },
+  {
+   "type": "arc",
+   "x": 31.0,
+   "y": 20.0,
+   "r": 11.57,
+   "start": 0.8,
+   "stop": 2.34,
+   "width": 1.54,
+   "colour": "#46c8e6"
+  },
+  {
+   "type": "arc",
+   "x": 31.0,
+   "y": 20.0,
+   "r": 17.36,
+   "start": 0.8,
+   "stop": 2.34,
+   "width": 1.54,
+   "colour": "#46c8e6"
+  },
+  {
+   "type": "window",
+   "rect": [
+    29.46,
+    18.46,
+    3.08,
+    3.08
+   ],
+   "r": 1.54,
+   "colour": "#46c8e6",
+   "depth": 0
+  }
+ ],
+ "wording": [],
+ "slot": "the label window in the lower middle",
+ "mode": "rect"
+}

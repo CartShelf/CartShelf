@@ -1,0 +1,157 @@
+{
+ "name": "NES (measured from the owner's cart photo, New folder/NES_Cartidge.jpg)",
+ "media": "nes",
+ "size_mm": [
+  120,
+  134.4
+ ],
+ "px_per_mm": 4,
+ "colour": "#7d737c",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.14,
+  "dark": 0.8,
+  "darker": 0.62,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.5,
+  "bevel_dark": 0.75
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 0.75
+  },
+  "tr": {
+   "type": "round",
+   "r": 0.75
+  },
+  "bl": {
+   "type": "round",
+   "r": 1.5
+  },
+  "br": {
+   "type": "round",
+   "r": 1.5
+  }
+ },
+ "side_steps": [
+  {
+   "y": 109.6,
+   "inset": 6.3,
+   "r": 0.6
+  }
+ ],
+ "grips": [
+  {
+   "x0": 19.6,
+   "x1": 45.0,
+   "width": 0.5,
+   "lip": 0.35,
+   "ys": [
+    2.6,
+    7.59,
+    12.58,
+    17.57,
+    22.56,
+    27.55,
+    32.54,
+    37.53,
+    42.52,
+    47.51,
+    52.5,
+    57.49,
+    62.48,
+    67.47,
+    72.46,
+    77.45,
+    82.44,
+    87.43,
+    92.42,
+    97.41,
+    102.4,
+    107.39,
+    112.38,
+    117.37
+   ]
+  }
+ ],
+ "panels": [],
+ "recess": {
+  "rect": [
+   48.44,
+   0.87,
+   54.98,
+   89.89
+  ],
+  "r": 0.4,
+  "depth": 0.5
+ },
+ "label": {
+  "rect": [
+   51.05,
+   8.73,
+   49.75,
+   79.42
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    48.44,
+    0.87,
+    54.98,
+    89.89
+   ],
+   "r": 0.4,
+   "colour": "#1e1c1f",
+   "depth": 0
+  },
+  {
+   "type": "line",
+   "x0": 19.2,
+   "y0": 0.6,
+   "x1": 19.2,
+   "y1": 121.0,
+   "width": 0.5
+  },
+  {
+   "type": "line",
+   "x0": 45.4,
+   "y0": 0.6,
+   "x1": 45.4,
+   "y1": 121.0,
+   "width": 0.5
+  },
+  {
+   "type": "arrow",
+   "x": 59.6,
+   "y": 99.2,
+   "w": 10.0,
+   "h": 8.6,
+   "dir": "down",
+   "width": 0.5,
+   "filled": true
+  }
+ ],
+ "slot": "the sunken label recess",
+ "mode": "rect",
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 75.8,
+   "y": 94.9,
+   "size": 4.0,
+   "colour": "#5f5760",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ]
+}

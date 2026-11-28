@@ -1,0 +1,213 @@
+{
+ "name": "PSP console icon (measured from Console Images/processed-2026-11-22/psp.png; drawn in code)",
+ "media": "console-psp",
+ "size_mm": [
+  170,
+  74
+ ],
+ "px_per_mm": 2,
+ "colour": "#c8c9ce",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.15,
+  "dark": 0.82,
+  "darker": 0.66,
+  "gradient": 0,
+  "bevel_inset": 0.5,
+  "bevel_light": 1.0,
+  "bevel_dark": 1.5
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 30
+  },
+  "tr": {
+   "type": "round",
+   "r": 30
+  },
+  "bl": {
+   "type": "round",
+   "r": 30
+  },
+  "br": {
+   "type": "round",
+   "r": 30
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    38,
+    9,
+    94,
+    55
+   ],
+   "r": 3,
+   "colour": "#121214",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    11.0,
+    25.25,
+    16,
+    5.5
+   ],
+   "r": 0.8,
+   "colour": "#a9aab0",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    16.25,
+    20.0,
+    5.5,
+    16
+   ],
+   "r": 0.8,
+   "colour": "#a9aab0",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    14.5,
+    45.5,
+    9.0,
+    9.0
+   ],
+   "r": 4.5,
+   "colour": "#8e9096",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    148.4,
+    17.4,
+    7.2,
+    7.2
+   ],
+   "r": 3.6,
+   "colour": "#a9aab0",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    156.4,
+    25.4,
+    7.2,
+    7.2
+   ],
+   "r": 3.6,
+   "colour": "#a9aab0",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    148.4,
+    33.4,
+    7.2,
+    7.2
+   ],
+   "r": 3.6,
+   "colour": "#a9aab0",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    140.4,
+    25.4,
+    7.2,
+    7.2
+   ],
+   "r": 3.6,
+   "colour": "#a9aab0",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    42,
+    67,
+    10,
+    3
+   ],
+   "r": 1.5,
+   "colour": "#a9aab0",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    54,
+    67,
+    10,
+    3
+   ],
+   "r": 1.5,
+   "colour": "#a9aab0",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    106,
+    67,
+    10,
+    3
+   ],
+   "r": 1.5,
+   "colour": "#a9aab0",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    118,
+    67,
+    10,
+    3
+   ],
+   "r": 1.5,
+   "colour": "#a9aab0",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 85,
+   "y": 70,
+   "size": 3.8,
+   "colour": "#8a8b91",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ],
+ "mode": "rect"
+}

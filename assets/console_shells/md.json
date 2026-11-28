@@ -1,0 +1,250 @@
+{
+ "name": "Genesis console icon, from above (measured from Console Images/Sega-Genesis.png; drawn in code)",
+ "media": "console-md",
+ "size_mm": [
+  280,
+  212
+ ],
+ "px_per_mm": 2,
+ "colour": "#222226",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.25,
+  "dark": 0.8,
+  "darker": 0.62,
+  "gradient": 0,
+  "bevel_inset": 0.5,
+  "bevel_light": 1.2,
+  "bevel_dark": 1.8
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 10
+  },
+  "tr": {
+   "type": "round",
+   "r": 10
+  },
+  "bl": {
+   "type": "round",
+   "r": 10
+  },
+  "br": {
+   "type": "round",
+   "r": 10
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    12,
+    12,
+    55,
+    62
+   ],
+   "r": 3,
+   "colour": "#141416",
+   "depth": 0
+  },
+  {
+   "type": "line",
+   "x0": 16,
+   "y0": 18,
+   "x1": 63,
+   "y1": 18,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 16,
+   "y0": 24,
+   "x1": 63,
+   "y1": 24,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 16,
+   "y0": 30,
+   "x1": 63,
+   "y1": 30,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 16,
+   "y0": 36,
+   "x1": 63,
+   "y1": 36,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 16,
+   "y0": 42,
+   "x1": 63,
+   "y1": 42,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 16,
+   "y0": 48,
+   "x1": 63,
+   "y1": 48,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 16,
+   "y0": 54,
+   "x1": 63,
+   "y1": 54,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 16,
+   "y0": 60,
+   "x1": 63,
+   "y1": 60,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 16,
+   "y0": 66,
+   "x1": 63,
+   "y1": 66,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 16,
+   "y0": 72,
+   "x1": 63,
+   "y1": 72,
+   "width": 1.4
+  },
+  {
+   "type": "window",
+   "rect": [
+    112,
+    28,
+    144,
+    144
+   ],
+   "r": 72,
+   "colour": "#17171a",
+   "depth": 0
+  },
+  {
+   "type": "ring",
+   "x": 184,
+   "y": 100,
+   "r": 72,
+   "colour": "#3a3a40",
+   "width": 1.5
+  },
+  {
+   "type": "window",
+   "rect": [
+    139,
+    92,
+    90,
+    14
+   ],
+   "r": 3,
+   "colour": "#08080a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    68,
+    92,
+    18,
+    40
+   ],
+   "r": 3,
+   "colour": "#45454b",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    88,
+    92,
+    18,
+    40
+   ],
+   "r": 3,
+   "colour": "#45454b",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    35,
+    175,
+    10,
+    10
+   ],
+   "r": 5,
+   "colour": "#45454b",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    67,
+    177,
+    6,
+    6
+   ],
+   "r": 3,
+   "colour": "#b01818",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 184,
+   "y": 62,
+   "size": 13,
+   "colour": "#e8e8ea",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  },
+  {
+   "text": "16-BIT",
+   "x": 184,
+   "y": 128,
+   "size": 8,
+   "colour": "#c9a43a",
+   "font": "plain",
+   "bold": true
+  }
+ ],
+ "mode": "rect"
+}

@@ -1,0 +1,152 @@
+"""The systems CartShelf knows about.
+
+`id` is both the Knulli ROM folder name (/userdata/roms/<id>) and the
+system name Knulli's `emulatorlauncher` expects (`folders` lists other folder
+names that are read too, e.g. "genesis"), so a game is launched with
+`emulatorlauncher -system <id> -rom <path>` and Knulli picks the core,
+controls and settings exactly as EmulationStation would.
+
+`media` picks the shape drawn on the shelf (see art.py).
+
+Every system accepts .zip and .7z archives (the owner's request), except Ports,
+whose entries are launcher scripts. Whether an archive actually plays is up to
+the emulator Knulli picks: RetroArch cores unpack archives themselves, some
+standalone emulators may not.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class System:
+    id: str
+    name: str
+    short: str
+    media: str
+    color: tuple
+    extensions: tuple
+    recursive: bool = True
+    folders: tuple = ()  # other ROM folder names some setups use (EmuDeck, RetroBat...)
+
+
+SYSTEMS = (
+    System("nes", "Nintendo Entertainment System", "NES", "nes", (196, 58, 58),
+           (".nes", ".unif", ".unf", ".fds", ".zip", ".7z"), folders=("famicom", "fds")),
+    System("snes", "Super Nintendo", "SNES", "snes", (112, 92, 176),
+           (".smc", ".sfc", ".swc", ".fig", ".bs", ".st", ".zip", ".7z"), folders=("sfc",)),
+    System("megadrive", "Genesis / Mega Drive", "GEN", "md", (44, 96, 186),
+           (".md", ".gen", ".smd", ".bin", ".zip", ".7z"), folders=("genesis",)),
+    System("mastersystem", "Master System", "SMS", "sms", (40, 132, 196),
+           (".sms", ".bin", ".zip", ".7z")),
+    System("gb", "Game Boy", "GB", "gb", (104, 140, 76),
+           (".gb", ".zip", ".7z")),
+    System("gbc", "Game Boy Color", "GBC", "gbc", (156, 74, 160),
+           (".gbc", ".zip", ".7z")),
+    System("gba", "Game Boy Advance", "GBA", "gba", (82, 74, 178),
+           (".gba", ".zip", ".7z")),
+    System("nds", "Nintendo DS", "DS", "nds", (86, 96, 120),
+           (".nds", ".zip", ".7z")),
+    # .sh: PortMaster source ports kept on the N64 shelf (Ship of Harkinian 1 and 2, owner's
+    # request 2026-11-21); launcher.build_command starts them as Ports.
+    System("n64", "Nintendo 64", "N64", "n64", (44, 140, 84),
+           (".z64", ".n64", ".v64", ".zip", ".7z", ".sh")),
+    System("psx", "PlayStation", "PS1", "disc", (122, 124, 140),
+           (".cue", ".chd", ".pbp", ".m3u", ".iso", ".ccd", ".toc", ".cbn", ".ecm", ".7z", ".zip")),
+    # 2026-11-22 (owner: "I may not want all these systems but other users of cartshelf might"):
+    # every system Knulli runs on the RG SP that CartShelf lacked. Systems without games stay
+    # hidden (Interface > Show empty systems). Extensions are Knulli's es_systems.cfg (Scarab),
+    # plus .zip / .7z. Shapes are stand-ins until each gets its own design (one at a time).
+    # No PS2: Knulli has no PS2 emulator on the H700.
+    System("pcengine", "PC Engine / TurboGrafx-16", "PCE", "hucard", (214, 214, 220),
+           (".pce", ".bin", ".zip", ".7z"), folders=("tg16",)),
+    System("pcenginecd", "PC Engine CD", "PCECD", "cd", (60, 60, 66),
+           (".pce", ".cue", ".ccd", ".iso", ".img", ".chd", ".m3u", ".zip", ".7z"), folders=("tg16cd",)),
+    System("dreamcast", "Dreamcast", "DC", "cd", (236, 236, 232),
+           (".cdi", ".cue", ".gdi", ".chd", ".m3u", ".zip", ".7z")),
+    System("psp", "PlayStation Portable", "PSP", "umd", (40, 40, 46),
+           (".iso", ".cso", ".pbp", ".chd", ".zip", ".7z")),
+    System("c64", "Commodore 64", "C64", "floppy", (178, 160, 128),
+           (".d64", ".d71", ".d81", ".crt", ".prg", ".tap", ".t64", ".m3u", ".nib", ".g64", ".zip", ".7z")),
+    System("pico8", "PICO-8", "P8", "pico8", (232, 66, 96),
+           (".p8", ".png", ".zip", ".7z")),
+    # Missing-systems group 1 (owner approved, 2026-11-22). Extensions = Knulli's es_systems.cfg (read on the SP by the
+    # SP operator, 2026-11-22) plus .zip / .7z; ES-DE's Mega-CD folder name read too. Shapes are stand-ins (Master
+    # System cart, CD) until the cart session draws their own.
+    System("gamegear", "Game Gear", "GG", "sms", (52, 52, 58),
+           (".gg", ".bin", ".zip", ".7z")),
+    System("segacd", "Sega CD / Mega-CD", "SCD", "cd", (34, 34, 40),
+           (".cue", ".iso", ".chd", ".m3u", ".zip", ".7z"), folders=("megacd",)),
+    # PortMaster installs one launcher script per port at the top of roms/ports.
+    System("ports", "Ports", "PORT", "port", (206, 144, 46),
+           (".sh",), recursive=False),
+)
+
+BY_ID = {s.id: s for s in SYSTEMS}
+
+# PC build only (PC/Lite split, 2026-11-22): games found by the store scanners in cartshelf/pc/,
+# not in ROM folders, so `extensions` is empty and library.scan never walks a folder for them.
+# They use our Deck-style Ports shell (owner's choice D2). The handheld never sees these:
+# SYSTEMS above stays exactly the handheld's list.
+PC_SYSTEMS = (
+    System("steam", "Steam", "STEAM", "port", (40, 64, 96), (), recursive=False),
+    System("epic", "Epic Games", "EPIC", "port", (52, 52, 56), (), recursive=False),
+    System("minecraft", "Minecraft", "MC", "port", (92, 146, 64), (), recursive=False),
+    System("riot", "Riot Games", "RIOT", "port", (120, 40, 44), (), recursive=False),     # (pc/riot.py, owner 2026-11-25)
+)
+
+
+# PC build only (owner, 2026-11-22: "up to Switch"): the newer consoles, started through the emulator
+# table (pc/emulators.py). `id` = the ES-DE / EmuDeck ROM folder. Owner's pick (2026-11-22): the disc systems
+# show DISCS (dvd; the GameCube its smaller mini-disc, gcdisc) and the Switch a GAME CARD (switchcard), drawn by
+# the cart session (e38bfe6). No game cases (owner, 2026-11-22: carts and discs only).
+# Extensions = ES-DE's lists (checked against the owner's ES-DE, 2026-11-22) minus .zip / .7z / .json / .dff
+# (ES-DE lists them; left out until it's verified the standalone emulators open them as games). .lnk = a
+# Windows shortcut, opened by Windows itself (pc.rom_command).
+PC_EMU_SYSTEMS = (
+    System("ps2", "PlayStation 2", "PS2", "dvd", (40, 44, 120),
+           (".iso", ".chd", ".cso", ".zso", ".gz", ".bin", ".elf", ".m3u", ".ciso", ".dump", ".img", ".isz",
+            ".mdf", ".ngr", ".nrg", ".lnk")),
+    System("gc", "GameCube", "GC", "gcdisc", (88, 76, 160),
+           (".iso", ".rvz", ".gcz", ".ciso", ".gcm", ".wbfs", ".dol", ".elf", ".m3u", ".tgc", ".wia")),
+    System("wii", "Wii", "WII", "dvd", (226, 228, 232),
+           (".iso", ".rvz", ".wbfs", ".wia", ".gcz", ".ciso", ".dol", ".elf", ".wad", ".m3u", ".gcm", ".tgc")),
+    System("wiiu", "Wii U", "WIIU", "dvd", (36, 150, 200),
+           (".wua", ".wud", ".wux", ".rpx", ".tmd", ".wuhb", ".elf")),
+    System("ps3", "PlayStation 3", "PS3", "dvd", (30, 30, 34), (".iso", ".ps3", ".lnk")),
+    # Nintendo 3DS (owner, 2026-11-22; PC only: the H700 can't run it). Shape: its own 3DS game card (n3dscard, Shell
+    # Studio). ES-DE's list minus .zip / .7z; no .cia (install packages: Azahar installs them, they don't boot
+    # as a file; ES-DE leaves them out too). Top folder only: update / DLC sub-folders aren't games.
+    System("n3ds", "Nintendo 3DS", "3DS", "n3dscard", (206, 32, 44),
+           (".3ds", ".cci", ".cxi", ".3dsx", ".z3dsx", ".zcci", ".zcxi", ".lnk"), recursive=False),
+    # top folder only: sub-folders hold updates, DLC and mods (the owner's: "Smash Ultimate Dlc", 100 .nsp)
+    System("switch", "Nintendo Switch", "NSW", "switchcard", (226, 56, 50), (".nsp", ".xci", ".nca", ".nro", ".nso", ".lnk"),
+           recursive=False),
+    System("xbox", "Xbox", "XBOX", "dvd", (40, 120, 40), (".iso", ".xiso", ".xbe")),
+)
+
+
+# Game streaming from a PC (moonlight.py, 2026-11-22; owner: e.g. Queen's Domain, a UE4 game that can't be ported).
+# NOT in SYSTEMS / for_build: moonlight.visible_systems adds it at the end only when the user has paired with a PC,
+# and moonlight.setup registers it in EXTRA for the quick-start cache. Its games are the PC's Sunshine apps
+# (library source moonlight.games), so `extensions` is empty and library.scan never walks a folder for it.
+# Shape: the stream stick (owner's pick A, 2026-11-22).
+MOONLIGHT_SYSTEM = System("moonlight", "Moonlight", "STREAM", "stream", (46, 140, 176), (), recursive=False)
+
+
+# systems made at runtime (PC build: the user's own shelves, pc/custom.py), so the quick-start cache can
+# read their games back. Always empty on the handheld.
+EXTRA: dict = {}
+
+HANDHELD_ONLY = {"ports"}   # PortMaster scripts run on the handheld only (owner, 2026-11-22: hidden on the PC)
+
+
+def for_build(build: str) -> tuple:
+    """The systems a build shows, in shelf order: the handheld's list; on the PC the store shelves
+    first, the newer consoles last, and no Ports. Android (A4, Android session 2026-11-23): the PC's list without the
+    store shelves (no Steam / Epic / Minecraft); shelves without an installed emulator are hidden by the Android side."""
+    if build == "android":
+        return tuple(s for s in SYSTEMS if s.id not in HANDHELD_ONLY) + PC_EMU_SYSTEMS
+    if build != "pc":
+        return SYSTEMS
+    return PC_SYSTEMS + tuple(s for s in SYSTEMS if s.id not in HANDHELD_ONLY) + PC_EMU_SYSTEMS

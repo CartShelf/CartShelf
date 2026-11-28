@@ -1,0 +1,7 @@
+# Example LAN addresses allowed in UI hints and tests (push_check --public and privacy_gate read this list).
+# Reviewed and committed. Generic 192.168.1.x examples only: never add your own network's addresses.
+192.168.1.5
+192.168.1.50
+192.168.1.60
+192.168.1.70
+192.168.1.80

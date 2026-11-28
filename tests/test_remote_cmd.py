@@ -1,0 +1,172 @@
+"""Remote test commands: /tmp/cartshelf_cmd -> /tmp/cartshelf_cmd.result (owner-approved, 2026-11-22)."""
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import pygame  # noqa: E402
+
+from cartshelf import remote_cmd  # noqa: E402
+
+
+class ParseTests(unittest.TestCase):
+    def test_known_commands_any_case_with_args(self):
+        self.assertEqual(remote_cmd.parse("ping\n"), ("ping", []))
+        self.assertEqual(remote_cmd.parse("  RESTART  "), ("restart", []))
+        self.assertEqual(remote_cmd.parse("ping now"), ("ping", ["now"]))
+
+    def test_refusals(self):
+        for text, reason in (("", "empty"), ("   \n", "empty"), ("ping\nrestart", "one command"),
+                             ("format c:", "unknown command"), ("x" * 300, "too long")):
+            name, why = remote_cmd.parse(text)
+            self.assertIsNone(name, text)
+            self.assertIn(reason, why)
+
+
+class ChannelTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        roms = self.dir / "roms"
+        (roms / "gb").mkdir(parents=True)
+        (roms / "gb" / "A.gb").write_bytes(b"x")
+        from cartshelf.app import App
+        from cartshelf.config import load_config
+        self.cfg = load_config(str(roms), str(self.dir / "data"), dry_run=True, windowed=True)
+        self.app = App(self.cfg, headless=True)
+        self.app.cfg.profile = "rg34xx-sp"
+        self.ch = remote_cmd.Channel(self.dir)
+        self.t = 100.0
+
+    def tearDown(self):
+        pygame.quit()
+        self.tmp.cleanup()
+
+    def send(self, text):
+        (self.dir / remote_cmd.REQUEST).write_text(text, encoding="utf-8")
+        self.t += 1
+        self.ch.check(self.app, self.t)
+        self.assertFalse((self.dir / remote_cmd.REQUEST).exists())    # read once, then gone
+        return (self.dir / remote_cmd.RESULT).read_text(encoding="utf-8").strip()
+
+    def test_ping_reports_profile_and_screen(self):
+        self.assertEqual(self.send("ping"), "ok rg34xx-sp systems")
+        self.app.mode = "home"
+        self.app.enter_shelf([s.id for s in self.app.shelves].index("gb"))   # (All Games is first)
+        self.assertEqual(self.send("ping"), "ok rg34xx-sp shelf:gb")
+        self.app.open_menu()
+        self.assertTrue(self.send("ping").startswith("ok rg34xx-sp menu:"))
+
+    def test_restart_replies_first_then_uses_the_menus_code_path(self):
+        order = []
+        real_reply = self.ch.reply
+        self.ch.reply = lambda line: (order.append(("reply", line)), real_reply(line))
+        with mock.patch.object(self.app, "reboot", side_effect=lambda: order.append(("reboot",))) as rb:
+            self.assertEqual(self.send("restart"), "ok restarting")
+        rb.assert_called_once_with()
+        self.assertEqual(order, [("reply", "ok restarting"), ("reboot",)])
+
+    def test_diagnostics_runs_the_menus_code_path_and_replies_the_counts(self):
+        report = self.app.cfg.data_dir / "diagnostics.txt"
+
+        def fake_run():
+            report.parent.mkdir(parents=True, exist_ok=True)
+            report.write_text("== SUMMARY\nPASS  x\n20 passed, 1 warnings, 2 failed\n", encoding="utf-8")
+        with mock.patch.object(self.app, "run_diagnostics", side_effect=fake_run) as run:
+            self.assertEqual(self.send("diagnostics"), "ok 20 passed, 1 warnings, 2 failed")
+        run.assert_called_once_with()
+        with mock.patch.object(self.app, "run_diagnostics"):                 # wrote nothing new
+            os.utime(report, (time.time() - 3600, time.time() - 3600))
+            self.assertIn("error diagnostics wrote no new report", self.send("diagnostics"))
+        self.assertIn("error", self.send("diagnostics now"))
+        self.assertIn("diagnostics", remote_cmd.COMMANDS)
+
+    def test_report_summary_reads_the_last_count_line(self):
+        path = self.dir / "d.txt"
+        path.write_text("[PASS] a\n3 passed, 0 warnings, 0 failed\nlater\n4 passed, 1 warning, 0 failed\n",
+                        encoding="utf-8")
+        self.assertEqual(remote_cmd.report_summary(path), "4 passed, 1 warning, 0 failed")
+        self.assertIsNone(remote_cmd.report_summary(self.dir / "missing.txt"))
+
+    def test_unknown_and_bad_arguments_are_refused(self):
+        self.assertIn("error unknown command", self.send("reboot-now"))
+        self.assertEqual(self.send("restart please"), "error restart takes no arguments")
+
+    def test_refused_while_a_game_runs_or_if_sent_during_one(self):
+        self.app.game_running = True
+        with mock.patch.object(self.app, "reboot") as rb:
+            self.assertEqual(self.send("restart"), "error a game is running")
+        rb.assert_not_called()
+        self.app.game_running = False
+        req = self.dir / remote_cmd.REQUEST
+        req.write_text("restart", encoding="utf-8")
+        written = req.stat().st_mtime
+        self.app.last_game = (written - 5, written + 5)    # it was written while the game ran
+        self.t += 1
+        with mock.patch.object(self.app, "reboot") as rb:
+            self.ch.check(self.app, self.t)
+        rb.assert_not_called()
+        self.assertEqual((self.dir / remote_cmd.RESULT).read_text(encoding="utf-8").strip(),
+                         "error a game was running when this was sent")
+
+    def test_checked_at_most_twice_a_second(self):
+        (self.dir / remote_cmd.REQUEST).write_text("ping", encoding="utf-8")
+        self.ch.check(self.app, 10.0)
+        (self.dir / remote_cmd.REQUEST).write_text("ping", encoding="utf-8")
+        self.ch.check(self.app, 10.2)
+        self.assertTrue((self.dir / remote_cmd.REQUEST).exists())      # too soon: left alone
+
+    def test_a_failing_command_never_takes_cartshelf_down(self):
+        with mock.patch.object(self.app, "reboot", side_effect=RuntimeError("boom")):
+            self.assertEqual(self.send("restart"), "error restart failed: boom")
+
+    def test_launch_marks_the_game_window(self):
+        from cartshelf import launcher
+        self.app.cfg.dry_run = False
+        seen = {}
+
+        def fake_run(cmd):
+            seen["during"] = self.app.game_running
+            return True, ""
+        with mock.patch.object(launcher, "run", fake_run), \
+                mock.patch.object(launcher, "plan", return_value=["emulatorlauncher"]), \
+                mock.patch.object(self.app, "_open_display"), mock.patch("pygame.display.quit"), \
+                mock.patch("pygame.display.init"):
+            self.app.mode = "home"
+            self.app.enter_shelf(0)
+            self.app.launch(self.app.game)
+        self.assertTrue(seen["during"])
+        self.assertFalse(self.app.game_running)
+        start, end = self.app.last_game
+        self.assertLessEqual(start, end)
+        self.assertLessEqual(end, time.time())
+
+
+class PcIgnoresTests(unittest.TestCase):
+    def test_pc_and_desktop_profiles_have_no_channel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            roms = Path(tmp) / "roms"
+            (roms / "gb").mkdir(parents=True)
+            (roms / "gb" / "A.gb").write_bytes(b"x")
+            from cartshelf import app as app_mod
+            from cartshelf.config import load_config
+            for profile in ("pc", "desktop-dev"):
+                cfg = load_config(str(roms), str(Path(tmp) / "data"), dry_run=True, windowed=True, profile=profile)
+                with mock.patch.object(app_mod, "on_device", return_value=True):   # even with /tmp around
+                    a = app_mod.App(cfg, headless=True)
+                self.assertIsNone(a.remote_cmd.folder, profile)
+                (Path(tmp) / remote_cmd.REQUEST).write_text("restart", encoding="utf-8")
+                with mock.patch.object(a, "reboot") as rb:
+                    a.remote_cmd.check(a, 99.0)
+                rb.assert_not_called()
+                pygame.quit()
+
+
+if __name__ == "__main__":
+    unittest.main()

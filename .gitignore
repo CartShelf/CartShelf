@@ -1,0 +1,85 @@
+# --- secrets (never commit) ---
+accounts.json
+.sgdb_key
+*.sgdb_key
+*.key
+*.pem
+.env
+*secret*
+*credentials*
+
+# --- personal data / copies from the SP ---
+dev_data/
+dev_roms/
+preview_out/
+next start/
+state.json
+theme.json
+config.json
+desk.json
+perf.log
+*.log
+knulli.conf
+batocera.conf
+gamelist*.xml
+library.json
+# (assets/carts/carts.json is code data and IS committed)
+
+# --- build output, caches, venvs ---
+dist/
+build/
+__pycache__/
+*.pyc
+*.spec
+venv/
+.venv/
+*.zip
+*.7z
+*.avi
+*.mp4
+*.mkv
+*.webm
+*.rsc
+*.part
+*.bak*
+
+# --- large or third-party media (scraped art, trailers, SteamGridDB, own photos) ---
+labels/
+cartphotos/
+boxart/
+altart/
+videos/
+media/
+consoles/
+!assets/consoles/
+assets/carts/backup-own-carts-*/
+assets/slot/
+assets/music/
+
+# --- editor / OS junk ---
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+# ScreenScraper developer access: only ever in %APPDATA%\RetroShelfHelper or a build folder  # RENAME-STEP2
+screenscraper-dev.json
+scrapehelper_dev.py
+
+# dev helpers usage log (tools/dev/_usage.py)
+tools/dev/usage_log.csv
+
+# --- Android spike (android/, 2026-11-22): build output and signing keys never go in git ---
+!android/buildozer.spec
+!android/app/buildozer.spec
+android/.buildozer/
+android/bin/
+android/app/.buildozer/
+android/app/bin/
+android-data/
+*.keystore
+*.jks
+*.p12
+
+# your own private words for push_check --public (never committed)
+tools/dev/private_words.txt

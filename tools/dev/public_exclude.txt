@@ -1,0 +1,12 @@
+# Paths that must never be in this repository (push_check --public refuses them). A folder ends with "/".
+# This repository is the Windows and the Knulli handheld version. The Android app is for patrons; its source goes to the
+# people who receive it (GPL-3.0).
+android/
+cartshelf/android/
+cartshelf/android/
+HISTORY.md
+CLAUDE.md
+tools/install_to_sp.py
+tools/dev/sp_status.py
+tools/dev/log_digest.py
+tools/dev/install_manifest.py

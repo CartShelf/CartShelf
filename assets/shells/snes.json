@@ -1,0 +1,167 @@
+{
+ "name": "SNES (US, measured from the owner's cart photo, New folder/SNES_Cartidge.jpg)",
+ "media": "snes",
+ "size_mm": [
+  134,
+  86.3
+ ],
+ "px_per_mm": 4,
+ "colour": "#7c7082",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.14,
+  "dark": 0.8,
+  "darker": 0.62,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.5,
+  "bevel_dark": 0.75
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "step",
+   "w": 20.6,
+   "h": 2.0,
+   "r": 1.2
+  },
+  "tr": {
+   "type": "step",
+   "w": 20.6,
+   "h": 2.0,
+   "r": 1.2
+  },
+  "bl": {
+   "type": "round",
+   "r": 1.0
+  },
+  "br": {
+   "type": "round",
+   "r": 1.0
+  }
+ },
+ "side_steps": [],
+ "grips": [
+  {
+   "x0": 0.4,
+   "x1": 20.6,
+   "width": 0.5,
+   "lip": 0.35,
+   "ys": [
+    16.24,
+    30.42,
+    44.61,
+    58.79,
+    72.98
+   ]
+  },
+  {
+   "x0": 113.4,
+   "x1": 133.6,
+   "width": 0.5,
+   "lip": 0.35,
+   "ys": [
+    16.24,
+    30.42,
+    44.61,
+    58.79,
+    72.98
+   ]
+  }
+ ],
+ "panels": [],
+ "recess": {
+  "rect": [
+   25.1,
+   0.6,
+   84.1,
+   37.1
+  ],
+  "r": 0.8,
+  "depth": 0.5
+ },
+ "label": {
+  "rect": [
+   25.4,
+   0.7,
+   83.4,
+   36.5
+  ]
+ },
+ "marks": [
+  {
+   "type": "line",
+   "x0": 21.0,
+   "y0": 2.0,
+   "x1": 21.0,
+   "y1": 86.3,
+   "width": 0.5
+  },
+  {
+   "type": "line",
+   "x0": 113.3,
+   "y0": 2.0,
+   "x1": 113.3,
+   "y1": 86.3,
+   "width": 0.5
+  },
+  {
+   "type": "window",
+   "rect": [
+    25.1,
+    50.6,
+    84.1,
+    35.7
+   ],
+   "r": 1.0,
+   "colour": "#6f6475",
+   "depth": 0.5
+  },
+  {
+   "type": "window",
+   "rect": [
+    54.2,
+    52.0,
+    25.5,
+    23.0
+   ],
+   "r": 0.6,
+   "colour": "#695e70",
+   "depth": 0.3
+  },
+  {
+   "type": "hole",
+   "x": 11.96,
+   "y": 80.2,
+   "r": 1.9,
+   "depth": 0.4,
+   "through": false
+  },
+  {
+   "type": "hole",
+   "x": 122.5,
+   "y": 79.8,
+   "r": 1.9,
+   "depth": 0.4,
+   "through": false
+  }
+ ],
+ "slot": "the sunken label recess",
+ "mode": "rect",
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 67.1,
+   "y": 80.6,
+   "size": 3.8,
+   "colour": "#594f61",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ]
+}

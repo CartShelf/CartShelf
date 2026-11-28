@@ -1,0 +1,111 @@
+CARTSHELF: NICER PICTURES
+==========================
+
+CartShelf works out of the box with its own art: its own cart and disc
+pictures with each game's label printed on, and a drawing of each console.
+If you want, you can add nicer pictures of your own. Everything you add stays
+on your own card, for your own use; CartShelf never sends or shares it.
+
+There are two separate settings, both in START > Look:
+
+  Cart pictures      Skraper photos  = a photo of the real cart, when Skraper
+                                       found one (the default)
+                     CartShelf      = CartShelf's own carts, drawn in code, for
+                                       every game, with the game's label printed on
+
+  Console pictures   CartShelf         = CartShelf's own drawing of each
+                                          console (the default)
+                     Your own pictures  = pictures you put in a folder on the
+                                          card (see part 2)
+
+
+PART 1: CART LABELS AND CART PHOTOS WITH SKRAPER
+------------------------------------------------
+
+Skraper is a free Windows program (www.skraper.net) that downloads pictures
+for your games from ScreenScraper (www.screenscraper.fr). You need a free
+ScreenScraper account.
+
+CartShelf uses two kinds of Skraper picture:
+  - the label scan of the cart   -> shown on the cart, at its real shape
+  - a photo of the whole cart    -> shown instead of CartShelf's cart
+                                    (when Cart pictures = Skraper photos)
+
+1. Put your games on your PC in one folder per system, named like Knulli's
+   (nes, snes, megadrive, mastersystem, gb, gbc, gba, nds, n64, psx ...).
+   Or point Skraper straight at the card's "roms" folder in a card reader.
+
+2. Open Skraper and log in with your ScreenScraper account.
+
+3. Choose the front-end "RECALBOX" and set the ROMs folder to the folder
+   from step 1. Skraper lists your systems.
+
+4. Click "All systems", then the media / images settings. Remove the media
+   types you don't need and add these two:
+
+     a) Media type: SUPPORT TEXTURE      (this is the cart's label scan)
+        Folder:     %ROMROOTFOLDER%\media\labels
+        Link:       No link
+
+     b) Media type: SUPPORT              (a photo of the whole cart or disc)
+        Folder:     %ROMROOTFOLDER%\media\cartphotos
+        Link:       No link
+        Pick a transparent PNG if Skraper offers a choice: CartShelf only
+        uses cart photos with a see-through background.
+
+5. Start scraping. This can take a while for a big collection.
+
+6. Copy the pictures to the card, if you scraped a folder on your PC: each
+   system's  media\labels  and  media\cartphotos  folders go into the same
+   system's folder on the card:
+       roms/<system>/media/labels/<game name>.png
+       roms/<system>/media/cartphotos/<game name>.png
+   The picture's name must match the game file's name (without .zip, .sfc...).
+
+7. Put the card back, open CartShelf, START > Rescan games.
+   The first time, CartShelf prepares the new pictures in the background
+   for a few minutes; after that they load instantly.
+
+Tips
+  - A game without a Skraper picture keeps CartShelf's own cart, with its
+    box art or title printed on.
+  - In the Cart Editor (Y on a game) "Label" lets you choose any
+    picture found for that game, per game.
+  - Disc systems (PlayStation): the label scan is the printed face of the disc.
+
+
+PART 2: CONSOLE PICTURES FOR THE SYSTEMS PAGE
+---------------------------------------------
+
+Skraper only downloads pictures for games, not for the consoles themselves.
+To use console pictures on the Systems page, add your own:
+
+1. Get a picture of each console:
+     - take your own photos of your consoles (best: straight on, plain
+       background, good light), or
+     - find one you're allowed to use, for example on the system's page on
+       ScreenScraper or on Wikimedia Commons (many console photos there are
+       free to use; check the licence shown on each picture).
+
+2. Make each picture:
+     - a PNG with a see-through (transparent) background,
+     - about 680 x 440 pixels at most (bigger works, it just loads slower),
+     - named after the system:
+         nes.png  snes.png  megadrive.png  mastersystem.png  gb.png  gbc.png
+         gba.png  nds.png  n64.png  psx.png  pico8.png  ports.png
+         pcengine.png  pcenginecd.png  dreamcast.png  psp.png  c64.png
+
+   No transparent background? On a PC with CartShelf's source, this removes
+   a plain background, trims and resizes for you:
+       python tools/import_consoles.py "C:\path\to\your pictures" --dest "C:\path\to\finished"
+   then copy the results from the "finished" folder.
+
+3. Copy them onto the games card into:
+       system/retroshelf/consoles/
+   (Create the "consoles" folder if it isn't there.)
+
+4. In CartShelf: START > Look > Console pictures > Your own pictures.
+   A system without a picture of yours keeps CartShelf's drawing.
+
+To go back, set Console pictures to CartShelf; your pictures stay in
+the folder for later.

@@ -1,0 +1,1982 @@
+"""Draws one frame: wallpaper, wooden shelf, the media on it, and overlays.
+
+Project B (scale.py, 2026-11-22): the layout numbers are the handheld's units (720 x 480); on-screen sizes and
+positions go through P() (whole pixels) / pxf() (floats), so the PC can draw the same look at 1280 x 720. At
+S == 1 they return the number unchanged. box_height / console_height return real pixels."""
+from __future__ import annotations
+
+import glob
+import math
+import time
+from functools import cached_property
+
+import pygame
+
+from .art import (SHELF_SCALE, ArtCache, ellipsize, fast, font, later, media_size, mix, real_scale, set_cart_dirs, shade,
+                  text, vgrad)
+from . import safe_fs
+from .config import PROJECT_ROOT, zoom_factor
+from .consoles import base_h as base_console_h, ConsoleCache
+from .shelf_fx import draw_media
+from . import add_system, bin_drop, empty_shelf, motion, pointer, scale, slot_door, studio_move, time_chip, wake
+from .scale import Pen, px as P, pxf
+from . import file_names, hint_keys, ra_progress  # (here, not in the function: it runs for every cart every frame; SP frame profile 2026-11-28)
+from .anim import ease_out_cubic
+from .shapes import bottom_of
+from .state import played_text
+
+FLOOR = 336          # where the media stand on the shelf
+MAX_H, MAX_W = 224, 300
+CONSOLE_H, CONSOLE_W = 210, 340
+NEIGHBOUR = 0.62     # size of unselected media
+HINT_LIFT = 22       # and this much more when the hints sit above the bar (owner 2026-11-22)
+TEXT_LIFT = 18       # how far the title and game count move up while the bottom bar shows
+WIDE_16_9 = 852      # canvas width (handheld units) of 16:9; canvases wider than this + 16 (Android phones) stretch
+                     # the glow. The margin keeps 16:9 exact: the PC's 1280 px is 853 units after rounding
+# desk stickers behind a menu page: their colours x this, before the menu's veil (owner, 2026-11-22: darker)
+MENU_STICKER_DIM = (105, 105, 105, 255)
+HOME_HINTS = (("A", "Open"), ("SELECT", "Hold: Random"), ("L", "Search"), ("R", "Sort"), ("START", "Menu"))     # (Random: owner, 2026-11-25)
+HOME_COLOUR_HINTS = HOME_HINTS[:1] + (("Y", "Colours"),) + HOME_HINTS[1:]      # on a console that has some (owner, 2026-11-23)
+TOAST_CARD, TOAST_OVER, TOAST_EDGE = (18, 19, 26, 235), (52, 55, 70, 255), (120, 124, 142, 255)     # a message's card; over a menu page
+TOAST_HINTS = 330    # the hints' room at the left of their line (handheld units): a wider message sits a line higher
+# owner 2026-11-22: "can the button prompts ... include the cart/badge studio?" (Y = Cart Editor)
+# owner's tidy-up 4A (2026-11-22): short words, every important control
+SHELF_HINTS = (("A", "Play"), ("B", "Back"), ("Y", "Edit"), ("SELECT", "Fav (hold: Random)"), ("L", "Search"),
+               ("R", "Sort (hold: Show)"), ("START", "Menu"))   # items 5a + 10: hold R1 = shelf filters (owner)
+# owner's pick "B" (2026-11-23): the shorter words, where the row would reach the clock or the battery
+SHORT_HINTS = {"Fav (hold: Random)": "Fav / Random", "Sort (hold: Show)": "Sort / Show"}
+SEARCH_HINTS = (("A", "Play"), ("B", "Back"), ("Y", "Edit"), ("SELECT", "Fav"),
+                ("L / R", "Search again"))
+
+
+def _program(app, game) -> bool:
+    from .menus import program
+    return program(app, game)
+
+
+def console_height(aspect: float) -> float:
+    return pxf(min(CONSOLE_H, CONSOLE_W / aspect))
+
+
+def _battery() -> tuple:
+    """(level 0-100 or None, charging) from the battery driver."""
+    for path in glob.glob("/sys/class/power_supply/*/capacity"):
+        try:
+            with open(path) as f:
+                level = max(0, min(100, int(f.read().strip())))
+        except (OSError, ValueError):
+            continue
+        try:
+            with open(path[:-len("capacity")] + "status") as f:
+                charging = f.read().strip() in ("Charging", "Full")
+        except OSError:
+            charging = False
+        return level, charging
+    return None, False
+
+
+def star(surf, centre, r, colour):
+    cx, cy = centre
+    pts = []
+    for i in range(10):
+        rad = r if i % 2 == 0 else r * 0.45
+        ang = -math.pi / 2 + i * math.pi / 5
+        pts.append((cx + rad * math.cos(ang), cy + rad * math.sin(ang)))
+    pygame.draw.polygon(surf, colour, pts)
+
+
+def box_height(media: str, zoom: float = 1.0, real: bool = False) -> float:
+    """The selected game's height on the shelf; `zoom` = Games size (config.ZOOMS); `real`: on a shelf of mixed shapes
+    drawn at real-life sizes (Shelf.real, owner's pick 2026-11-23: a DS card smaller than a disc)."""
+    w, _ = media_size(media, MAX_H)
+    # art.SHELF_SCALE: a shape drawn smaller, true to life (PC: the GameCube mini-disc); 1.0 for the rest
+    part = real_scale(media) if real else SHELF_SCALE.get(media, 1.0)
+    return pxf((MAX_H if w <= MAX_W else MAX_H * MAX_W / w) * zoom * part)
+
+
+class Renderer:
+    def __init__(self, cfg, theme=None):
+        from . import art as art_module
+        from .theme import Theme
+        self.cfg = cfg
+        self.theme = theme or Theme()
+        from . import scene as scene_module
+        scene_module.follow(self.theme)          # the start-up / loading / Cart Editor backdrop shows this scene
+        self.w, self.h = cfg.width, cfg.height
+        set_cart_dirs([cfg.data_dir / "carts", PROJECT_ROOT / "assets" / "carts"])
+        art_module.REST[0] = lambda media: box_height(media, zoom_factor(self.cfg.games_zoom))
+        self.art = ArtCache(theme=self.theme, cache_dir=cfg.data_dir / "cache" / "labels")
+        # the two sizes a cart rests at on a shelf (shelf_fx.draw_media): selected, or a dimmed
+        # neighbour; moving carts are drawn from them (ArtCache.get, 2026-11-21)
+        self.art.rest_size = lambda media, dim, real=False: (
+            box_height(media, zoom_factor(self.cfg.games_zoom), real) * (NEIGHBOUR if dim else 1.0))
+        self.consoles = self.make_consoles()
+        self._bg: dict = {}
+        self.wall_dy = 0         # the house wall's floor this much lower (real px): the upright phone's low shelf (compact_look sets it)
+        self._wall_dy_made = 0   # ...the one the cached backgrounds were made for
+        self._wallpapers = None   # names in the wallpapers folder, read once
+        self._plank = None
+        self._battery = (0.0, (None, False))
+        self._bar_cache: dict = {}
+        self._lift = 0
+        self.prefetch_ms = 0.0   # time spent getting carts ready this frame (perf.log)
+        self._backdrop = None    # the screen behind an open menu, already dimmed
+        self._backdrop_kept = None   # (background, what else made it, picture): the dimmed backdrop kept between menu openings
+        self._panels: dict = {}
+        self._panel_in_backdrop = None   # where the panel already is in _backdrop
+        self._warmed: set = set()        # shelves drawn off-screen already (warm_shelf)
+        self._scratch = None
+        self._fits: dict = {}
+        self._spaced: dict = {}          # shelf names in spaced capitals
+        self._caps_cache: dict = {}      # menu text in spaced capitals
+        self._studio_cart: dict = {}     # the studio's tilted cart
+        self._level_shown = None         # (kind, value shown, time): the level bar's glide
+
+    # -- cached pieces ------------------------------------------------------
+
+    def make_consoles(self):
+        """The Systems page's pictures: the owner's own (if chosen; a system without one keeps
+        CartShelf's), else CartShelf's code-drawn console icons (assets/consoles_drawn; owner 2026-11-21:
+        they replaced the AI badges; 2026-11-22: one "CartShelf" set for every build, no _public folder),
+        else a console drawn in code."""
+        dirs = self.console_dirs()
+        drawn, aliases, programs = dirs[-1:], None, None
+        from .profiles import PROFILES
+        prof = PROFILES.get(getattr(self.cfg, "profile", "") or "")
+        if prof is not None and prof.build == "pc":
+            # the store launchers' own icons, read from the user's install at start-up (pc/icons.py, never
+            # shipped); without one, our Deck-style drawing
+            from .pc.custom import page_picture as programs      # the user's own programs there: their icons
+            from .pc.icons import folder
+            drawn = [folder(self.cfg.data_dir)] + drawn
+            aliases = {"steam": "ports", "epic": "ports", "minecraft": "ports", "riot": "ports"}
+        from . import folder_look            # custom folders (folders.py): drawn in code, in their colour
+        data_dir = self.cfg.data_dir
+        cache = ConsoleCache([], dirs[:-1], drawn=drawn, aliases=aliases,
+                             special=lambda sid: folder_look.picture(data_dir, sid, base_console_h())
+                             or (programs is not None and programs(data_dir, sid, base_console_h()))
+                             or (add_system.picture(sid, base_console_h()) if aliases is None else None))
+        cache.colour = self._console_colour
+        return cache
+
+    def _console_colour(self, sid: str, pic: pygame.Surface) -> pygame.Surface:
+        """CartShelf's drawn console in the colour the user chose for it (console_colours.py), else as it is."""
+        if not getattr(self.theme, "console_systems", None):
+            return pic
+        from . import console_colours
+        if not console_colours.follows(self.theme, sid):
+            return pic
+        rgb, finish = console_colours.chosen(self.theme, sid)
+        return self.console_store.get(sid, pic, rgb, finish, lambda: console_colours.recolour(pic, sid, rgb, finish))
+
+    @cached_property
+    def console_store(self):
+        from .console_store import Store          # the recoloured ones, kept on disk
+        return Store(self.cfg.data_dir / "cache" / "consoles")
+
+    def console_dirs(self) -> list:
+        """Where the Systems page's pictures come from, first match wins (Interface > Console
+        pictures): <data_dir>/consoles when "own" is chosen, then the drawn console icons."""
+        from .config import PROJECT_ROOT
+        own = [self.cfg.data_dir / "consoles"] if self.cfg.console_art == "own" else []
+        return own + [PROJECT_ROOT / "assets" / "consoles_drawn"]   # every build (owner 2026-11-22: "CartShelf" only)
+
+    def reset_theme(self) -> None:
+        """Redraw the background, shelf and bar after a theme change."""
+        from . import scene as scene_module
+        scene_module.follow(self.theme)
+        self._warmed.clear()
+        self._bg.clear()
+        self._backdrop_kept = None       # (made from the old background: let both go)
+        self._plank = None
+        self._bar_cache = {}
+
+    BG_MB = 45
+
+    def _backdrop_made(self, app):
+        """What the menu's backdrop is made of besides its background picture (the stickers and their look), to tell whether the kept one
+        still fits; None = not kept (the phone's narrow screen draws its stickers its own way)."""
+        stickers = ()
+        if getattr(app, "desk", None) and self.theme.scene in ("desk", "wall"):
+            if getattr(app, "build", "") == "android" and self.w * 2 < self.h * 3:
+                return None
+            from . import poster_look
+            stickers = (tuple((p.sticker, p.x, p.y, getattr(p, "angle", 0), getattr(p, "peel", False), getattr(p, "size", 1.0)) for p in app.desk),
+                        bool(poster_look.STATE["on"]))
+        return (self.w, self.h, scale.S, self.theme.scene, stickers, MENU_STICKER_DIM)
+
+    def background(self, shelf) -> pygame.Surface:
+        if self.wall_dy != self._wall_dy_made:          # the phone turned (upright <-> sideways): the wall's lower part moves
+            self._bg.clear()
+            self._wall_dy_made = self.wall_dy
+        key = shelf.id if shelf else "home"
+        if getattr(self, "_bg_stale", False):     # a wallpaper that was only in the cloud is here now
+            self._bg_stale = False
+            self._bg.clear()
+        if key in self._bg:
+            return self._bg[key]
+        surf = None
+        if self._wallpapers is None:   # read the folder once, not per shelf
+            try:
+                self._wallpapers = {p.name for p in self.cfg.wallpapers_dir.iterdir()}
+            except OSError:
+                self._wallpapers = set()
+        for name in (f"{key}.png", "default.png"):
+            path = self.cfg.wallpapers_dir / name
+            if name in self._wallpapers and safe_fs.is_file(path) and not later(path, done=lambda: setattr(self, "_bg_stale", True)):
+                try:
+                    img = pygame.image.load(str(path))
+                    surf = pygame.transform.smoothscale(img, (self.w, self.h))
+                    break
+                except pygame.error:
+                    pass
+        if surf is None and self.theme.scene == "wall":
+            from . import wall_scene
+            surf = self._bg.get("_wall")  # one wall for every system, like the desk
+            if surf is None:
+                surf = wall_scene.wall(self.w, self.h, self.theme.wall_paint, with_brackets=False,   # (the board draws them: wall_scene.board)
+                                       dy=self.wall_dy)
+                surf = surf.convert() if pygame.display.get_surface() else surf
+                self._bg["_wall"] = surf
+            self._bg[key] = surf
+            return surf
+        if surf is None and self.theme.scene == "desk":
+            from .scene import desk_surface
+            surf = self._bg.get("_desk")  # one desk for every system, converted once
+            if surf is None:
+                from .desk_styles import STYLES
+                ds = self.theme.desk_style                         # brushed metal, drafting table, ... (2026-11-25)
+                style = STYLES.get(ds) if isinstance(ds, str) else None     # (a hand-edited theme.json: the wood desk)
+                surf = (style[1](self.w, self.h, lamp=self.theme.bg_glow) if style else
+                        desk_surface(self.w, self.h, self.theme.desk(), lamp=self.theme.bg_glow))
+                surf = surf.convert() if pygame.display.get_surface() else surf
+                self._bg["_desk"] = surf
+            self._bg[key] = surf
+            return surf
+        if surf is None:
+            top, bottom, glow_colour = self.theme.background(shelf.color if shelf else (90, 90, 100))
+            surf = vgrad((self.w, self.h), top, bottom)
+            if self.theme.bg_glow:
+                glow = pygame.Surface((self.w, self.h), pygame.SRCALPHA)
+                # wider than 16:9 (Android phones, flexible width 2026-11-22): the glow widens with the canvas;
+                # up to 16:9 (the SP's 720, the PC's 1280) fx is exactly 1 and nothing moves
+                fx = 1.0 if self.w <= P(WIDE_16_9 + 16) else self.w / P(WIDE_16_9)
+                for i in range(14, 0, -1):
+                    gw = P(40 * i + 60) if fx == 1 else int(round(P(40 * i + 60) * fx))
+                    pygame.draw.ellipse(glow, (*glow_colour, 7),
+                                        pygame.Rect(0, 0, gw, P(22 * i + 40))
+                                        .move(self.w / 2 - (P(20 * i + 30) if fx == 1 else gw / 2),
+                                              P(230) - P(11 * i + 20)))
+                surf.blit(glow, (0, 0))
+        self._bg[key] = surf.convert() if pygame.display.get_surface() else surf
+        got = self._bg[key]
+        if scale.S != 1:        # above 1x: at most BG_MB of per-shelf backgrounds (pc-speed-2026-11-22: 95 MB at 1.5)
+            scale.trim(self._bg, 10 ** 9, self.BG_MB, keep={"_desk", "_wall", "home", key})
+        return got
+
+    def plank(self) -> pygame.Surface:
+        if self._plank is None:
+            p = pygame.Surface((self.w, P(70)), pygame.SRCALPHA)
+            wood = self.theme.wood()
+            p.blit(vgrad((self.w, P(14)), shade(wood, 1.08), shade(wood, 0.89)), (0, 0))
+            p.blit(vgrad((self.w, P(20)), shade(wood, 0.71), shade(wood, 0.49)), (0, P(14)))
+            for i, y in enumerate((4, 8, 11)):
+                pygame.draw.line(p, shade(wood, 0.95), (0, P(y)), (self.w, P(y + (i % 2))), P(1))
+            pygame.draw.line(p, shade(wood, 1.24), (0, 0), (self.w, 0), P(1))
+            pygame.draw.line(p, shade(wood, 0.38), (0, P(14)), (self.w, P(14)), P(1))
+            sh_h = P(36)
+            shadow = vgrad((self.w, sh_h), (0, 0, 0), (0, 0, 0))
+            shadow.fill((0, 0, 0, 0))
+            for y in range(sh_h):
+                pygame.draw.line(shadow, (0, 0, 0, int(120 * (1 - y / sh_h) ** 2)), (0, y), (self.w, y))
+            p.blit(shadow, (0, P(34)))
+            self._plank = p
+        return self._plank
+
+    def battery(self):
+        now = time.monotonic()
+        if now - self._battery[0] > 30:
+            if getattr(self.cfg, "profile", "") == "android":    # apps can't read /sys there; asked every 30 s too
+                from .android import battery
+                self._battery = (now, battery.read())
+            else:
+                self._battery = (now, _battery())
+        return self._battery[1][0]
+
+    def charging(self) -> bool:
+        self.battery()
+        return self._battery[1][1]
+
+    def clock_text(self) -> str:
+        """"9:05", "21:40", "0:16" (24 h), "9:05 PM" (12 h): one leading zero dropped, never the hour's only digit
+        (lstrip("0") made "00:16" ":16" from midnight to 1 am; owner's screenshot, 2026-11-26)."""
+        words = time.strftime("%H:%M" if self.cfg.clock_24h else "%I:%M %p")
+        return words[1:] if words[:1] == "0" and words[1:2].isdigit() else words
+
+    def _name_alpha(self, app, shelf) -> float:
+        """How visible the fading shelf name is now (0 when off or done)."""
+        lab = app.shelf_label
+        if self.cfg.shelf_name != "fade" or not lab or lab[0] != shelf.id or app.mode != "shelf":
+            return 0.0
+        from .anim import label_alpha
+        return label_alpha(app.t - lab[1])
+
+    def _shelf_name(self, c, app, shelf, alpha: float, bar_top) -> None:
+        """Slot-style system name (2026-11-19, owner's request from slot's carousel): small
+        spaced capitals, centred just above the bottom bar, or on the dots' line when
+        there is no bar; fades per anim.label_alpha."""
+        key = shelf.title
+        img = self._spaced.get(key)
+        if img is None:
+            img = self._spaced[key] = self._spaced_text(shelf.title.upper(), P(19), (240, 240, 244))
+        y = (bar_top - P(12) if bar_top is not None else P(440)) - img.get_height() // 2
+        x = int((self._middle[0] if self._middle else self.w / 2) - img.get_width() / 2)
+        img.set_alpha(int(255 * alpha))
+        c.blit(img, (x, y))
+
+    def _spaced_text(self, words: str, size: int, colour) -> pygame.Surface:
+        """Letter-spaced text with a soft shadow, as one picture."""
+        f = font(size)                 # `size` in real pixels (callers use P)
+        gap = P(3)
+        glyphs = [f.render(ch, True, colour) for ch in words]
+        shades = [f.render(ch, True, (0, 0, 0)) for ch in words]
+        w = sum(g.get_width() for g in glyphs) + gap * max(0, len(glyphs) - 1) + P(2)
+        h = f.get_height() + P(2)
+        surf = pygame.Surface((w, h), pygame.SRCALPHA)
+        x = 0
+        for g, s in zip(glyphs, shades):
+            s.set_alpha(130)
+            surf.blit(s, (x + P(1), P(1)))
+            surf.blit(g, (x, 0))
+            x += g.get_width() + gap
+        return surf
+
+    def _title_alpha(self, app) -> float:
+        game = app.game
+        if game is None:
+            return 1.0
+        if getattr(app, "switcher", None) is not None:
+            return 0.0      # the quick switcher's own name is there: the shelf's title showed through it (manager, 2026-11-25)
+        from .anim import ease_out_cubic, span
+        fx = app.fx.get("insert", app.t, game.key)
+        if fx:
+            return 1 - ease_out_cubic(span(fx.progress(app.t), 0.0, 0.12))   # gone before the cart passes
+        fx = app.fx.get("eject", app.t, game.key)
+        if fx:   # back once the cart has nearly grown back to its place (it hovers over the title)
+            return ease_out_cubic(span(fx.progress(app.t), 0.88, 1.0))
+        return bin_drop.title(app)
+
+    def _bar_slide(self, app, bar_shown: bool):
+        """None when no insert / eject needs the bar; else how far below its place it is
+        (0 = in place). A bar that is normally hidden slides up, and away again after."""
+        from .anim import kind_of
+        game = app.game
+        if app.mode != "shelf" or game is None or kind_of(game.system.media) == "box":
+            return None
+        fx = app.fx.get("insert", app.t, game.key) or app.fx.get("eject", app.t, game.key)
+        if fx is None:
+            return None
+        if bar_shown:
+            return 0
+        from .anim import ease_in_cubic, ease_out_cubic, span
+        from .bars import bar_height
+        p = fx.progress(app.t)
+        out = (1 - ease_out_cubic(span(p, 0.0, 0.2))) if fx.kind == "insert" else ease_in_cubic(span(p, 0.8, 1.0))
+        return int(bar_height(self.theme, self.bar_system(app)) * out)
+
+    def forget_screen(self) -> None:
+        """Drop every picture converted for the screen CartShelf had before a game (2026-11-21,
+        owner: after exiting Sonic Mania "the black appeared around the game cart"; perf.log
+        showed 50-95 ms frames with nothing to build). pygame.display.quit()/init() can give a
+        screen of another pixel format; pictures converted for the old one then draw slowly or
+        black. Everything is rebuilt for the new screen: the cart caches (art.clear in launch),
+        and here the backgrounds, bars, texts, shadows, turned discs, panels and console pictures."""
+        from . import art as art_module, bars, menu_look, shelf_fx, studio
+        menu_look.clear()   # menu tiles / rows / icons
+        self.__dict__.pop("_toast_cache", None)   # pop-up cards
+        self.__dict__.pop("_chip_ssh", None)       # status chip / pill
+        self.__dict__.pop("_pill_busy", None)
+        self.__dict__.pop("_demo_pill", None)      # demo note
+        self.__dict__.pop("_hint_rows", None)      # hint rows above the bar
+        from . import battery_icon
+        battery_icon.clear()                       # battery icons
+        # (desk stickers are NOT cleared: plain SRCALPHA pictures stay valid across a new screen,
+        #  and rebuilding them cost the RG SP slow frames after every game; see desk_look.warm)
+        self.reset_theme()
+        self._backdrop = None
+        self._backdrop_kept = None
+        self._panel_in_backdrop = None
+        self._panels.clear()
+        self._scratch = None
+        self.art.clear()
+        art_module._texts.clear()
+        art_module._masks.clear()
+        art_module._templates.clear()
+        art_module._template_scaled.clear()
+        shelf_fx._spun.clear()
+        shelf_fx._shadows.clear()
+        bars._console_bars.clear()
+        slot_door.clear()
+        bars._bases.clear()
+        bars._inks.clear()
+        studio._mat_cache.clear()
+        self.consoles = self.make_consoles()
+
+    def warm_up(self, app) -> None:
+        """Build the slow, drawn-once pieces (desk, wallpapers, shelf, bottom bars) at
+        start-up instead of on the first frame that needs them: on the RG SP the desk
+        took ~180 ms and the drawn bar ~340 ms (diagnostics, 2026-11-19)."""
+        from .bars import warm_up
+        self.background(None)
+        if app.shelf is not None and app.mode == "shelf":
+            self.background(app.shelf)
+        self.plank()
+        for s in app.shelves:      # console photos: read once for their shapes
+            if s.system:
+                self.consoles.aspect(s.id)
+        if "console_store" in self.__dict__:       # recoloured ones: kept for the next start / return
+            self.console_store.write({s.id for s in app.shelves})
+        warm_up(self, self.theme, self.w, [s.system.id for s in app.shelves if s.system])
+        self.warm_menu(app)
+        from . import desk_look           # desk stickers + the Desk Editor's pieces (perf.log 2026-11-22)
+        desk_look.warm(getattr(app, "desk", None))
+        from . import loading_look        # the loading screen's desk + logo, so a launch never waits for them
+        loading_look.warm(app)
+        from . import sticker_place       # where the seals go: 10-130 ms at the first one on the SP (bench 2, 2026-11-23)
+        sticker_place.warm()
+        self.art.stickers = lambda game: sticker_place.sides(app, game)
+
+    def warm_menu(self, app) -> None:
+        """Draw the START menu's tile grid once off-screen, with each tile chosen in turn, so
+        its tiles, icons, logo and texts are made before START is pressed (2026-11-21: the
+        first START press was the slowest menu frame on the RG SP, 89 ms; PC 10.5 ms -> the
+        same frame afterwards ~1 ms). Same look: it only fills menu_look's cache."""
+        from . import menu_look, menus
+        try:
+            menu = menus.main_menu(app).load()
+        except Exception:     # a menu value that can't be read must never stop start-up
+            return
+        scratch = pygame.Surface((self.w, self.h))
+        for sel in range(len(menu.items)):
+            menu.sel, menu.top = sel, 0
+            menu_look.draw(scratch, menu)
+        if motion.on(app.cfg, "glide"):
+            menu_look.warm_glide(menu)
+
+    def bar_system(self, app):
+        """Which console's bar to show ("Match console"): the selected game's system,
+        or on the Systems page the console being looked at."""
+        if app.mode == "home":
+            if not app.shelves:
+                return None
+            shelf = app.shelves[app.home_i]
+            return shelf.system.id if shelf.system else None
+        return self.bottom(app)[0]
+
+    # -- the bottom follows the shape in view (owner, 2026-11-22) --------------------------------
+    # A shelf whose games show different bottoms (a custom folder, Steam with carts and discs) keeps the
+    # current bottom while the cursor moves or is held; after BOTTOM_REST s resting on a game with another
+    # bottom, the slot's width eases to the new one and the colours cross-fade, over BOTTOM_EASE s with the
+    # Up / Down ease. The slot stays open the whole time (no shrink and reopen). A shelf with one bottom
+    # never changes it, so nothing differs there.
+    BOTTOM_REST = 0.2
+    BOTTOM_EASE = 0.15
+
+    def bottom(self, app):
+        """(the bottom shown, the bottom it is fading from or None, fade 0..1) for the shelf."""
+        game = app.game
+        if game is None:                 # an empty shelf (empty_shelf.py): its own system's
+            system = getattr(app.shelf, "system", None)
+            return (system.id if system is not None else None), None, 1.0
+        want = bottom_of(self.theme, game)
+        b = self.__dict__.setdefault("_bot", {"shelf": None, "shown": None})
+        now = app.t
+        shelf_id = app.shelf.id if app.shelf is not None else None
+        if (b["shelf"] != shelf_id or b["shown"] is None or not self.cfg.animations
+                or app.fx.get("insert", now) or app.fx.get("eject", now)):
+            b.update(shelf=shelf_id, shown=want, want=want, since=now, frm=None, t0=now, cart_w=None)
+            return want, None, 1.0
+        if want != b["want"]:
+            b["want"], b["since"] = want, now
+        if want != b["shown"] and app.cam == float(app.index) and now - b["since"] >= self.BOTTOM_REST:
+            slot = getattr(self, "_slot", None)
+            b.update(frm=b["shown"], t0=now, shown=want,
+                     from_w=self._entry_w(b["shown"], slot[0] if slot else None))
+        if want != b["shown"]:              # held: the old bottom keeps the old cart's opening
+            if b.get("cart_w") is None:
+                b["cart_w"] = self._held_w if getattr(self, "_held_w", None) else None
+        else:
+            b["cart_w"] = None
+        k = 1.0
+        if b["frm"] is not None:
+            k = ease_out_cubic(min(1.0, max(0.0, now - b["t0"]) / self.BOTTOM_EASE))
+            if k >= 1.0:
+                b["frm"] = None
+        return b["shown"], b["frm"], k
+
+    def bar_cart_w(self, app):
+        """The opening's cart width: the selected cart's, or while the bottom holds (see bottom) the
+        cart it was last fitted to."""
+        from .bars import ZOOM
+        from .config import zoom_factor
+        ZOOM[0] = zoom_factor(self.cfg.games_zoom)     # a disc drive's well follows it below Normal (bars.bar_layers)
+        if app.mode == "shelf" and app.game is not None:
+            self.bottom(app)
+            held = self._bot.get("cart_w")
+            if held is not None:
+                return held
+        w = self._live_cart_w(app)
+        if app.mode == "shelf":
+            self._held_w = w
+        return w
+
+    SLOT_ZOOM_MAX = 1.15   # Large: at Largest a slot 1.3x wide reaches the bars' buttons / chevrons (manager's pick b, 2026-11-25)
+
+    def _live_cart_w(self, app):
+        """Width of the selected cart's picture on the shelf, so the bar's opening fits the
+        cart actually going in (a Skraper cart photo is its own shape); None on the Systems
+        page."""
+        from .bars import ZOOM
+        from .config import zoom_factor
+        zoom = zoom_factor(self.cfg.games_zoom)
+        ZOOM[0] = zoom
+        if app.mode == "home" or app.game is None:
+            return None
+        zoom = min(zoom, self.SLOT_ZOOM_MAX)
+        try:                                 # the slot follows the cart at every Games size (owner, 2026-11-25), up to Large
+            real = getattr(app.shelf, "real", False)
+            return self.art.get(app.game, box_height(app.game.system.media, zoom, real), real=real).get_width()
+        except Exception:   # never let a picture stop the frame
+            return None
+
+    @staticmethod
+    def _entry_w(sid, rect_w):
+        """How wide a bottom's opening is: a disc drive's bowl has its own size (smaller below Normal), a cart slot the width given."""
+        from .bars import CONSOLE_BARS, bowl_width
+        entry = CONSOLE_BARS.get(sid, {}).get("entry")
+        return bowl_width(sid) if entry and entry[0] == "bowl" else rect_w
+
+    def _fade_from(self, app):
+        """(old bottom, fade 0..1, the old bottom's opening width now) while the bottom cross-fades to a
+        new console's; else None. Both openings share one width that eases from the old size to the new."""
+        if app.mode != "shelf":
+            return None
+        new, frm, k = self.bottom(app)
+        if frm is None or k >= 1.0:
+            return None
+        slot = getattr(self, "_slot", None)
+        start = self._bot.get("from_w")
+        if slot:                          # the new one has a cart slot: already easing (slot_width)
+            w = slot[0]
+        else:                             # the new one is a disc drive: the old slot eases to its size
+            end = self._entry_w(new, start)
+            w = start + (end - start) * k if start and end else start
+        return frm, k, w
+
+    SLOT_SPEED = 9.0   # how quickly the opening slides to a new cart's width (per second)
+
+    def slot_width(self, app):
+        """The bar's opening right now (owner, 2026-11-20: "an animation of it getting wider
+        and shrinking to the size of the cart when you change it"): it eases from the last
+        cart's width to the selected cart's, and snaps while a cart goes in or comes out.
+        None when the bar has no cartridge opening for this system."""
+        from .bars import bar_layers, fitted_width, CONSOLE_BARS, BAY_STYLES, OLD_STYLES, slot_for
+        sid, cart_w = self.bar_system(app), self.bar_cart_w(app)
+        style = OLD_STYLES.get(self.theme.bar_style, self.theme.bar_style)
+        if style in BAY_STYLES:
+            target = slot_for(cart_w) if cart_w else None
+        elif style == "system" and sid in CONSOLE_BARS and CONSOLE_BARS[sid]["entry"][0] == "rect":
+            target = fitted_width(sid, cart_w)
+        else:
+            target = None
+        if target is None:
+            self._slot = None
+            self.slot_moving = False
+            return None
+        now = app.t
+        shown, last = self._slot if getattr(self, "_slot", None) else (target, now)
+        b = getattr(self, "_bot", None)
+        fading = app.mode == "shelf" and b is not None and b.get("frm") is not None
+        if app.fx.get("insert", now) or app.fx.get("eject", now):
+            shown = target
+        elif fading:                         # a new bottom: from the old width with the Up / Down ease
+            _, _, k = self.bottom(app)
+            start = b.get("from_w") or target
+            shown = start + (target - start) * k
+        else:
+            k = 1 - math.exp(-max(0.0, now - last) * self.SLOT_SPEED)
+            shown += (target - shown) * k
+            if abs(target - shown) < 1:
+                shown = target
+        self._slot = (shown, now)
+        self.slot_moving = shown != target
+        return shown
+
+    def prefetch(self, app) -> None:
+        """While nothing moves, get the carts next to the selected one ready, one per
+        frame, so scrolling onto them doesn't stop to read their labels. On the Systems
+        page: the carts that will show when the console in view is opened. In the Cart Editor:
+        its shape grid's pictures first."""
+        if app.studio is not None and app.studio.game is not None:       # (the Console Editor has none)
+            from . import studio
+            t0 = time.perf_counter()
+            if studio.ready_shapes(self, app.studio):
+                self.prefetch_ms = (time.perf_counter() - t0) * 1000
+                return
+        if app.mode == "shelf":
+            shelf, i = app.shelf, app.index
+        elif app.shelves and app.home_cam == float(app.home_i):
+            shelf = app.shelves[app.home_i]
+            i = app.state.positions.get(shelf.id, 0)
+        else:
+            return
+        if shelf is None or not shelf.games:
+            return
+        if app.mode == "home":   # the stand-in carts first (one shape per frame)
+            for g in shelf.games[:40]:
+                if self.art.placeholder_base(g.system.media, g.system.short):
+                    return
+        n = len(shelf.games)
+        i = max(0, min(n - 1, i))
+        order = [i, i + 1, i - 1, i + 2, i - 2, i + 3, i - 3, i + 4, i + 5, i + 6, i - 4] if app.mode == "home" \
+            else [i + d for d in (1, -1, 0, 2, -2, 3, -3, 4, -4, 5, -5, 6, 7, 8, -6)]   # 0: the selected
+            # cart's own neighbour (dimmed) size, for when a press moves it aside
+        real = getattr(shelf, "real", False)
+        if real:        # small carts: more of them on the screen (shelf_fx.draw_media)
+            order = order + [i + d for k in range(6, 12) for d in (k, -k) if i + d not in order]
+        t0 = time.perf_counter()
+        # the carts one press from being selected also get their selected size ready: on the
+        # Systems page the one the shelf opens on, on a shelf the ones either side
+        wanted = [j for j in order if 0 <= j < n]
+        near = sum(1 for j in wanted[:1 if app.mode == "home" else 2])
+        busy = self.art.prefetch([shelf.games[j] for j in wanted], selectable=near, real=real)
+        if not busy and app.mode == "home" and shelf.id not in self._warmed:
+            self.warm_shelf(app)
+        elif not busy and app.mode == "shelf":
+            # the shelves L / R would open, so switching is instant (2026-11-20)
+            k = app.shelf_i
+            for j in (k + 1, k - 1):
+                if 0 <= j < len(app.shelves) and app.shelves[j].games:
+                    other = app.shelves[j]
+                    m = len(other.games)
+                    at = max(0, min(m - 1, app.state.positions.get(other.id, 0)))
+                    near = [other.games[x] for x in (at, at + 1, at - 1, at + 2, at - 2) if 0 <= x < m]
+                    if self.art.prefetch(near, real=getattr(other, "real", False)):
+                        break
+        self.prefetch_ms = (time.perf_counter() - t0) * 1000
+
+    def warm_shelf(self, app) -> None:
+        """Draw the shelf of the console in view once, off-screen, so opening it finds
+        everything ready: carts at their sizes, text, background, bar. 2026-11-19: the
+        first frame of a shelf still took 130-340 ms on the RG SP (perf.log) with no cart
+        art drawn: it was these first-time pieces (6 smooth resizes, ~7 new texts, the
+        background copy, wallpaper look-ups). Done once per console while resting on
+        the Systems page."""
+        from . import art as art_module
+        shelf_id = app.shelves[app.home_i].id
+        saved = (app.mode, app.shelf_i, app.cam, app.shelf_t, app.shelf_dir, self._lift,
+                 self.art.focus, art_module.DRAFT[0], art_module.EXACT_LEFT[0])
+        try:
+            app.mode, app.shelf_i, app.shelf_t = "shelf", app.home_i, 1.0
+            app.cam = float(app.index)
+            self.art.focus = app.game.key if app.game else None
+            art_module.DRAFT[0] = False
+            art_module.EXACT_LEFT[0] = 99
+            if self._scratch is None:
+                self._scratch = pygame.Surface((self.w, self.h)).convert() \
+                    if pygame.display.get_surface() else pygame.Surface((self.w, self.h))
+            self._scene(self._scratch, app)
+            self._warmed.add(shelf_id)
+        finally:
+            (app.mode, app.shelf_i, app.cam, app.shelf_t, app.shelf_dir, self._lift,
+             self.art.focus, art_module.DRAFT[0], art_module.EXACT_LEFT[0]) = saved
+
+    def bar_visible(self, app) -> bool:
+        """The bottom bar: on every shelf, or only while a game that goes INTO the bay is selected:
+        a cartridge (its slot) or a disc (its CD drive: owner, 2026-11-22, "the CD drive should
+        always show on disc systems"; PS1, PC Engine CD, Dreamcast). Ports boxes zoom instead.
+        Never on the Systems page, whatever the setting (owner, 2026-11-23, every build)."""
+        if app.mode == "home":
+            return False
+        if app.playing is not None:                      # PC: the game that runs is in the slot
+            from . import slot_show
+            if slot_show.chosen(app):
+                return True
+        mode = self.theme.bar_mode
+        if mode == "all":
+            return True
+        if mode == "carts" and app.mode == "shelf" and app.game is not None:
+            from .anim import kind_of
+            if kind_of(app.game.system.media) in ("cart", "disc"):
+                return True
+            # a shelf of mixed shapes keeps its bar over a box / Deck too: no bar popping in and out
+            shelf = app.shelf
+            return bool(shelf is not None and getattr(shelf, "shaped", False)
+                        and any(kind_of(m) in ("cart", "disc") for m in getattr(shelf, "medias", ())))
+        return False
+
+    # -- frame --------------------------------------------------------------
+
+    def draw(self, c: pygame.Surface, app) -> None:
+        """One frame. Behind a menu (not the theme editor, which previews changes live)
+        the screen is kept as a still, dimmed picture: redrawing the shelf and a
+        full-screen shade under it cost 40-45 ms a frame on the RG SP (perf.log)."""
+        self.side_row = self._middle = None            # only _scene makes them; a menu, page or the upright look has none
+        pointer.begin_frame(app)        # mouse / touch (pointer.py, PC only): this frame's clickable things
+        device = getattr(getattr(app, "input", None), "last_device", "pad")
+        hint_keys.TV[0] = getattr(getattr(app, "input", None), "tv", False)
+        if device != hint_keys.DEVICE[0]:
+            hint_keys.DEVICE[0] = device
+            self._backdrop = None       # the menu's still picture holds its hints: redraw it
+        ld = getattr(app, "loading", None)
+        if ld:                          # a game is starting, or couldn't (loading_look.py): whole screen
+            import time as _time
+            from . import loading_look
+            loading_look.draw(c, app, ld["game"], _time.monotonic() - ld["start"], ld.get("error"))
+            return
+        if getattr(app, "scanning", None) is not None:   # START > Rescan games' bar (scan_look.py)
+            from .scan_look import draw as draw_scan
+            draw_scan(c, app.scanning, wave=motion.on(app.cfg, "wave") == "full")
+            self._overlays(c, app)
+            return
+        if getattr(app, "search", None) is not None:   # search has the whole screen (search.py)
+            inp = getattr(app, "input", None)
+            if getattr(inp, "remote", False) and inp.last_device == "touch":   # Android and a finger (owner's pick A)
+                from .android import touch_search
+                touch_search.draw(c, app)
+            else:
+                from .search import draw as draw_search
+                draw_search(c, app.search)
+            self._overlays(c, app)
+            return
+        if self._typing(app):                          # the on-screen keyboard: in its page's place, not over it (owner, 2026-11-23)
+            self._backdrop = None                      # else _panel puts the keyboard into the menu's still picture
+            self._keyboard_ground(c, app)
+            self._overlays(c, app)
+            return
+        if getattr(app, "desk_editor", None) is not None:   # the Desk Editor: the desk alone (desk_look)
+            from . import desk_look
+            back = self.background(None if app.mode == "home" else app.shelf)
+            if app.desk_editor.field is not None:           # Android, upright
+                from .android import desk_touch
+                desk_touch.draw(self, c, app, app.desk_editor, back)
+            elif getattr(app, "build", "") == "android" and getattr(getattr(app, "input", None), "last_device", "") == "touch":
+                from .android import desk_touch
+                desk_touch.draw_side(c, app, app.desk_editor, back)
+            else:
+                desk_look.draw_editor(c, app.desk_editor, back)
+            self._overlays(c, app)
+            return
+        if getattr(app, "waking", None) is not None and wake.draw(self, c, app):       # the console, before its shelf
+            self._overlays(c, app)
+            return
+        if getattr(app, "studio_move", None) is not None and studio_move.draw(self, c, app):   # the cart on its way there / back
+            self._overlays(c, app)
+            return
+        if getattr(app, "studio", None) is not None:   # the cart studio has the whole screen
+            if app.studio.game is None:                # the Console Editor (console_editor.py)
+                from .console_editor import draw as draw_editor
+                draw_editor(self, c, app, app.studio)
+                self._overlays(c, app)
+                return
+            from .studio import draw as draw_studio
+            draw_studio(self, c, app, app.studio)
+            self._overlays(c, app)
+            return
+        self.art.focus = app.game.key if app.mode == "shelf" and app.game else None
+        from . import art as art_module
+        art_module.DRAFT[0] = bool(getattr(app, "carts_moving", app.animating)) and not app.menu   # see art.draft
+        art_module.EXACT_LEFT[0] = 2
+        still_menu = (app.menu is not None and not getattr(app.menu, "preview", False)
+                      and not app.entry and not app.wizard)
+        if not still_menu:
+            self._backdrop = None
+        elif self._backdrop is not None:
+            c.blit(self._backdrop, (0, 0))
+            self._overlays(c, app)
+            return
+        if still_menu:
+            # slot's menu sits on the darkened desk alone: no carts, no bar (2026-11-20)
+            bg = self.background(None if app.mode == "home" else app.shelf)
+            made = self._backdrop_made(app)
+            kept = self._backdrop_kept
+            if made is not None and kept is not None and kept[0] is bg and kept[1] == made:
+                # the same backdrop as the last opening (SP perf.log 2026-11-27: every START menu's first frame drew 3.4 screens,
+                # 81-94 ms against 45): the kept picture, word for word the one below would make
+                c.blit(kept[2], (0, 0))
+                self._backdrop = kept[2].copy()      # (its own copy: _panel paints the panel into _backdrop)
+                self._panel_in_backdrop = None
+                bin_drop.draw(c, app)               # (as the end of draw)
+                self._overlays(c, app)
+                return
+            c.blit(bg, (0, 0))
+            if getattr(app, "desk", None) and self.theme.scene in ("desk", "wall"):   # stickers stay behind the menu,
+                from . import desk_look                                     # darker (owner, 2026-11-22:
+                layer = pygame.Surface((self.w, self.h), pygame.SRCALPHA)   # "stronger dimming", so the
+                if getattr(app, "build", "") == "android" and self.w * 2 < self.h * 3:     # menu's text reads clearly)
+                    from .android import desk_touch
+                    desk_touch.draw_stickers(layer, app)
+                else:
+                    desk_look.draw_stickers(layer, app.desk)
+                # only where the stickers are: the rest of the layer is see-through (multiplied it stays so, blitted it changes
+                # nothing). SP frame profile 2026-11-28: the whole-screen multiply was 19.5 ms of the menu's first frame
+                spot = layer.get_bounding_rect()
+                if spot.w and spot.h:
+                    layer.fill(MENU_STICKER_DIM, spot, special_flags=pygame.BLEND_RGBA_MULT)
+                    c.blit(layer, spot.topleft, spot)
+            veil = pygame.Surface((self.w, self.h))
+            veil.set_alpha(120)
+            c.blit(veil, (0, 0))
+            self._backdrop = c.copy()
+            self._panel_in_backdrop = None
+            self._backdrop_kept = (bg, made, self._backdrop.copy()) if made is not None else None
+        elif self.w * 2 < self.h * 3:
+            # narrower than 3:2 (Android: the Flip's cover screen, square / 4:3 handhelds): the owner's "cover B"
+            # compact view replaces the shelf / Systems scene only (compact_look.py). Never true on the SP (exactly
+            # 3:2), 16:9 or wider canvases; everything above (menus, search, studio...) and the overlays are unchanged.
+            from . import compact_look
+            compact_look.draw(self, c, app)
+            self._demo_note(c, app)
+        else:
+            self.wall_dy = 0                   # the normal shelf: the house wall as drawn (compact_look moves it)
+            self._scene(c, app)
+            self._demo_note(c, app)
+            line = getattr(app, "ffmpeg_line", None)
+            if line is not None and line.state is not None:
+                line.draw(c, app)              # PC: "Video previews need FFmpeg ... Get it?" (pc/ffmpeg_line.py)
+        bin_drop.draw(c, app)                  # in front of the shelf and the bar
+        self._overlays(c, app)
+
+    @staticmethod
+    def _typing(app) -> bool:
+        """The pad's / remote's / mouse's keyboard is up (a finger's has its own page: android/touch_entry.py)."""
+        inp = getattr(app, "input", None)
+        return bool(app.entry) and not (getattr(inp, "remote", False) and inp.last_device == "touch")
+
+    def _keyboard_ground(self, c, app) -> None:
+        """The kiosk cards' dark ground, and the page that is typed for."""
+        c.fill((2, 2, 4))
+        names, menu = [], app.menu
+        while menu is not None and len(names) < 2:
+            names.insert(0, menu.title)
+            menu = menu.parent
+        if names:
+            t = text(P(15), ellipsize("  >  ".join(names), font(P(15)), c.get_width() - P(40)), (150, 152, 160))
+            c.blit(t, (c.get_width() // 2 - t.get_width() // 2, P(20) - t.get_height() // 2))
+
+    def _overlays(self, c, app) -> None:
+        self._status_drop = P(34) if self._status_where(app) == "top-busy" else 0   # level card under the pill
+        if app.job:
+            self._job(c, app.job.progress)
+        if app.menu and not self._typing(app):
+            self._menu(c, app)
+        if app.entry:
+            inp = getattr(app, "input", None)
+            if getattr(inp, "remote", False) and inp.last_device == "touch":   # Android and a finger
+                from .android import touch_entry
+                touch_entry.draw(c, app)
+            else:
+                self._keyboard(c, app)
+        if app.toast:
+            self._toast(c, app)
+        shown = [lv for lv in (app.levels.latest if getattr(app, "levels", None) else None,
+                               getattr(app, "level_popup", None)) if lv]
+        if shown:
+            self._level_popup(c, max(shown, key=lambda lv: lv[2]))   # the newest change
+        self._remote_status(c, app)
+
+    def _level_popup(self, c, latest) -> None:
+        """Volume / brightness / night light, shown when the device's keys change a level
+        (osd.py) or MENU + L/R changes the night light. A card centred at the top (owner's
+        choice 2026-11-21, option C; it used to be slot's dark strip across the top)."""
+        from .osd import alpha
+        a = alpha(latest, time.monotonic())
+        if a <= 0:
+            return
+        kind, target = latest[0], max(0, min(100, latest[1]))
+        # glide to the new value rather than jump (levels arrive a few times a second)
+        now = time.monotonic()
+        shown = self._level_shown
+        if shown is None or shown[0] != kind:
+            value = target
+        else:
+            k = min(1.0, (now - shown[2]) * 14)
+            value = shown[1] + (target - shown[1]) * k
+            if abs(target - value) < 0.5:
+                value = target
+        self._level_shown = (kind, value, now)
+        value = int(round(value))
+        card = self._level_card(kind, value)
+        card.set_alpha(int(255 * a))
+        c.blit(card, ((self.w - card.get_width()) // 2, P(14) + self._status_drop))
+
+    # -- SSH connected / SD card busy (owner 2026-11-22: "I want to know when I am safe to
+    #    reboot"; chose option B: top right on every screen). Data: app.remote.latest
+    #    (remote_status.py, the features session): {"ssh": n, "busy": bool, "why": ...}.
+    STATUS_AMBER = (240, 168, 48)
+    _status_drop = 0          # how far the level card moves down while the amber pill shows
+
+    @staticmethod
+    def _status_low(app) -> bool:
+        """Screens whose top right is taken (Cart Editor header, search box) show
+        the status bottom right instead, where they have room."""
+        return any(getattr(app, k, None) is not None for k in ("studio", "search"))
+
+    def _status_where(self, app) -> str:
+        info = getattr(getattr(app, "remote", None), "latest", None) or {}
+        if info.get("busy") and not self._status_low(app):
+            return "top-busy"
+        return ""
+
+    def _remote_status(self, c, app) -> None:
+        remote = getattr(app, "remote", None)
+        info = getattr(remote, "latest", None) or {}
+        ssh, busy = bool(info.get("ssh")), bool(info.get("busy"))
+        if not (ssh or busy):
+            return
+        low = self._status_low(app)
+        y = self.h - P(18) - P(26) if low else P(16)
+        x = self.w - P(16)
+        if ssh:
+            chip = self._status_chip()
+            x -= chip.get_width()
+            c.blit(chip, (x, y + P(2)))
+            x -= P(8)
+        if busy:
+            pill = self._status_pill()
+            x -= pill.get_width()
+            c.blit(pill, (x, y))
+
+    def _status_chip(self) -> pygame.Surface:
+        """SSH connected: a small grey terminal chip, >_ in a rounded box (quiet)."""
+        chip = getattr(self, "_chip_ssh", None)
+        if chip is None:
+            grey = (150, 152, 160)
+            chip = pygame.Surface(scale.size(34, 22), pygame.SRCALPHA)
+            pen = Pen(chip)                    # drawn in the handheld's units (project B)
+            pen.rect((18, 19, 26, 210), (0, 0, 34, 22), border_radius=6)
+            pen.rect(grey, (0, 0, 34, 22), 1, border_radius=6)
+            pen.lines(grey, False, [(9, 7), (14, 11), (9, 15)], 2)
+            pen.line(grey, (17, 15), (24, 15), 2)
+            self._chip_ssh = chip
+        return chip
+
+    def _status_pill(self) -> pygame.Surface:
+        """SD card busy: an amber pill with an SD-card icon, obvious at a glance."""
+        pill = getattr(self, "_pill_busy", None)
+        if pill is None:
+            ink = (40, 28, 10)
+            words = text(P(15), "Saving to SD card - don't power off", ink)
+            pill = pygame.Surface((words.get_width() + P(44), P(26)), pygame.SRCALPHA)
+            pygame.draw.rect(pill, self.STATUS_AMBER, pill.get_rect(), border_radius=P(13))
+            pen = Pen(pill)
+            x, y = 12, 5
+            pen.polygon(ink, [(x, y + 3), (x + 3, y), (x + 12, y), (x + 12, y + 15), (x, y + 15)])
+            for k in range(3):
+                pen.rect(self.STATUS_AMBER, (x + 4 + k * 3, y + 2, 2, 4))
+            pill.blit(words, (P(32), P(13) - words.get_height() // 2))
+            self._pill_busy = pill
+        return pill
+
+    LEVEL_NAMES = {"volume": "Volume", "brightness": "Brightness", "warmth": "Night light"}
+
+    def _level_card(self, kind: str, value: int) -> pygame.Surface:
+        """Owner's choice 2026-11-21 (option C, replacing slot's dark strip): a card centred at
+        the top in the menu look: a coloured chip with the icon (blue speaker, yellow sun,
+        orange moon), the level's name, 16 blocks that light up in cream, and the percentage."""
+        import math
+        from . import menu_look as ml
+        w, h = 400, 48                          # handheld units: drawn through a Pen (project B)
+        card = pygame.Surface(scale.size(w, h), pygame.SRCALPHA)
+        pen = Pen(card)
+        pen.rect((18, 19, 26, 236), (0, 0, w, h), border_radius=14)
+        chip_col = {"volume": ml.colour(3), "brightness": ml.colour(1)}.get(kind, (236, 140, 50))
+        chip = pygame.Rect(10, 10, 28, 28)
+        pen.rect(chip_col, chip, border_radius=8)
+        cx, cy, ink = chip.centerx, chip.centery, ml.INK
+        if kind == "volume":
+            pen.rect(ink, (cx - 8, cy - 4, 5, 8))
+            pen.polygon(ink, [(cx - 4, cy - 4), (cx + 3, cy - 9), (cx + 3, cy + 9), (cx - 4, cy + 4)])
+            if value == 0:     # muted: a small cross instead of the sound wave
+                pen.line(ink, (cx + 5, cy - 3), (cx + 10, cy + 3), 2)
+                pen.line(ink, (cx + 10, cy - 3), (cx + 5, cy + 3), 2)
+            else:
+                pen.arc(ink, (cx, cy - 7, 12, 14), -1.0, 1.0, 2)
+        elif kind == "brightness":
+            pen.circle(ink, (cx, cy), 5)
+            for j in range(8):
+                ang = j * math.pi / 4
+                pen.line(ink, (cx + 8 * math.cos(ang), cy + 8 * math.sin(ang)),
+                         (cx + 11 * math.cos(ang), cy + 11 * math.sin(ang)), 2)
+        else:   # night light: a crescent moon
+            pen.circle(ink, (cx, cy), 9)
+            pen.circle(chip_col, (cx + 5, cy - 4), 8)
+        hh = card.get_height()
+        name = text(P(16), self.LEVEL_NAMES.get(kind, kind.capitalize()), ml.GREY)
+        card.blit(name, (P(48), hh // 2 - name.get_height() // 2))
+        blocks, bw, gap, x0 = 16, 9, 3, 150
+        lit = round(blocks * max(0, min(100, value)) / 100)
+        for j in range(blocks):
+            pen.rect(ml.CREAM if j < lit else ml.LINE, (x0 + j * (bw + gap), h // 2 - 9, bw, 18), border_radius=3)
+        pct = text(P(17), f"{value}%", ml.CREAM)
+        card.blit(pct, (card.get_width() - P(14) - pct.get_width(), hh // 2 - pct.get_height() // 2))
+        return card
+
+    VIDEO_FOOT = 175   # a darker fade under the text at the bottom (0-255 at the very bottom)
+    VIDEO_FOOT_TOP = 330   # where that fade starts (just under the shelf)
+
+    def _video_backdrop(self, c, player) -> None:
+        """Video snaps behind the shelf (video.py, 2026-11-22). ffmpeg sends full-screen frames
+        already blurred and darkened (video.DIM); the foot fade is added once per new frame, so a
+        frame is one plain copy (the Python blur + full-screen blends cost ~58 ms on the SP)."""
+        frame = player.frame()
+        if frame is None:
+            return
+        # a darker fade up from the bottom under the title, hints, clock and battery (UI design
+        # session, 2026-11-22: a bright video, e.g. a white sky, washed that text out)
+        foot = getattr(self, "_video_foot", None)
+        if foot is None or foot.get_width() != self.w:
+            top = P(self.VIDEO_FOOT_TOP)
+            foot = self._video_foot = pygame.Surface((self.w, self.h - top), pygame.SRCALPHA)
+            for y in range(self.h - top):
+                k = min(1.0, y / ((self.h - top) * 0.6))
+                pygame.draw.line(foot, (0, 0, 0, int(self.VIDEO_FOOT * k)), (0, y), (self.w, y))
+        done = getattr(self, "_video_done", None)
+        if done is None or done[0] is not player or done[1] != player.seq:
+            img = frame if frame.get_size() == (self.w, self.h) else pygame.transform.scale(frame, (self.w, self.h))
+            img = img.copy()
+            img.blit(foot, (0, P(self.VIDEO_FOOT_TOP)))
+            done = self._video_done = (player, player.seq, img)
+        img = done[2]
+        alpha = player.alpha(time.monotonic())
+        if alpha < 255:          # fading in (0.35 s): the only frames that blend
+            img.set_alpha(alpha)
+            c.blit(img, (0, 0))
+            img.set_alpha(None)
+        else:
+            c.blit(img, (0, 0))
+
+    def _scene(self, c: pygame.Surface, app) -> None:
+        shelf = app.shelf
+        home = app.mode == "home"
+        fade = 0.0
+        frame: dict = {}
+        player = getattr(app, "video", None) if not home else None
+        behind = player is not None and getattr(player, "behind", False)
+        if not (behind and player.frame() is not None and player.alpha(time.monotonic()) >= 255):
+            c.blit(self.background(None if home else shelf), (0, 0))   # (a full video covers it)
+            if getattr(app, "desk", None) and self.theme.scene in ("desk", "wall"):   # stickers (desk_look.py): desk or house wall
+                from . import desk_look
+                desk_look.draw_stickers(c, app.desk)
+        if behind:
+            self._video_backdrop(c, player)
+        if app.wizard:
+            self._wizard(c, app)
+            return
+        if shelf is None:
+            self._empty(c, app)
+        else:
+            ease = 1 - (1 - app.shelf_t) ** 3
+            off = int((1 - ease) * app.shelf_dir * P(120))
+            # the theme editor sits on the right: move the shelf aside to keep it in view
+            aside = -P(175) if app.menu is not None and getattr(app.menu, "preview", False) and getattr(app.menu, "hold", None) is None else 0
+            off += aside
+            if self.theme.real_shelf() != "off":
+                if not shelf.games and not home:                        # an empty shelf: the board alone, both ends in view
+                    # (never on the Systems page: its carousel draws the one board; owner 2026-11-26, a second piece past the "+" bay)
+                    from . import wall_scene
+                    wall_scene.board(c, self.background(shelf), self.theme.wood(), P(wall_scene.END), self.w - P(wall_scene.END), 0)
+            elif self.theme.scene in ("wall", "desk"):                  # Stationary edgeless (stored "off"): the still shelf, past both edges
+                from . import wall_scene
+                band, y = wall_scene.still_band(self.background(None if home else shelf), self.theme.wood())
+                c.blit(band, (0, y))
+            elif self.theme.scene != "desk":
+                c.blit(self.plank(), (0, P(FLOOR) - P(6)))
+            bar = self.bar_visible(app)
+            # an insert / eject uses the bar's cartridge entry: show it, sliding in if hidden
+            slide = self._bar_slide(app, bar)
+            self._lift = P(TEXT_LIFT) if (bar or slide is not None) else 0   # keep text clear of the bar
+            # owner 2026-11-22 (option A): with the bar showing, the hints sit in a row just above it,
+            # so the title moves up a little more to make room
+            if bar and self.cfg.show_hints:
+                self._lift += P(HINT_LIFT)
+            from .bars import bar_height
+            hint_mid = (self.h - bar_height(self.theme, self.bar_system(app)) - P(12)) if bar else None
+            show_hints = not self._finger_row(app, c, bar, slide, bar_height) and self.cfg.show_hints
+            if not (bar or slide is not None):
+                self.slot_moving = False   # no bar on screen: nothing to slide (keeps idle frames slow)
+            if bar or slide is not None:
+                from .bars import draw_bar_back
+                draw_bar_back(c, self.theme, slide or 0, self.bar_system(app), self.bar_cart_w(app),
+                              self.slot_width(app), fade_from=self._fade_from(app), door=slot_door.state(app, self.theme, self.bar_system(app)))
+            if home:
+                self._consoles(c, app, aside)
+                self._home_title(c, app)
+                if show_hints:
+                    self._hints(c, HOME_COLOUR_HINTS if app.console_colours_here() else HOME_HINTS, hint_mid)
+            else:
+                frame = self._media(c, app, shelf, off)
+                fade = frame.get("fade", 0.0)
+                name_alpha = self._name_alpha(app, shelf)
+                # the title steps aside while a game goes in or comes out
+                above_bar = bar or slide is not None
+                # above the bar the name takes the line under the title: that line (which also
+                # names the system) fades out meanwhile and back after
+                self._title(c, app, shelf, off, ease * self._title_alpha(app), narrow=bool(aside),
+                            sub_alpha=1 - name_alpha if above_bar else 1.0)
+                if name_alpha > 0:
+                    from .bars import bar_height
+                    bar_top = self.h - bar_height(self.theme, self.bar_system(app)) + (slide or 0)                         if above_bar else None
+                    self._shelf_name(c, app, shelf, name_alpha, bar_top)
+                hints = SEARCH_HINTS if shelf.id == "search" else SHELF_HINTS
+                if app.game is not None and _program(app, app.game):       # PC: a program is opened, not played
+                    hints = (("A", "Open"), *hints[1:])
+                if app.playing is not None:
+                    from . import slot_show
+                    if slot_show.chosen(app):
+                        hints = slot_show.hints(hints)
+                if not shelf.games and empty_shelf.shows(app, shelf):
+                    empty_shelf.draw(self, c, app, shelf, off)
+                    hints = empty_shelf.hints(app)
+                chip = slide is None and time_chip.shown(app)
+                if chip:
+                    time_chip.draw(c, app, self._middle[0] if self._middle else self.w / 2, hint_mid if bar else P(time_chip.Y))
+                if not bar and slide is None:   # the bar (even sliding in) takes their place
+                    if name_alpha <= 0 and not chip:
+                        self._dots(c, app)
+                    if show_hints:
+                        self._hints(c, hints)
+                elif bar and show_hints and not chip:
+                    # above the bar (slide is 0, not None, while a cart goes in / out of a bar that
+                    # always shows: the doors play then); the fading shelf name borrows the line
+                    self._bar_hints(c, app, hints, hint_mid, slide is None and name_alpha <= 0)
+        bar = shelf is not None and not app.wizard and self.bar_visible(app)
+        slide = self._bar_slide(app, bar) if shelf is not None and not app.wizard else None
+        self._header(c, app, None if home else shelf, status=not bar and slide is None)
+        if bar or slide is not None:
+            from .bars import draw_bar_front
+            draw_bar_front(c, self, self.theme, self.battery(), self.charging(), slide or 0,
+                           closed=frame.get("closed", False), flash=frame.get("flash", 0.0),
+                           system_id=self.bar_system(app), quiet=frame.get("quiet", False),
+                           cart_w=self.bar_cart_w(app), slot_w=getattr(self, "_slot", None) and self._slot[0],
+                           fade_from=self._fade_from(app), door=slot_door.state(app, self.theme, self.bar_system(app)),
+                           doors=slot_door.wanted(app, self.theme))
+            if app.playing is not None:
+                from . import slot_show
+                slot_show.light(self, c, app)
+        if fade > 0:  # launching a game: everything goes to black
+            veil = pygame.Surface((self.w, self.h))
+            veil.fill((0, 0, 0))
+            veil.set_alpha(int(255 * min(1.0, fade)))
+            c.blit(veil, (0, 0))
+
+    def _finger_row(self, app, c, bar, slide, bar_height) -> bool:
+        """Android + a finger: the buttons at the bottom right are there instead of the hints (android/side_row.py; the
+        pointer draws them). Makes them for this frame."""
+        self.side_row = None
+        if not pointer.ACTIVE[0] or not pointer.Pointer._touch(app):
+            return False
+        from .android import side_row
+        if not side_row.wanted(app, c):
+            return False
+        top = self.h - bar_height(self.theme, self.bar_system(app)) if bar or slide is not None else None
+        row = side_row.Row(app, c, top)
+        if app.pointer._carousel(app) and app.pending is None and (bar or slide is None):
+            self.side_row = row
+        self._middle = row.title
+        self._lift = P(TEXT_LIFT) if bar or slide is not None else 0      # no hints above the bar to keep clear of
+        return True
+
+    def _carousel(self, c, n, cam, off, widest, get, key=None):
+        """Draw n items around cam; get(i, scale, dim) returns each surface; key(i): what it is (the real shelf's shadows)."""
+        s2 = widest * NEIGHBOUR + P(14)
+        s1 = widest * 0.5 + widest * NEIGHBOUR * 0.5 + P(22)
+        cx = self.w / 2 + off
+        items = []
+        for i in range(max(0, int(cam) - 5), min(n, int(cam) + 6)):
+            d = i - cam
+            ad = abs(d)
+            near = min(ad, 1.0)
+            x = cx + math.copysign(s1 * near + s2 * max(ad - 1, 0), d)
+            if x < -widest or x > self.w + widest:
+                continue
+            scale = 1 - (1 - NEIGHBOUR) * near
+            items.append((ad, x, get(i, scale, ad > 0.5), 16 * (1 - near), i))
+        if self.theme.real_shelf() != "off" and n:                  # the real shelf: the board, then the shadows
+            from . import wall_scene
+            items = wall_scene.carousel(self, c, n, cam, cx, s2, get, items, key)
+        for ad, x, surf, lift, i in sorted(items, key=lambda t: -t[0]):
+            w, h = surf.get_size()
+            from .shelf_fx import shadow
+            sh = shadow(int(w * 1.1), int(110 - lift * 3))          # lift in handheld units
+            c.blit(sh, (x - sh.get_width() / 2, P(FLOOR) - P(8)))
+            pic = pointer.squeezed(surf, "item", i)                 # Android: under a finger
+            c.blit(pic, (x - w / 2, P(FLOOR) - h - pxf(lift)) if pic is surf else
+                   (x - pic.get_width() / 2, P(FLOOR) - h / 2 - pic.get_height() / 2 - pxf(lift)))
+            pointer.hit((x - w / 2, P(FLOOR) - h - pxf(lift), w, h), "item", i)
+
+    def _media(self, c, app, shelf, off):
+        """The shelf's games, with animations (shelf_fx.py). Returns frame info (fade, bar)."""
+        return draw_media(self, c, app, shelf, off)
+
+    def _consoles(self, c, app, aside=0):
+        shelves = app.shelves
+        aspects = {s.id: self.consoles.aspect(s.id) for s in shelves}
+        zoom = zoom_factor(self.cfg.systems_zoom)   # Systems size (X on this page)
+        widest = max(console_height(a) * a for a in aspects.values()) * zoom
+
+        def get(i, scale, dim):
+            sid = shelves[i].id
+            return self.consoles.get(sid, console_height(aspects[sid]) * scale * zoom, dim=dim)
+
+        self._carousel(c, len(shelves), app.home_cam, aside, widest, get, key=lambda i: shelves[i].id)
+
+    def _centered(self, c, words, size, y, colour, alpha=255, shadow=True, mid=None):
+        """`mid`: (centre, width) when something else needs room on the line."""
+        from .art import text
+        words = ellipsize(words, font(size), mid[1] if mid else self.w - P(60))    # size and y: real pixels
+        img = text(size, words, colour)
+        x = mid[0] - img.get_width() / 2 if mid else (self.w - img.get_width()) / 2
+        if shadow:
+            sh = text(size, words, (0, 0, 0)).copy()
+            sh.set_alpha(int(140 * alpha / 255))
+            c.blit(sh, (x + P(1), y + P(2)))
+        if alpha < 255:
+            img = img.copy()
+            img.set_alpha(alpha)
+        c.blit(img, (x, y))
+
+    def _home_title(self, c, app):
+        shelf = app.shelves[app.home_i]
+        mid = self._middle
+        self._centered(c, shelf.title, P(34), P(376) - self._lift, (250, 248, 240), mid=mid)
+        n = len(shelf.games)
+        sub = add_system.subtitle(app, shelf)          # the "+" bay says what it's for
+        self._centered(c, sub or f"{n} game{'s' if n != 1 else ''}", P(20), P(412) - self._lift, (200, 198, 190),
+                       shadow=False, mid=mid)
+
+    def _title(self, c, app, shelf, off, ease, narrow=False, sub_alpha=1.0):
+        """`narrow`: an editor panel covers the right, so fit the text to the left of it."""
+        game = app.game
+        if not game:
+            return
+        width, centre = (P(300), P(165)) if narrow else (self.w - P(60), self.w / 2)
+        if narrow:
+            off = 0
+        elif self._middle is not None:
+            centre, width = self._middle
+        self._title_lines(c, app, shelf, off, ease, narrow, sub_alpha, game, width, centre)
+
+    def _title_lines(self, c, app, shelf, off, ease, narrow, sub_alpha, game, width, centre):
+        """The game's title and the line under it (system, position, time played)."""
+        cached_text = text                   # (art.text: imported at the top)
+        size = P(30) if narrow else P(34)
+        words = ellipsize(game.title, font(size), width)
+        img = cached_text(size, words, (250, 248, 240)).copy()
+        shadow = cached_text(size, words, (0, 0, 0)).copy()
+        x = centre - img.get_width() / 2 + off
+        grow = img.get_height() - cached_text(size, words, (250, 248, 240), printed=True).get_height()   # Text size above 100 %: grows upwards (0 at 100 %)
+        for s, dx, dy in ((shadow, P(1), P(2)), (img, 0, 0)):
+            s.set_alpha(int(255 * ease) if s is img else int(140 * ease))
+            c.blit(s, (x + dx, P(376) - self._lift + dy - int(grow * 0.8)))
+
+        sub = f"{file_names.name(game) if file_names.shown(app, game) else game.system.name}   {app.index + 1} / {len(shelf.games)}"
+        # owner's tidy-up 1A (2026-11-22): everything on this one line: system + count · play time · achievements
+        played = played_text(time_chip.total(app, game.key))
+        p = ra_progress.progress_for(game.key)
+        trophies = None
+        if p and p[1]:
+            earned, total, award = p
+            trophies = award.capitalize() if award in ("mastered", "completed", "beaten") and earned >= total                 else f"{earned}/{total} achievements"
+        if played:   # never played: no time (owner, item 3: the time only)
+            sub += f"   ·   {played[:-len(' played')] if trophies else played}"
+        if trophies:
+            sub += f"   ·   {trophies}"
+        sf = font(P(20))
+        simg = cached_text(P(20), ellipsize(sub, sf, width), (200, 198, 190)).copy()
+        simg.set_alpha(int(255 * ease * sub_alpha))
+        fav = app.state.is_favorite(game.key)
+        total = simg.get_width() + (P(24) if fav else 0)
+        sx = centre - total / 2 + off
+        if fav:
+            star(c, (sx + P(8), P(412) - self._lift + int(grow * 0.2)
+                     + (simg.get_height() - cached_text(P(20), ellipsize(sub, sf, width), (200, 198, 190), printed=True).get_height()) // 2), P(9), (246, 196, 72))
+            sx += P(24)
+        c.blit(simg, (sx, P(404) - self._lift + int(grow * 0.2)))
+
+    def _header(self, c, app, shelf, status=True):
+        """A shelf's title top left. Clock and battery are always at the bottom (owner's
+        request, 2026-11-19), and since 2026-11-21 (owner chose layout B: "I dont like it
+        jumping from left to right") the clock is always bottom LEFT and the battery bottom
+        right, in the bar or on the hints' line, with the hints centred between them.
+        The Systems page shows no "Systems" title (removed 2026-11-21, owner's request)."""
+        from .art import text
+        if shelf:
+            if self.cfg.shelf_name == "top":
+                c.blit(text(P(32), shelf.title, (255, 255, 255)), (P(24), P(18)))
+                count = f"{len(shelf.games)} game{'s' if len(shelf.games) != 1 else ''}"
+                c.blit(text(P(18), count, (190, 190, 196)), (P(26), P(46)))
+        # (the Systems page has no title: owner, 2026-11-21, "remove the word systems")
+        if status:
+            self._status_bottom(c)
+
+    STATUS_X = 24          # the clock's left edge; the battery ends this far from the right
+
+    def _status_bottom(self, c) -> None:
+        """The clock bottom left, the battery bottom right, on the hints' line (layout B)."""
+        from .art import text
+        mid = P(462)
+        clock = text(P(22), self.clock_text(), (240, 240, 244))
+        self._shadowed(c, P(22), self.clock_text(), (P(self.STATUS_X), mid - clock.get_height() // 2))
+        level = self.battery()
+        if level is None:
+            return
+        txt = text(P(18), f"{level}%", (230, 230, 234))
+        x = self.w - P(self.STATUS_X) - txt.get_width()
+        if self._middle is not None:                   # a finger's buttons are there: beside the clock
+            x = P(self.STATUS_X) + clock.get_width() + P(60)
+        self._shadowed(c, P(18), f"{level}%", (x, mid - txt.get_height() // 2), (230, 230, 234))
+        # owner 2026-11-22: four segments, the lightning bolt inside while charging (battery_icon.py)
+        from .battery_icon import icon as battery_icon
+        bat = battery_icon(level, self.charging())
+        c.blit(bat, (x - P(8) - bat.get_width(), mid - bat.get_height() // 2))
+
+    def _status_edges(self) -> tuple:
+        """(left, right) of the bottom line's free part: between the clock and the battery at their widest, so the hints
+        never change as the minutes or the charge do."""
+        from .art import text
+        from .battery_icon import icon as battery_icon
+        clock = "00:00" + "".join(ch for ch in self.clock_text() if not (ch.isdigit() or ch == ":"))
+        left = P(self.STATUS_X) + text(P(22), clock, (240, 240, 244)).get_width() + P(8)
+        right = self.w - P(self.STATUS_X)
+        if self.battery() is not None:
+            right -= text(P(18), "100%", (230, 230, 234)).get_width() + P(8) + battery_icon(100, False).get_width() + P(8)
+        return left, right
+
+    def _shadowed(self, c, size, words, at, colour=(240, 240, 244)) -> None:
+        """Text with a soft dark shadow, so it reads on light backgrounds too."""
+        from .art import text
+        sh = text(size, words, (0, 0, 0)).copy()
+        sh.set_alpha(150)
+        c.blit(sh, (at[0] + P(1), at[1] + P(2)))
+        c.blit(text(size, words, colour), at)
+
+    def _dots(self, c, app):
+        n = add_system.dot_count(app)
+        if n < 2:
+            return
+        shelves = app.shelves[:n]
+        gap = P(16)
+        if self._middle is not None:
+            gap = min(gap, self._middle[1] / n)
+        x = (self._middle[0] if self._middle else self.w / 2) - (n - 1) * gap / 2
+        x0, m, moving = x, self.dots_move, False
+        if m is not None:              # the marker stretches from the old shelf to the new (motion.py)
+            p = m.part(app.t)
+            moving = p < 1 and m.new == app.shelf_i and m.ids == tuple(s.id for s in shelves)
+            if not moving:
+                self.dots_move = None
+        for i, s in enumerate(shelves):
+            if i == app.shelf_i and not moving:
+                pygame.draw.rect(c, s.color, (x - P(9), P(436), P(18), P(8)), border_radius=P(4))
+                pygame.draw.rect(c, (255, 255, 255), (x - P(9), P(436), P(18), P(8)), P(1), border_radius=P(4))
+            else:
+                pygame.draw.circle(c, (120, 120, 128), (int(x), P(440)), P(3))
+            x += gap
+        if moving:
+            left, right = motion.ends(p, x0 + m.old * gap, x0 + m.new * gap, P(9))
+            rect = (left, P(436), right - left, P(8))
+            pygame.draw.rect(c, mix(app.shelves[m.old].color, app.shelves[m.new].color, p), rect, border_radius=P(4))
+            pygame.draw.rect(c, (255, 255, 255), rect, P(1), border_radius=P(4))
+
+    HINT_OPEN = 0.25        # s: the hints open from the middle when they come back
+
+    def _bar_hint_row(self, items) -> pygame.Surface:
+        """The whole hint row as one picture (30 px high, centred on y 15), cached per hints and
+        device, so it can be split (doors) or scaled (opening)."""
+        key = (tuple(items), hint_keys.DEVICE[0])
+        cache = self.__dict__.setdefault("_hint_rows", {})
+        got = cache.get(key)
+        if got is None:
+            row = pygame.Surface((self.w, P(30)), pygame.SRCALPHA)
+            boxes = self._hints(row, items, P(15), record=False)
+            if len(cache) > 8:
+                cache.clear()
+            got = cache[key] = (row, boxes)
+        return got
+
+    def _bar_hints(self, c, app, items, mid, shown: bool) -> None:
+        """The hints above the console bar, animated (owner 2026-11-22, both approved from previews):
+        - a cart going in: the row parts like doors, its halves sliding to the screen edges and
+          fading, so the cart drops through into the slot; coming back out, they slide together;
+        - coming back after the shelf name has faded: the row opens from the middle (HINT_OPEN)."""
+        from .anim import ease_out_cubic, span
+        row, boxes = self._bar_hint_row(items)
+        y = mid - P(15)
+        game = app.game
+        fx_in = app.fx.get("insert", app.t, game.key) if game else None
+        fx_out = app.fx.get("eject", app.t, game.key) if game else None
+        self.hints_moving = False
+        if fx_in or fx_out:
+            if fx_in:
+                q = fx_in.progress(app.t)
+                parted, alpha = span(q, 0.0, 0.28), 1 - span(q, 0.30, 0.50)
+            else:
+                k = span(fx_out.progress(app.t), 0.72, 0.98)
+                parted, alpha = 1 - k, k
+            self._hint_state = "doors"
+            if alpha <= 0:
+                return
+            half = self.w // 2
+            off = int(P(330) * ease_out_cubic(parted))
+            for x0, dx in ((0, -off), (half, off)):
+                piece = row.subsurface((x0, 0, half, row.get_height())).copy()
+                piece.set_alpha(int(255 * alpha))
+                c.blit(piece, (x0 + dx, y))
+            return
+        if not shown:
+            self._hint_state = "hidden"
+            return
+        if getattr(self, "_hint_state", "shown") == "hidden":   # back after the shelf name
+            self._hint_since = app.t
+        self._hint_state = "shown"
+        q = (app.t - getattr(self, "_hint_since", -9.0)) / self.HINT_OPEN
+        if q >= 1:
+            c.blit(row, (0, y))
+            for rect, key in boxes:                 # buttons for the mouse / touch (pointer.py)
+                pointer.hit(rect.move(0, y), "hint", key)
+            return
+        self.hints_moving = True            # keep frames coming while it opens (App.animating)
+        e = ease_out_cubic(max(0.0, q))
+        w = max(1, int(self.w * (0.25 + 0.75 * e)))
+        grown = pygame.transform.smoothscale(row, (w, row.get_height()))
+        grown.set_alpha(int(255 * min(1.0, q * 1.6)))
+        c.blit(grown, ((self.w - w) // 2, y))
+
+    def _hints(self, c, items, mid=None, record=True):
+        """Key hints centred on the bottom line, between the clock and the battery (layout B,
+        2026-11-21); the gaps shrink if a long set would reach either of them. Keys 12 px /
+        words 15 px since 2026-11-22, so six hints fit (owner: "make the button icons smaller")."""
+        items = hint_keys.shown(items)
+        status = mid is None                    # the clock and the battery are on this line too
+        mid = P(462) if mid is None else mid    # the bottom line, or just above the console bar (real px)
+        def made(size, words):
+            parts = []
+            for key, label in items:
+                kimg = text(P(size), hint_keys.name(key), (20, 20, 24))   # keyboard: the real key's name
+                parts.append((kimg, max(P(18), kimg.get_width() + P(10)), text(P(15), words.get(label, label), (215, 215, 220))))
+            return parts, sum(kw + P(5) + limg.get_width() for _, kw, limg in parts)
+
+        size = 12
+        parts, body = made(size, {})
+        room = self.w - 2 * P(150)               # clear of the clock (left) and battery (right)
+        gap = P(14) if len(parts) < 2 else max(P(5), min(P(14), (room - body) // (len(parts) - 1)))
+        x = (self.w - body - gap * (len(parts) - 1)) // 2
+        if status and any(label in SHORT_HINTS for _, label in items):
+            left, right = self._status_edges()
+            if x < left or x + body + gap * (len(parts) - 1) > right:      # it would reach them: shorter words
+                size = 11
+                parts, body = made(size, SHORT_HINTS)
+                gap = max(P(3), min(P(14), (right - left - body) // (len(parts) - 1)))
+                wide = body + gap * (len(parts) - 1)
+                x = max(left, min((self.w - wide) // 2, right - wide))
+        boxes = []
+        for (key, _), (kimg, kw, limg) in zip(items, parts):
+            hint_keys.key(c, x, mid, key, P(size), (20, 20, 24), (225, 225, 230), P(18), P(10), P(18))
+            c.blit(limg, (x + kw + P(5), mid - limg.get_height() // 2))
+            boxes.append((pygame.Rect(x, mid - P(12), kw + P(5) + limg.get_width(), P(24)), key))
+            x += kw + P(5) + limg.get_width() + gap
+        if record:                                 # each hint is a button for the mouse / touch (pointer.py)
+            for rect, key in boxes:
+                pointer.hit(rect, "hint", key)
+        return boxes
+
+    def _panel(self, c, w, h, preview=False):
+        """A menu panel. `preview`: no dimming and kept to the right, so theme
+        changes can be seen on the shelf behind it."""
+        # (the dimming is part of the menu backdrop, see draw); w x h in the handheld's units
+        rect = pygame.Rect(0, 0, P(w), P(h))
+        rect.center = (self.w // 2, self.h // 2)
+        if preview:
+            rect.right = self.w - P(10)
+        if not preview and self._backdrop is not None and self._panel_in_backdrop == tuple(rect):
+            return rect   # already part of the still backdrop
+        panel = self._panels.get(rect.size)
+        if panel is None:
+            panel = pygame.Surface(rect.size, pygame.SRCALPHA)
+            pygame.draw.rect(panel, (26, 26, 32, 240), panel.get_rect(), border_radius=P(16))
+            pygame.draw.rect(panel, (255, 255, 255, 40), panel.get_rect(), P(1), border_radius=P(16))
+            panel = self._panels[rect.size] = fast(panel)
+        c.blit(panel, rect)
+        if not preview and self._backdrop is not None:
+            # put it into the backdrop too, so later frames only draw the rows
+            # (the panel's own see-through blend over the screen was the costly part)
+            self._backdrop.blit(panel, rect)
+            self._panel_in_backdrop = tuple(rect)
+        return rect
+
+    # -- the START menu, slot style (owner's settings.mp4, studied 2026-11-20) -------------
+    MENU_CY = 213          # every list is centred on this line
+    MENU_GREY = (150, 150, 150)
+    MENU_WHITE = (245, 245, 245)
+
+    def _caps(self, words: str, size: int, colour) -> pygame.Surface:
+        """Spaced capitals (cached), like slot's menu text."""
+        key = (words, size, colour)
+        img = self._caps_cache.get(key)
+        if img is None:
+            img = self._caps_cache[key] = self._spaced_text(str(words).upper(), size, colour)
+            if len(self._caps_cache) > 400:
+                self._caps_cache.clear()
+        return img
+
+    def _menu_slot(self, c, app):
+        """slot's settings look: no panel, no title; big spaced capitals straight on the
+        darkened desk. The chosen row is white with a white pointer, the rest grey.
+        Lists of submenus sit as a block left of centre; lists of settings run the
+        width of the screen with the value at the right ("< ON >" when chosen). Lists
+        are centred on one line; key hints at the bottom."""
+        menu = app.menu
+        n = len(menu.items)
+        valued = any(i.kind in ("choice", "toggle", "slider", "text", "info") for i in menu.items)
+        pitch, visible = (52, 7) if n <= 7 else (44, 8)
+        if menu.sel < menu.top:
+            menu.top = menu.sel
+        elif menu.sel >= menu.top + visible:
+            menu.top = menu.sel - visible + 1
+        rows = min(n, visible)
+        y0 = self.MENU_CY - (rows - 1) * pitch / 2
+        size = 25 if valued else 27
+        x_label = 70 if valued else 268
+        right = self.w - 34
+        for k in range(rows):
+            i = menu.top + k
+            item = menu.items[i]
+            sel = i == menu.sel
+            cy = int(y0 + k * pitch)
+            colour = self.MENU_WHITE if sel else self.MENU_GREY
+            label = self._caps(ellipsize(item.label, font(size), 400 if valued else 420), size, colour)
+            c.blit(label, (x_label, cy - label.get_height() // 2))
+            if sel:   # slot's pointer: a white triangle left of the row
+                px = x_label - 24
+                pygame.draw.polygon(c, self.MENU_WHITE, [(px, cy - 9), (px, cy + 9), (px + 12, cy)])
+            if valued:
+                self._menu_value_slot(c, item, sel, right, cy)
+        if menu.top > 0:          # more above / below
+            pygame.draw.polygon(c, self.MENU_GREY, [(self.w // 2 - 7, 30), (self.w // 2 + 7, 30), (self.w // 2, 22)])
+        if menu.top + rows < n:
+            yb = int(y0 + (rows - 1) * pitch) + 18   # just under the last row, clear of the help line
+            pygame.draw.polygon(c, self.MENU_GREY, [(self.w // 2 - 7, yb), (self.w // 2 + 7, yb), (self.w // 2, yb + 8)])
+
+        item = menu.items[menu.sel] if menu.items else None
+        if item and item.help:
+            hf = self._t(15, item.help, self.w - 120, (130, 130, 134))
+            c.blit(hf, ((self.w - hf.get_width()) // 2, 408))
+        kind = item.kind if item else ""
+        second = {"submenu": ("A", "OPEN"), "choice": ("<>", "CHANGE"), "toggle": ("<>", "CHANGE"),
+                   "slider": ("<>", "CHANGE"), "action": ("A", "SELECT"), "text": ("A", "TYPE")}.get(kind)
+        self._hint_row(c, [("B", "BACK")] + ([second] if second else []), 438)
+
+    def _hint_row(self, c, hints, y) -> None:
+        """slot's hints: white keycaps with a dark letter, then a small spaced word."""
+        parts = []
+        for key, word in hints:
+            img = self._caps(word, 13, (225, 225, 228))
+            parts.append((key, img, (30 if key == "<>" else 15) + 5 + img.get_width()))
+        total = sum(p[2] for p in parts) + 22 * (len(parts) - 1)
+        x = (self.w - total) // 2
+        for key, img, width in parts:
+            if key == "<>":
+                for dx, d in ((0, -1), (15, 1)):
+                    pygame.draw.rect(c, (235, 235, 238), (x + dx, y - 7, 13, 14), border_radius=2)
+                    mx = x + dx + 6
+                    pts = [(mx - 3, y), (mx + 2, y - 4), (mx + 2, y + 4)] if d < 0 else \
+                          [(mx + 3, y), (mx - 2, y - 4), (mx - 2, y + 4)]
+                    pygame.draw.polygon(c, (20, 20, 22), pts)
+                kx = x + 30
+            else:
+                pygame.draw.rect(c, (235, 235, 238), (x, y - 7, 13, 14), border_radius=2)
+                letter = text(11, key, (20, 20, 22))
+                c.blit(letter, (x + 7 - letter.get_width() // 2, y - letter.get_height() // 2))
+                kx = x + 15
+            c.blit(img, (kx + 5, y - img.get_height() // 2))
+            x += width + 22
+
+    def _menu_value_slot(self, c, item, sel, right, cy) -> None:
+        colour = self.MENU_WHITE if sel else self.MENU_GREY
+        arrows = sel and item.kind in ("choice", "toggle", "slider")
+        end = right - (16 if arrows else 0)
+        if item.kind == "slider":
+            v = int(item.value or 0)
+            unit = getattr(item, "unit", "%")
+            num = self._caps(f"{v}{unit}", 21, colour)
+            c.blit(num, (end - num.get_width(), cy - num.get_height() // 2))
+            bar = pygame.Rect(end - num.get_width() - 14 - 130, cy - 2, 130, 4)
+            pygame.draw.rect(c, (70, 66, 64), bar)
+            span_ = max(1, item.hi - item.lo)
+            pygame.draw.rect(c, colour, (bar.x, bar.y, int(bar.w * (v - item.lo) / span_), bar.h))
+            swatch = getattr(item, "swatch", None)
+            if swatch:
+                pygame.draw.rect(c, swatch(), (bar.x - 26, cy - 8, 16, 16), border_radius=3)
+            left = bar.x - (30 if swatch else 4)
+        else:
+            if item.kind == "toggle":
+                words = "ON" if item.value else "OFF"
+            elif item.kind == "submenu":
+                words = ""
+            else:
+                words = ellipsize(item.shown(), font(21), 250)
+            if not words:
+                if item.kind == "submenu":   # a submenu inside a settings list: a small chevron
+                    pygame.draw.polygon(c, colour, [(right - 8, cy - 7), (right - 8, cy + 7), (right, cy)])
+                return
+            img = self._caps(words, 21, colour)
+            c.blit(img, (end - img.get_width(), cy - img.get_height() // 2))
+            left = end - img.get_width()
+        if arrows:   # slot's < value > around the chosen setting
+            ax = left - 14
+            pygame.draw.polygon(c, colour, [(ax + 7, cy - 6), (ax + 7, cy + 6), (ax, cy)])
+            pygame.draw.polygon(c, colour, [(right - 7, cy - 6), (right - 7, cy + 6), (right, cy)])
+
+    def _menu(self, c, app):
+        menu = app.menu
+        from . import menus
+        menus.steady(menu)
+        inp = getattr(app, "input", None)
+        if getattr(inp, "remote", False) and inp.last_device == "touch":   # Android and a finger (owner's pick 1)
+            from .android import mobile_menu
+            mobile_menu.draw(c, app)
+            return
+        if getattr(menu, "card", False):                # PC: a right click on a cart
+            from . import game_card
+            game_card.draw(c, app)
+            return
+        if not getattr(menu, "preview", False):
+            # owner's choice 2026-11-21: tiles + shelf lines (menu_look.py); _menu_slot is the
+            # old slot-style look, kept but no longer used
+            from . import menu_look
+            menu_look.draw(c, menu)
+            # (imported only for their own pages: the first START menu of a run paid for loading both, ~8 ms on a PC)
+            if getattr(menu, "ra_page", False):
+                from . import ra_menus
+                ra_menus.draw_extra(c, menu)   # the RetroAchievements page's status card
+            if getattr(menu, "ml_page", False):
+                from . import moonlight_menus
+                moonlight_menus.draw_extra(c, menu)   # the Moonlight page's status card
+            add_system.draw_extra(self, c, menu)   # Add a system: the chosen one's console (else nothing)
+            return
+        row, visible = P(40), 8
+        n = len(menu.items)
+        # keep the selection inside the visible window
+        if menu.sel < menu.top:
+            menu.top = menu.sel
+        elif menu.sel >= menu.top + visible:
+            menu.top = menu.sel - visible + 1
+        rows = min(n, visible)
+        preview = getattr(menu, "preview", False)
+        rect = self._panel(c, 390 if preview else 600, 112 + 40 * rows, preview)
+        pointer.hit(rect, "panel")
+        label_w = P(170) if preview else P(300)
+        accent = self.theme.accent(app.shelf.color if app.shelf and app.mode == "shelf"
+                                   else (210, 140, 50))
+
+        # title bar with breadcrumb
+        crumbs, m = [], menu
+        while m:
+            crumbs.append(m.title)
+            m = m.parent
+        title = " > ".join(reversed(crumbs[:2]))
+        c.blit(self._t(P(24), title, rect.w - P(48), (255, 255, 255)), (rect.x + P(24), rect.y + P(16)))
+        pygame.draw.line(c, (70, 70, 80), (rect.x + P(16), rect.y + P(50)), (rect.right - P(16), rect.y + P(50)), P(1))
+
+        f, vf = font(P(21)), font(P(20))
+        for i in range(menu.top, min(n, menu.top + visible)):
+            item = menu.items[i]
+            y = rect.y + P(58) + (i - menu.top) * row
+            sel = i == menu.sel
+            pointer.hit((rect.x + P(12), y, rect.w - P(24), row - P(4)), "row", i)
+            if sel:
+                pygame.draw.rect(c, accent, (rect.x + P(12), y, rect.w - P(24), row - P(4)), border_radius=P(9))
+            dim = item.kind == "info"
+            label_col = (200, 200, 208) if dim and not sel else (255, 255, 255)
+            c.blit(self._t(P(21), item.label, label_w - P(10), label_col), (rect.x + P(26), y + P(9)))
+            self._menu_value(c, item, pygame.Rect(rect.x + label_w, y, rect.w - label_w - P(26), row - P(4)), sel, vf)
+
+        if n > visible:  # scrollbar
+            track = pygame.Rect(rect.right - P(8), rect.y + P(58), P(3), row * visible - P(4))
+            pygame.draw.rect(c, (70, 70, 80), track, border_radius=P(2))
+            h = max(P(16), track.h * visible // n)
+            y = track.y + (track.h - h) * menu.top // max(1, n - visible)
+            pygame.draw.rect(c, (200, 200, 210), (track.x, y, P(3), h), border_radius=P(2))
+
+        item = menu.items[menu.sel] if menu.items else None
+        help_text = item.help if item and item.help else {
+            "choice": "LEFT / RIGHT to change", "toggle": "A to switch on or off",
+            "slider": "LEFT / RIGHT to adjust", "text": "A to type",
+            "submenu": "A to open", "action": "A to select", "info": ""}.get(item.kind if item else "", "")
+        c.blit(self._t(P(17), help_text, rect.w - P(48), (175, 175, 185)), (rect.x + P(24), rect.bottom - P(44)))
+        nav = "B back   START close" if menu.parent else "B / START close"
+        c.blit(self._t(P(17), nav, 10 ** 6, (130, 130, 140)), (rect.x + P(24), rect.bottom - P(24)))
+
+    def _t(self, size: int, words: str, max_w: int, colour) -> pygame.Surface:
+        """Menu text, shortened to fit `max_w` and kept once drawn: rendering every row's
+        text each frame was part of the 40-80 ms menu frames on the RG SP."""
+        key = (size, words, max_w)
+        short = self._fits.get(key)
+        if short is None:
+            short = self._fits[key] = ellipsize(str(words), font(size), max_w)
+            if len(self._fits) > 600:
+                self._fits.clear()
+        return text(size, short, colour)
+
+    def _menu_value(self, c, item, box, sel, f):
+        """The right-hand side of a menu row."""
+        right = box.right
+        mid = box.y + box.h // 2
+        light = (255, 255, 255) if sel else (215, 215, 222)
+        if item.kind == "slider":
+            v = int(item.value or 0)
+            unit = getattr(item, "unit", "%")
+            bar_w = max(P(40), min(P(150), box.w - P(80)))
+            bar = pygame.Rect(right - bar_w - P(50), mid - P(4), bar_w, P(8))
+            pygame.draw.rect(c, (60, 60, 70) if not sel else (0, 0, 0, 90), bar, border_radius=P(4))
+            pygame.draw.rect(c, light, (bar.x, bar.y, int(bar.w * (v - item.lo) / max(1, item.hi - item.lo)),
+                                        bar.h), border_radius=P(4))
+            swatch = getattr(item, "swatch", None)
+            if swatch:  # the colour this slider is making
+                chip = pygame.Rect(bar.x - P(24), mid - P(8), P(16), P(16))
+                pygame.draw.rect(c, swatch(), chip, border_radius=P(4))
+                pygame.draw.rect(c, (255, 255, 255), chip, P(1), border_radius=P(4))
+            txt = self._t(P(20), f"{v}{unit}", 10 ** 6, light)
+            c.blit(txt, (right - txt.get_width(), mid - txt.get_height() // 2))
+        elif item.kind == "toggle":
+            on = bool(item.value)
+            pill = pygame.Rect(right - P(48), mid - P(12), P(48), P(24))
+            pygame.draw.rect(c, (90, 190, 120) if on else (85, 85, 95), pill, border_radius=P(12))
+            pygame.draw.circle(c, (255, 255, 255), (pill.right - P(12) if on else pill.x + P(12), mid), P(9))
+        elif item.kind == "choice":
+            txt = self._t(P(20), item.shown(), box.w - P(50), light)
+            x = right - txt.get_width() - P(18)
+            c.blit(txt, (x, mid - txt.get_height() // 2))
+            for ax, d in ((x - P(14), -1), (right - P(6), 1)):
+                pygame.draw.polygon(c, light, [(ax, mid - P(6)), (ax, mid + P(6)), (ax + P(8) * d, mid)]
+                                    if d > 0 else [(ax + P(8), mid - P(6)), (ax + P(8), mid + P(6)), (ax, mid)])
+        elif item.kind == "submenu":
+            pygame.draw.polygon(c, light, [(right - P(12), mid - P(7)), (right - P(12), mid + P(7)), (right - P(4), mid)])
+        elif item.kind in ("text", "info"):
+            txt = self._t(P(20), item.shown(), box.w, light if sel else (180, 180, 190))
+            c.blit(txt, (right - txt.get_width(), mid - txt.get_height() // 2))
+
+    def _keyboard(self, c, app):
+        from .keyboard import LAYER_NAMES
+        e = app.entry
+        rect = self._panel(c, 680, 400)
+        c.blit(font(P(24)).render(e.title, True, (255, 255, 255)), (rect.x + P(24), rect.y + P(16)))
+        field = pygame.Rect(rect.x + P(24), rect.y + P(50), rect.w - P(48), P(44))
+        pygame.draw.rect(c, (12, 12, 16), field, border_radius=P(8))
+        pygame.draw.rect(c, (90, 90, 100), field, P(1), border_radius=P(8))
+        f = font(P(26))
+        text = e.shown()
+        while text and f.size(text)[0] > field.w - P(30):
+            text = text[1:]
+        img = f.render(text, True, (255, 255, 255))
+        c.blit(img, (field.x + P(12), field.y + P(11)))
+        if int(time.monotonic() * 2) % 2 == 0:
+            cx = field.x + P(14) + img.get_width()
+            pygame.draw.line(c, (255, 255, 255), (cx, field.y + P(10)), (cx, field.bottom - P(10)), P(2))
+
+        rows = e.rows
+        top = rect.y + P(112)
+        kf = font(P(22))
+        boxes = []
+        for r, keys in enumerate(rows):
+            boxes.append([])
+            special = r == len(rows) - 1
+            kw = P(104) if special else P(54)
+            gap = P(8)
+            total = len(keys) * kw + (len(keys) - 1) * gap
+            x = rect.centerx - total / 2
+            y = top + r * P(50)
+            for col, key in enumerate(keys):
+                box = pygame.Rect(int(x), y, kw, P(42))
+                boxes[-1].append(box)
+                selected = r == e.row and col == e.col
+                colour = (230, 230, 236) if selected else (58, 58, 68)
+                pygame.draw.rect(c, colour, box, border_radius=P(8))
+                label = LAYER_NAMES[(e.layer + 1) % len(LAYER_NAMES)] if key == "aA#" else key
+                kimg = kf.render(label, True, (20, 20, 24) if selected else (240, 240, 245))
+                c.blit(kimg, (box.centerx - kimg.get_width() / 2, box.centery - kimg.get_height() / 2))
+                x += kw + gap
+        pointer.keys(boxes, "entry-key")
+        hint = "A type   B delete   Y shift   X space   START done   SELECT cancel"
+        himg = font(P(17)).render(hint, True, (170, 170, 180))
+        c.blit(himg, (rect.centerx - himg.get_width() / 2, rect.bottom - P(30)))
+
+    def _job(self, c, p):
+        f = font(P(16))
+        label = f"Art {p.done}/{p.total}"
+        img = f.render(label, True, (255, 255, 255))
+        w = img.get_width() + P(110)
+        rect = pygame.Rect(self.w - w - P(16), P(54), w, P(26))
+        pill = pygame.Surface(rect.size, pygame.SRCALPHA)
+        pygame.draw.rect(pill, (0, 0, 0, 170), pill.get_rect(), border_radius=P(13))
+        c.blit(pill, rect)
+        c.blit(img, (rect.x + P(12), rect.y + P(5)))
+        bar = pygame.Rect(rect.x + img.get_width() + P(22), rect.y + P(10), P(76), P(6))
+        pygame.draw.rect(c, (80, 80, 90), bar, border_radius=P(3))
+        if p.total:
+            pygame.draw.rect(c, (120, 200, 140), (bar.x, bar.y, int(bar.w * p.done / p.total), bar.h),
+                             border_radius=P(3))
+
+    dots_move = None         # the shelf marker on its way (motion.py)
+    side_row = None          # a finger's buttons on a wide screen, this frame's (_finger_row)
+    _middle = None           # (centre, width) of the title beside them
+    TOAST_AT = (16, 14)
+
+    def _demo_words(self, app) -> str:
+        if getattr(self.cfg, "demo", False):
+            return "Demo - games can't be played"
+        if getattr(app, "build", "") == "pc" and self.cfg.demo_games is True:          # PC: a shelf of made-up games is in view
+            from .pc import demo_games
+            return demo_games.PILL if demo_games.shelf_of(app) is not None else ""
+        return ""
+
+    def _demo_note(self, c, app) -> None:
+        """Windows demo only (config `demo`, set by the .exe; owner 2026-11-22: "a note in the top left
+        of the demo build letting them know nothing is playable"): a small dark pill with an amber
+        dot, top left of the Systems page and the shelves (menus / editors have their own title
+        there)."""
+        said = self._demo_words(app)
+        if not said:
+            return
+        note = getattr(self, "_demo_pill", None)
+        if note is None:
+            from . import menu_look as ml
+            words = text(P(14), said, ml.CREAM)
+            note = pygame.Surface((words.get_width() + P(38), P(26)), pygame.SRCALPHA)
+            pygame.draw.rect(note, (18, 19, 26, 210), note.get_rect(), border_radius=P(13))
+            pygame.draw.circle(note, self.STATUS_AMBER, (P(14), P(13)), P(5))
+            note.blit(words, (P(26), P(13) - words.get_height() // 2))
+            self._demo_pill = note
+        c.blit(note, (P(self.TOAST_AT[0]), P(self.TOAST_AT[1])))    # the pop-up's top-left corner, clear of the carts at every size
+
+    def _toast(self, c, app):
+        """A pop-up message (App.notify) as a small card at the top left, in the menu look
+        (owner's choice 2026-11-21, option A; it used to be a black pill in the middle that
+        covered the top of the chosen cart). A coloured bar on the left like a menu row;
+        "Label: value" messages (e.g. "Sort: Release year") show the label in grey and the
+        value in a coloured pill; others are plain cream text. Fades out over the last 0.3 s.
+        Over a menu page: a lighter card with an outline, at the bottom right on the hints' line (owner's pick B,
+        2026-11-23: it lay on the logo and the heading)."""
+        words, until = app.toast
+        left = until - time.monotonic()
+        if getattr(app, "menu", None) is not None and getattr(getattr(app, "input", None), "remote", False):
+            from .android import touch_toast              # a finger's menu (Android): beside its title (owner's pick A)
+            if touch_toast.draw(c, app, self._toast_part):
+                return
+        over = self._toast_over_menu(app)
+        card = self._toast_card(words, over)
+        full = card.get_width()
+        m = getattr(app, "toast_in", None)
+        if m is not None and m.words == words:
+            t = motion.now()
+            w = motion.toast_width(m, card.get_width(), P(22), t)
+            if m.running(t):
+                card = self._toast_part(card, w, TOAST_OVER if over else TOAST_CARD)
+        card.set_alpha(int(255 * max(0.0, min(1.0, left / 0.3))))
+        x, y = P(self.TOAST_AT[0]), P(self.TOAST_AT[1])
+        if self._demo_words(app):
+            y += P(34)                   # under the demo note
+        if over:
+            from . import menu_look as ml
+            x = c.get_width() - P(24) - max(full, card.get_width())
+            y = P(ml.HINT_Y if full <= c.get_width() - P(TOAST_HINTS) else ml.HELP_Y) - card.get_height() // 2     # (long: over the help line)
+        c.blit(card, (x, y))
+
+    @staticmethod
+    def _toast_over_menu(app) -> bool:
+        """A menu page covers the screen (not the theme editor beside the shelf; a finger's menu on Android has its own place)."""
+        menu, inp = app.menu, getattr(app, "input", None)
+        if menu is None or getattr(menu, "preview", False) or app.entry:
+            return False
+        return not (getattr(inp, "remote", False) and inp.last_device == "touch")
+
+    @staticmethod
+    def _toast_part(card, w: int, fill=(18, 19, 26, 235)) -> pygame.Surface:
+        """The card as far as it has come out (or still wider, after a longer message), its end round all the way."""
+        h, full = card.get_height(), card.get_width()
+        card.set_alpha(255)
+        part = pygame.Surface((w, h), pygame.SRCALPHA)
+        part.fill(fill)
+        inner = min(w, full) if w <= full else full - P(12)
+        part.fill((0, 0, 0, 0), (0, 0, inner, h))
+        part.blit(card, (0, 0), (0, 0, inner, h), special_flags=pygame.BLEND_RGBA_ADD)   # (onto nothing: a plain copy)
+        end = pygame.Surface((w, h), pygame.SRCALPHA)
+        pygame.draw.rect(end, (255, 255, 255, 255), end.get_rect(), border_radius=P(12))
+        part.blit(end, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        return part
+
+    def _toast_card(self, words: str, over: bool = False) -> pygame.Surface:
+        from . import menu_look as ml
+        cache = self.__dict__.setdefault("_toast_cache", {})
+        key = (words, over)
+        card = cache.get(key)
+        if card is not None:
+            return card
+        h, accent = P(40), ml.colour(3)
+        label, value = words.split(": ", 1) if ": " in words else ("", words)
+        f = font(P(17))
+        room = self.w - 2 * P(self.TOAST_AT[0]) - P(50)
+        lab = f.render(label, True, ml.GREY) if label else None
+        if lab is not None:
+            room -= lab.get_width() + P(12) + P(24)
+        val = f.render(ellipsize(value, f, room), True, ml.INK if label else ml.CREAM)
+        w = P(22) + (lab.get_width() + P(12) if lab else 0) + val.get_width() + (P(24) if lab else 0) + P(14)
+        card = pygame.Surface((w, h), pygame.SRCALPHA)
+        pygame.draw.rect(card, TOAST_OVER if over else TOAST_CARD, card.get_rect(), border_radius=P(12))
+        if over:
+            pygame.draw.rect(card, TOAST_EDGE, card.get_rect(), max(1, P(1)), border_radius=P(12))
+        pygame.draw.rect(card, accent, (P(8), P(10), P(5), h - P(20)), border_radius=P(2))
+        x = P(22)
+        if lab is not None:
+            card.blit(lab, (x, h // 2 - lab.get_height() // 2))
+            x += lab.get_width() + P(12)
+            pill = pygame.Rect(x, P(7), val.get_width() + P(24), h - P(14))
+            pygame.draw.rect(card, accent, pill, border_radius=P(13))
+            card.blit(val, (pill.x + P(12), h // 2 - val.get_height() // 2))
+        else:
+            card.blit(val, (x, h // 2 - val.get_height() // 2))
+        if len(cache) > 20:
+            cache.clear()
+        cache[key] = card
+        return card
+
+    def _empty(self, c, app):
+        rect = self._panel(c, 560, 170)
+        lines = ("No games found", f"Put ROMs in {app.cfg.roms_dir}/<system>/",
+                 "then choose Rescan games from the START menu.")
+        for i, line in enumerate(lines):
+            f = font(P(28) if i == 0 else P(19))
+            img = f.render(ellipsize(line, f, rect.w - P(40)), True, (255, 255, 255))
+            c.blit(img, (rect.centerx - img.get_width() / 2, rect.y + P(30) + i * P(42)))
+
+    def _wizard(self, c, app):
+        wz = app.wizard
+        rect = self._panel(c, 520, 230)
+        _, label, optional = wz.steps[wz.step]
+        c.blit(font(P(22)).render("Button setup", True, (200, 200, 210)), (rect.x + P(26), rect.y + P(20)))
+        c.blit(font(P(18)).render(f"{wz.step + 1} / {len(wz.steps)}", True, (160, 160, 170)),
+               (rect.right - P(70), rect.y + P(22)))
+        big = font(P(46)).render(f"Press {label}", True, (255, 255, 255))
+        c.blit(big, (rect.centerx - big.get_width() / 2, rect.y + P(80)))
+        note = ("Not on your device? Wait and it is skipped." if optional
+                else "Any key on a keyboard cancels setup.")
+        small = font(P(18)).render(note, True, (180, 180, 190))
+        c.blit(small, (rect.centerx - small.get_width() / 2, rect.y + P(160)))
+        if optional:
+            left = max(0.0, wz.deadline - time.monotonic())
+            pygame.draw.rect(c, (90, 90, 100), (rect.x + P(40), rect.y + P(196), rect.w - P(80), P(6)),
+                             border_radius=P(3))
+            pygame.draw.rect(c, (200, 200, 210),
+                             (rect.x + P(40), rect.y + P(196), int((rect.w - P(80)) * left / wz.SKIP_AFTER), P(6)),
+                             border_radius=P(3))

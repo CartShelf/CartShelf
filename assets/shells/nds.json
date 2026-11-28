@@ -1,0 +1,79 @@
+{
+ "name": "DS (measured from a real card)",
+ "media": "nds",
+ "size_mm": [
+  33,
+  35.03
+ ],
+ "px_per_mm": 12,
+ "colour": "#5a5e60",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.14,
+  "dark": 0.8,
+  "darker": 0.62,
+  "gradient": 0,
+  "bevel_inset": 0.125,
+  "bevel_light": 0.25,
+  "bevel_dark": 0.375
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 1.0
+  },
+  "tr": {
+   "type": "round",
+   "r": 1.0
+  },
+  "bl": {
+   "type": "cut",
+   "size": 2.2
+  },
+  "br": {
+   "type": "round",
+   "r": 0.8
+  }
+ },
+ "side_steps": [],
+ "grips": [],
+ "panels": [],
+ "recess": {
+  "rect": [
+   3.0,
+   1.8,
+   27.5,
+   29.4
+  ],
+  "r": 1.0,
+  "depth": 0.3
+ },
+ "label": {
+  "rect": [
+   3.46,
+   2.22,
+   26.6,
+   28.49
+  ]
+ },
+ "marks": [],
+ "slot": "the sunken label recess",
+ "mode": "rect",
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 16.5,
+   "y": 32.9,
+   "size": 1.6,
+   "colour": "#7a7e80",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ]
+}

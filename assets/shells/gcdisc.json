@@ -1,0 +1,58 @@
+{
+ "name": "GameCube mini-disc, 8 cm (measured from New folder/gamecube_disc.png; no logo; drawn in code); print from 27% of the diameter (owner, 2026-11-22)",
+ "media": "gcdisc",
+ "shape": "circle",
+ "size_mm": [
+  80,
+  80
+ ],
+ "px_per_mm": 6.4,
+ "colour": "#f4f4f2",
+ "style": "flat",
+ "outline": {
+  "width": 0.35,
+  "k": 0.45
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   80,
+   80
+  ]
+ },
+ "ring": [
+  0.135,
+  0.493
+ ],
+ "marks": [
+  {
+   "type": "ring",
+   "x": 40.0,
+   "y": 40.0,
+   "r": 9.2,
+   "width": 3.2,
+   "colour": "#8f8c84"
+  },
+  {
+   "type": "ring",
+   "x": 40.0,
+   "y": 40.0,
+   "r": 10.8,
+   "width": 0.3,
+   "colour": "#6c6a63"
+  },
+  {
+   "type": "hole",
+   "x": 40.0,
+   "y": 40.0,
+   "r": 7.6,
+   "through": true
+  }
+ ],
+ "slot": "printed on the disc face (ring mode: hub and rim stay plain)",
+ "mode": "ring"
+}

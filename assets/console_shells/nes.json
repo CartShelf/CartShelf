@@ -1,0 +1,338 @@
+{
+ "name": "NES console icon, from above (measured from Console Images/NES.png; drawn in code)",
+ "media": "console-nes",
+ "size_mm": [
+  256,
+  203
+ ],
+ "px_per_mm": 2,
+ "colour": "#c9c7c3",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.1,
+  "dark": 0.84,
+  "darker": 0.68,
+  "gradient": 0,
+  "bevel_inset": 0.5,
+  "bevel_light": 1.2,
+  "bevel_dark": 1.8
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 3
+  },
+  "tr": {
+   "type": "round",
+   "r": 3
+  },
+  "bl": {
+   "type": "round",
+   "r": 3
+  },
+  "br": {
+   "type": "round",
+   "r": 3
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    8,
+    8,
+    180,
+    108
+   ],
+   "r": 2,
+   "colour": "#d9d7d3",
+   "depth": 0
+  },
+  {
+   "type": "line",
+   "x0": 8,
+   "y0": 116,
+   "x1": 188,
+   "y1": 116,
+   "width": 1.2
+  },
+  {
+   "type": "window",
+   "rect": [
+    196,
+    0,
+    60,
+    172
+   ],
+   "r": 0,
+   "colour": "#2d2d2f",
+   "depth": 0
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 10,
+   "x1": 252,
+   "y1": 10,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 17,
+   "x1": 252,
+   "y1": 17,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 24,
+   "x1": 252,
+   "y1": 24,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 31,
+   "x1": 252,
+   "y1": 31,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 38,
+   "x1": 252,
+   "y1": 38,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 45,
+   "x1": 252,
+   "y1": 45,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 52,
+   "x1": 252,
+   "y1": 52,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 59,
+   "x1": 252,
+   "y1": 59,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 66,
+   "x1": 252,
+   "y1": 66,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 73,
+   "x1": 252,
+   "y1": 73,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 80,
+   "x1": 252,
+   "y1": 80,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 87,
+   "x1": 252,
+   "y1": 87,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 94,
+   "x1": 252,
+   "y1": 94,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 101,
+   "x1": 252,
+   "y1": 101,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 108,
+   "x1": 252,
+   "y1": 108,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 115,
+   "x1": 252,
+   "y1": 115,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 122,
+   "x1": 252,
+   "y1": 122,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 129,
+   "x1": 252,
+   "y1": 129,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 136,
+   "x1": 252,
+   "y1": 136,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 143,
+   "x1": 252,
+   "y1": 143,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 150,
+   "x1": 252,
+   "y1": 150,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 200,
+   "y0": 157,
+   "x1": 252,
+   "y1": 157,
+   "width": 1.4
+  },
+  {
+   "type": "window",
+   "rect": [
+    0,
+    172,
+    256,
+    31
+   ],
+   "r": 0,
+   "colour": "#5e5e60",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    20,
+    180,
+    30,
+    12
+   ],
+   "r": 2,
+   "colour": "#3c3c3e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    60,
+    180,
+    30,
+    12
+   ],
+   "r": 2,
+   "colour": "#3c3c3e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    97.8,
+    183.8,
+    4.4,
+    4.4
+   ],
+   "r": 2.2,
+   "colour": "#b01818",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    150,
+    178,
+    40,
+    18
+   ],
+   "r": 1,
+   "colour": "#4a4a4c",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 30,
+   "y": 140,
+   "size": 9,
+   "colour": "#c8102e",
+   "font": "plain",
+   "bold": true,
+   "italic": true,
+   "align": "left"
+  }
+ ],
+ "mode": "rect"
+}

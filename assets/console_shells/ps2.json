@@ -1,0 +1,201 @@
+{
+ "name": "PS2 (original) console icon, front view lying flat (measured from New folder/PS2-Fat-Console-Set.png; drawn in code)",
+ "media": "console-ps2",
+ "size_mm": [
+  301,
+  78
+ ],
+ "px_per_mm": 2,
+ "colour": "#1f1f24",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.3,
+  "dark": 0.8,
+  "darker": 0.6,
+  "gradient": 0,
+  "bevel_inset": 0.5,
+  "bevel_light": 1.0,
+  "bevel_dark": 1.5
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 4
+  },
+  "tr": {
+   "type": "round",
+   "r": 4
+  },
+  "bl": {
+   "type": "round",
+   "r": 4
+  },
+  "br": {
+   "type": "round",
+   "r": 4
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "line",
+   "x0": 4,
+   "y0": 14,
+   "x1": 297,
+   "y1": 14,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 4,
+   "y0": 40,
+   "x1": 297,
+   "y1": 40,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 4,
+   "y0": 62,
+   "x1": 297,
+   "y1": 62,
+   "width": 1.2
+  },
+  {
+   "type": "window",
+   "rect": [
+    30,
+    22,
+    190,
+    10
+   ],
+   "r": 2,
+   "colour": "#0c0c0e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    238,
+    22,
+    22,
+    10
+   ],
+   "r": 3,
+   "colour": "#2c2c32",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    266,
+    22,
+    22,
+    10
+   ],
+   "r": 3,
+   "colour": "#2c2c32",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    247.6,
+    17.6,
+    2.8,
+    2.8
+   ],
+   "r": 1.4,
+   "colour": "#3a7bd5",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    275.6,
+    17.6,
+    2.8,
+    2.8
+   ],
+   "r": 1.4,
+   "colour": "#3a7bd5",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    22,
+    46,
+    26,
+    10
+   ],
+   "r": 2,
+   "colour": "#0c0c0e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    56,
+    46,
+    26,
+    10
+   ],
+   "r": 2,
+   "colour": "#0c0c0e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    22,
+    66,
+    26,
+    5
+   ],
+   "r": 1,
+   "colour": "#0c0c0e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    56,
+    66,
+    26,
+    5
+   ],
+   "r": 1,
+   "colour": "#0c0c0e",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 150,
+   "y": 52,
+   "size": 7,
+   "colour": "#5b5b63",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ],
+ "mode": "rect"
+}

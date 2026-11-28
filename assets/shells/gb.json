@@ -1,0 +1,141 @@
+{
+ "name": "Game Boy (option C, measured from the owner's own cart photo)",
+ "media": "gb",
+ "size_mm": [
+  57,
+  65
+ ],
+ "px_per_mm": 8,
+ "colour": "#939096",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.14,
+  "dark": 0.8,
+  "darker": 0.62,
+  "gradient": 0,
+  "bevel_inset": 0.125,
+  "bevel_light": 0.25,
+  "bevel_dark": 0.375
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 0.75
+  },
+  "tr": {
+   "type": "step",
+   "w": 5.125,
+   "h": 3.25,
+   "r": 0
+  },
+  "bl": {
+   "type": "round",
+   "r": 1.25
+  },
+  "br": {
+   "type": "round",
+   "r": 1.25
+  }
+ },
+ "side_steps": [
+  {
+   "y": 29.375,
+   "inset": 0.5,
+   "r": 0.75
+  }
+ ],
+ "grips": [
+  {
+   "x0": 0.75,
+   "x1": 6.0,
+   "y": 5.25,
+   "count": 5,
+   "spacing": 2.0,
+   "width": 0.375,
+   "lip": 0.25,
+   "ys": [
+    5.25,
+    7.125,
+    9.25,
+    11.25,
+    13.25
+   ]
+  },
+  {
+   "x0": 51.0,
+   "x1": 56.25,
+   "y": 5.25,
+   "count": 5,
+   "spacing": 2.0,
+   "width": 0.375,
+   "lip": 0.25,
+   "ys": [
+    5.25,
+    7.125,
+    9.25,
+    11.25,
+    13.25
+   ]
+  }
+ ],
+ "panels": [
+  {
+   "rect": [
+    6.75,
+    3.75,
+    43.5,
+    12.0
+   ],
+   "r": 5.75,
+   "depth": 0.375
+  }
+ ],
+ "recess": {
+  "rect": [
+   6.375,
+   18.0,
+   44.25,
+   38.625
+  ],
+  "r": 1.0,
+  "depth": 0.375
+ },
+ "label": {
+  "rect": [
+   7.25,
+   19.0,
+   42.5,
+   36.375
+  ]
+ },
+ "marks": [
+  {
+   "type": "arrow",
+   "x": 28.5,
+   "y": 58.5,
+   "w": 9.5,
+   "h": 4.5,
+   "dir": "down",
+   "width": 0.375
+  }
+ ],
+ "slot": "the sunken label recess",
+ "mode": "rect",
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 28.5,
+   "y": 9.75,
+   "size": 3.4,
+   "colour": "#68656b",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ]
+}

@@ -1,0 +1,233 @@
+{
+ "name": "Game Gear console icon. STAND-IN, proportions approximate, not measured from a photo; drawn in code, no logos",
+ "media": "console-gamegear",
+ "size_mm": [
+  210,
+  113
+ ],
+ "px_per_mm": 3,
+ "colour": "#1e1e22",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.12,
+  "dark": 0.82,
+  "darker": 0.66,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.6,
+  "bevel_dark": 0.9
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 24
+  },
+  "tr": {
+   "type": "round",
+   "r": 24
+  },
+  "bl": {
+   "type": "round",
+   "r": 24
+  },
+  "br": {
+   "type": "round",
+   "r": 24
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    54,
+    12,
+    102,
+    84
+   ],
+   "r": 9,
+   "colour": "#101012",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    70,
+    22,
+    70,
+    53
+   ],
+   "r": 0.6,
+   "colour": "#7e868c",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    11,
+    39,
+    34,
+    34
+   ],
+   "r": 17,
+   "colour": "#151517",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    15,
+    51.5,
+    26,
+    9
+   ],
+   "r": 1.5,
+   "colour": "#35353b",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    23.5,
+    43,
+    9,
+    26
+   ],
+   "r": 1.5,
+   "colour": "#35353b",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    161,
+    57,
+    18,
+    18
+   ],
+   "r": 9,
+   "colour": "#0e0e10",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    162.4,
+    58.4,
+    15.2,
+    15.2
+   ],
+   "r": 7.6,
+   "colour": "#3c3c44",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    182,
+    47,
+    18,
+    18
+   ],
+   "r": 9,
+   "colour": "#0e0e10",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    183.4,
+    48.4,
+    15.2,
+    15.2
+   ],
+   "r": 7.6,
+   "colour": "#3c3c44",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    172,
+    30,
+    18,
+    6
+   ],
+   "r": 3,
+   "colour": "#2c5fc8",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    26,
+    25,
+    4,
+    4
+   ],
+   "r": 2,
+   "colour": "#c83030",
+   "depth": 0
+  },
+  {
+   "type": "dimples",
+   "x": 20,
+   "y": 82,
+   "count": 5,
+   "spacing": 4,
+   "r": 0.9
+  },
+  {
+   "type": "dimples",
+   "x": 20,
+   "y": 86,
+   "count": 5,
+   "spacing": 4,
+   "r": 0.9
+  },
+  {
+   "type": "dimples",
+   "x": 20,
+   "y": 90,
+   "count": 5,
+   "spacing": 4,
+   "r": 0.9
+  },
+  {
+   "type": "dimples",
+   "x": 20,
+   "y": 94,
+   "count": 5,
+   "spacing": 4,
+   "r": 0.9
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "font": "plain",
+   "bold": true,
+   "italic": true,
+   "colour": "#9a9ea8",
+   "x": 105,
+   "y": 86,
+   "size": 5
+  }
+ ],
+ "mode": "rect"
+}

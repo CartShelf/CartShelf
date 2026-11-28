@@ -1,0 +1,217 @@
+{
+ "name": "Game Boy Color console icon (measured from Console Images/GBC.jpg; drawn in code)",
+ "media": "console-gbc",
+ "size_mm": [
+  78,
+  133
+ ],
+ "px_per_mm": 4,
+ "colour": "#f0cf1d",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.12,
+  "dark": 0.82,
+  "darker": 0.66,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.6,
+  "bevel_dark": 0.9
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 6
+  },
+  "tr": {
+   "type": "round",
+   "r": 6
+  },
+  "bl": {
+   "type": "round",
+   "r": 6
+  },
+  "br": {
+   "type": "round",
+   "r": 6
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   17,
+   11,
+   44,
+   40
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    4,
+    6,
+    70,
+    58
+   ],
+   "r": 3,
+   "colour": "#1d1d22",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    17,
+    11,
+    44,
+    40
+   ],
+   "r": 0.4,
+   "colour": "#8f9b72",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    10.2,
+    29.2,
+    1.6,
+    1.6
+   ],
+   "r": 0.8,
+   "colour": "#6a1f22",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    8.5,
+    85.25,
+    17,
+    5.5
+   ],
+   "r": 0.8,
+   "colour": "#26262a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    14.25,
+    79.5,
+    5.5,
+    17
+   ],
+   "r": 0.8,
+   "colour": "#26262a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    56.8,
+    80.8,
+    6.4,
+    6.4
+   ],
+   "r": 3.2,
+   "colour": "#26262a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    46.3,
+    85.8,
+    6.4,
+    6.4
+   ],
+   "r": 3.2,
+   "colour": "#26262a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    28.5,
+    103,
+    7,
+    2.4
+   ],
+   "r": 1.2,
+   "colour": "#3a3a3e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    40.5,
+    103,
+    7,
+    2.4
+   ],
+   "r": 1.2,
+   "colour": "#3a3a3e",
+   "depth": 0
+  },
+  {
+   "type": "dimples",
+   "x": 54,
+   "y": 112.0,
+   "count": 6,
+   "spacing": 2.7,
+   "r": 0.6
+  },
+  {
+   "type": "dimples",
+   "x": 54,
+   "y": 114.7,
+   "count": 6,
+   "spacing": 2.7,
+   "r": 0.6
+  },
+  {
+   "type": "dimples",
+   "x": 54,
+   "y": 117.4,
+   "count": 6,
+   "spacing": 2.7,
+   "r": 0.6
+  },
+  {
+   "type": "dimples",
+   "x": 54,
+   "y": 120.1,
+   "count": 6,
+   "spacing": 2.7,
+   "r": 0.6
+  },
+  {
+   "type": "dimples",
+   "x": 54,
+   "y": 122.8,
+   "count": 6,
+   "spacing": 2.7,
+   "r": 0.6
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 39,
+   "y": 57.5,
+   "size": 3.2,
+   "colour": "#d8d8d8",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ],
+ "mode": "rect"
+}

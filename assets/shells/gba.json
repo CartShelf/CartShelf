@@ -1,0 +1,80 @@
+{
+ "name": "Game Boy Advance (measured from the owner's own cart photo; blank top band, no logos)",
+ "media": "gba",
+ "size_mm": [
+  57.5,
+  33.062
+ ],
+ "px_per_mm": 8,
+ "colour": "#343434",
+ "style": "moulded",
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 2.2
+  },
+  "tr": {
+   "type": "round",
+   "r": 2.2
+  },
+  "bl": {
+   "type": "round",
+   "r": 1.2
+  },
+  "br": {
+   "type": "round",
+   "r": 1.2
+  }
+ },
+ "side_steps": [
+  {
+   "y": 5.75,
+   "inset": 1.45,
+   "r": 0.4
+  }
+ ],
+ "grips": [],
+ "panels": [],
+ "marks": [
+  {
+   "type": "arrow",
+   "x": 28.75,
+   "y": 30.4,
+   "w": 5.0,
+   "h": 1.7,
+   "dir": "down",
+   "width": 0.25,
+   "filled": false
+  }
+ ],
+ "recess": {
+  "rect": [
+   6.6,
+   6.4,
+   44.3,
+   23.2
+  ],
+  "r": 1.0,
+  "depth": 0.375
+ },
+ "label": {
+  "rect": [
+   7.25,
+   7.0,
+   43.0,
+   22.0
+  ]
+ },
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 28.75,
+   "y": 3.1,
+   "size": 2.3,
+   "colour": "#555555",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ]
+}

@@ -1,0 +1,169 @@
+{
+ "name": "Sega CD console icon, top-loading, from above. STAND-IN, proportions approximate, not measured from a photo; drawn in code, no logos",
+ "media": "console-segacd",
+ "size_mm": [
+  228,
+  212
+ ],
+ "px_per_mm": 3,
+ "colour": "#1f1f23",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.12,
+  "dark": 0.82,
+  "darker": 0.66,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.6,
+  "bevel_dark": 0.9
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 10
+  },
+  "tr": {
+   "type": "round",
+   "r": 10
+  },
+  "bl": {
+   "type": "round",
+   "r": 10
+  },
+  "br": {
+   "type": "round",
+   "r": 10
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    34,
+    28,
+    160,
+    160
+   ],
+   "r": 80,
+   "colour": "#131316",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    36,
+    30,
+    156,
+    156
+   ],
+   "r": 78,
+   "colour": "#2b2b31",
+   "depth": 0
+  },
+  {
+   "type": "ring",
+   "x": 114,
+   "y": 108,
+   "r": 66,
+   "colour": "#1c1c20",
+   "width": 1.6
+  },
+  {
+   "type": "ring",
+   "x": 114,
+   "y": 108,
+   "r": 24,
+   "colour": "#1c1c20",
+   "width": 1.6
+  },
+  {
+   "type": "window",
+   "rect": [
+    192,
+    188,
+    22,
+    10
+   ],
+   "r": 4,
+   "colour": "#3e3e46",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    16,
+    190,
+    8,
+    4
+   ],
+   "r": 2,
+   "colour": "#c83030",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    30,
+    190,
+    8,
+    4
+   ],
+   "r": 2,
+   "colour": "#3fcf6a",
+   "depth": 0
+  },
+  {
+   "type": "line",
+   "x0": 14,
+   "y0": 14,
+   "x1": 44,
+   "y1": 14,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 14,
+   "y0": 20,
+   "x1": 44,
+   "y1": 20,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 14,
+   "y0": 26,
+   "x1": 44,
+   "y1": 26,
+   "width": 1.2
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "font": "plain",
+   "bold": true,
+   "italic": true,
+   "colour": "#9a9ea8",
+   "x": 114,
+   "y": 108,
+   "size": 7
+  }
+ ],
+ "mode": "rect"
+}

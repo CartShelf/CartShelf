@@ -1,0 +1,181 @@
+"""Subtle interface sounds (2026-11-19, owner's request: "similar to Steam Big Picture",
+with a setting to turn them off).
+
+Valve's sounds are theirs, so nothing is copied: every sound here is synthesized at
+start-up from a few sine tones with soft attacks and quick decays (pure Python, no
+files, no numpy). The feel aimed for: short rounded "tocks" for moving, a soft two-note
+chime for choosing, a gentle downward glide for going back, quiet overall.
+
+Modes (Config.sounds): "all" (default since 2026-11-19: menus plus moving along the
+shelves and the Systems page), "menus" (START menu only), "off" (the mixer isn't even
+opened). Shelves use their own lighter ticks ("nav", "nav_home").
+
+The mixer is closed while a game or the diagnostics run, so CartShelf never holds the
+sound device, and opened again afterwards (suspend / resume).
+"""
+from __future__ import annotations
+
+import logging
+import math
+from array import array
+
+import pygame
+
+log = logging.getLogger(__name__)
+
+VOLUME = 0.5          # on top of each sound's own (already low) level
+MENU_SOUNDS = {"move", "change", "select", "back", "open", "close", "toggle"}
+
+
+def _tone(rate: int, ms: float, parts, attack_ms: float = 1.5, tau_ms: float = 12.0,
+          level: float = 0.2, start_ms: float = 0.0, out=None):
+    """Add a decaying tone to `out` (a list of floats). `parts`: (start Hz, end Hz,
+    weight) per partial; the pitch glides from start to end."""
+    n = int(rate * (start_ms + ms) / 1000)
+    if out is None:
+        out = [0.0] * n
+    elif len(out) < n:
+        out.extend([0.0] * (n - len(out)))
+    s0 = int(rate * start_ms / 1000)
+    count = n - s0
+    attack = max(1, int(rate * attack_ms / 1000))
+    tau = rate * tau_ms / 1000
+    phases = [0.0] * len(parts)
+    for i in range(count):
+        env = (i / attack if i < attack else 1.0) * math.exp(-i / tau)
+        if i > count - 32:                      # no click at the very end
+            env *= (count - i) / 32
+        x = i / max(1, count - 1)
+        v = 0.0
+        for k, (f0, f1, w) in enumerate(parts):
+            phases[k] += 2 * math.pi * (f0 + (f1 - f0) * x) / rate
+            v += w * math.sin(phases[k])
+        out[s0 + i] += v * env * level
+    return out
+
+
+def _designs(rate: int) -> dict:
+    t = _tone
+    return {
+        # moving between items: a short, rounded tick with a little body under it
+        "move": t(rate, 34, [(1760, 1620, 1.0), (3520, 3240, 0.12)], tau_ms=7, level=0.20,
+                  out=t(rate, 34, [(430, 400, 1.0)], tau_ms=9, level=0.07)),
+        # scrolling through games: lighter and shorter than "move", since holding the D-pad
+        # plays it ~14 times a second
+        "nav": t(rate, 22, [(2093, 1975, 1.0), (4186, 3950, 0.08)], attack_ms=1, tau_ms=4.5, level=0.15,
+                 out=t(rate, 22, [(523, 494, 1.0)], attack_ms=1, tau_ms=6, level=0.05)),
+        # moving between consoles on the Systems page: a little deeper and rounder
+        "nav_home": t(rate, 40, [(1175, 1047, 1.0), (2350, 2094, 0.1)], attack_ms=2, tau_ms=10, level=0.16,
+                      out=t(rate, 40, [(294, 262, 1.0)], attack_ms=2, tau_ms=12, level=0.07)),
+        # changing a value (left / right on a setting)
+        "change": t(rate, 36, [(1380, 1300, 1.0), (2760, 2600, 0.1)], tau_ms=8, level=0.20),
+        # a switch flipping
+        "toggle": t(rate, 26, [(1500, 1500, 1.0)], tau_ms=5, level=0.17,
+                    out=t(rate, 30, [(2100, 2100, 1.0)], tau_ms=6, level=0.11, start_ms=14)),
+        # choosing: a warm, welcoming rising chord (G5 - C6 - E6), each note a little later
+        # and ringing a little longer, with a soft octave below for body. ~0.3 s (owner asked
+        # for it "a little longer and more welcoming", 2026-11-19).
+        "select": t(rate, 230, [(1319, 1319, 1.0), (2638, 2638, 0.06)], attack_ms=6, tau_ms=85,
+                    level=0.12, start_ms=70,
+                    out=t(rate, 220, [(1047, 1047, 1.0), (523, 523, 0.25)], attack_ms=5, tau_ms=70,
+                          level=0.12, start_ms=35,
+                          out=t(rate, 200, [(784, 784, 1.0), (392, 392, 0.3)], attack_ms=4, tau_ms=55,
+                                level=0.12))),
+        # going back: a gentle glide down
+        "back": t(rate, 80, [(1046, 784, 1.0), (2092, 1568, 0.08)], tau_ms=26, level=0.16),
+        # the menu opening / closing: a soft swell up / down
+        "open": t(rate, 120, [(587, 988, 1.0), (1174, 1976, 0.1)], attack_ms=8, tau_ms=45, level=0.15),
+        "close": t(rate, 100, [(988, 587, 1.0), (1976, 1174, 0.1)], attack_ms=4, tau_ms=35, level=0.14),
+    }
+
+
+class Sounds:
+    def __init__(self, mode: str = "menus"):
+        self.mode = mode
+        self._sounds: dict = {}
+        self._raw: dict = {}      # name -> bytes, kept to rebuild after suspend / resume
+        self._maker = None
+        self._format = None
+        self.ok = False
+        if mode != "off":
+            self._open()
+
+    def _open(self) -> None:
+        try:
+            if not pygame.mixer.get_init():
+                pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=512)
+            self._format = pygame.mixer.get_init()
+            self._sounds = {}
+            self.ok = True
+        except (pygame.error, ValueError, TypeError) as exc:
+            log.warning("menu sounds off (no sound device?): %s", exc)
+            self.ok = False
+            return
+        if not self._raw and self._maker is None:
+            # making them is pure Python maths (~15 ms on a PC, far more on the RG SP):
+            # done in the background so start-up isn't slower; silent until ready
+            import threading
+            self._maker = threading.Thread(target=self._make, args=(self._format,), daemon=True)
+            self._maker.start()
+
+    def _make(self, fmt) -> None:
+        rate, size, channels = fmt
+        raw = {}
+        for name, wave in _designs(rate).items():
+            pcm = array("h", (max(-32767, min(32767, int(v * VOLUME * 32767))) for v in wave))
+            if channels == 2:
+                both = array("h", [0]) * (len(pcm) * 2)
+                both[0::2] = pcm
+                both[1::2] = pcm
+                pcm = both
+            raw[name] = pcm.tobytes()
+        self._raw = raw   # one assignment: play() sees all or nothing
+
+    def set_mode(self, mode: str) -> None:
+        self.mode = mode
+        if mode == "off":
+            self.suspend()
+        elif not self.ok:
+            self._open()
+
+    def play(self, name: str) -> None:
+        if not self.ok or self.mode == "off":
+            return
+        if self.mode == "menus" and name not in MENU_SOUNDS:
+            return
+        self._sound(name)
+
+    def play_nav(self, name: str) -> None:
+        """A sound for moving around the shelves / Systems page (mode "all" only)."""
+        if self.mode == "all":
+            self.play_any(name)
+
+    def play_any(self, name: str) -> None:
+        if self.ok and self.mode != "off":
+            self._sound(name)
+
+    def _sound(self, name: str) -> None:
+        snd = self._sounds.get(name)
+        if snd is None:
+            data = self._raw.get(name)
+            if data is None:
+                return        # still being made
+            try:
+                snd = self._sounds[name] = pygame.mixer.Sound(buffer=data)
+            except pygame.error:
+                return
+        snd.play()
+
+    def suspend(self) -> None:
+        """Let go of the sound device (a game is starting)."""
+        self._sounds = {}
+        self.ok = False
+        try:
+            if pygame.mixer.get_init():
+                pygame.mixer.quit()
+        except pygame.error:
+            pass
+
+    def resume(self) -> None:
+        if self.mode != "off":
+            self._open()

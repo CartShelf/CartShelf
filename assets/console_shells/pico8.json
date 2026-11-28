@@ -1,0 +1,157 @@
+{
+ "name": "PICO-8 console icon: a small retro computer (from the look of Console Images/pico8.jpg; drawn in code)",
+ "media": "console-pico8",
+ "size_mm": [
+  120,
+  122
+ ],
+ "px_per_mm": 4,
+ "colour": "#efe6d6",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.25,
+  "dark": 0.8,
+  "darker": 0.62,
+  "gradient": 0,
+  "bevel_inset": 0.5,
+  "bevel_light": 1.2,
+  "bevel_dark": 1.8
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 4
+  },
+  "tr": {
+   "type": "round",
+   "r": 4
+  },
+  "bl": {
+   "type": "round",
+   "r": 4
+  },
+  "br": {
+   "type": "round",
+   "r": 4
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "notch",
+   "rect": [
+    0,
+    0,
+    12,
+    84
+   ]
+  },
+  {
+   "type": "notch",
+   "rect": [
+    108,
+    0,
+    12,
+    84
+   ]
+  },
+  {
+   "type": "window",
+   "rect": [
+    20,
+    8,
+    80,
+    58
+   ],
+   "r": 4,
+   "colour": "#1d2b53",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    26,
+    14,
+    68,
+    46
+   ],
+   "r": 1,
+   "colour": "#29adff",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    26,
+    48,
+    68,
+    12
+   ],
+   "r": 0,
+   "colour": "#00e436",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    4,
+    88,
+    112,
+    30
+   ],
+   "r": 3,
+   "colour": "#c2c3c7",
+   "depth": 0
+  },
+  {
+   "type": "dimples",
+   "x": 12,
+   "y": 95,
+   "count": 13,
+   "spacing": 8,
+   "r": 2.2
+  },
+  {
+   "type": "dimples",
+   "x": 12,
+   "y": 103,
+   "count": 13,
+   "spacing": 8,
+   "r": 2.2
+  },
+  {
+   "type": "dimples",
+   "x": 12,
+   "y": 111,
+   "count": 13,
+   "spacing": 8,
+   "r": 2.2
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 60,
+   "y": 75,
+   "size": 4.5,
+   "colour": "#5f574f",
+   "font": "pixel"
+  }
+ ],
+ "mode": "rect"
+}

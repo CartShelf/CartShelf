@@ -1,0 +1,269 @@
+{
+ "name": "PlayStation console icon, from above (measured from Console Images/PSX-Console-wController.png; drawn in code)",
+ "media": "console-psx",
+ "size_mm": [
+  270,
+  188
+ ],
+ "px_per_mm": 2,
+ "colour": "#c1c0c5",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.25,
+  "dark": 0.8,
+  "darker": 0.62,
+  "gradient": 0,
+  "bevel_inset": 0.5,
+  "bevel_light": 1.2,
+  "bevel_dark": 1.8
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 8
+  },
+  "tr": {
+   "type": "round",
+   "r": 8
+  },
+  "bl": {
+   "type": "round",
+   "r": 8
+  },
+  "br": {
+   "type": "round",
+   "r": 8
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    76,
+    14,
+    148,
+    148
+   ],
+   "r": 74,
+   "colour": "#cdccd1",
+   "depth": 0
+  },
+  {
+   "type": "ring",
+   "x": 150,
+   "y": 88,
+   "r": 74,
+   "colour": "#a8a7ad",
+   "width": 1.5
+  },
+  {
+   "type": "ring",
+   "x": 150,
+   "y": 88,
+   "r": 20,
+   "colour": "#b4b3b9",
+   "width": 1.0
+  },
+  {
+   "type": "window",
+   "rect": [
+    25,
+    35,
+    22,
+    22
+   ],
+   "r": 11,
+   "colour": "#b3b2b8",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    25,
+    121,
+    22,
+    22
+   ],
+   "r": 11,
+   "colour": "#b3b2b8",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    236,
+    138,
+    24,
+    24
+   ],
+   "r": 12,
+   "colour": "#b3b2b8",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    100,
+    172,
+    34,
+    10
+   ],
+   "r": 2,
+   "colour": "#4a4a50",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    166,
+    172,
+    34,
+    10
+   ],
+   "r": 2,
+   "colour": "#4a4a50",
+   "depth": 0
+  },
+  {
+   "type": "line",
+   "x0": 244,
+   "y0": 14,
+   "x1": 264,
+   "y1": 14,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 244,
+   "y0": 20,
+   "x1": 264,
+   "y1": 20,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 244,
+   "y0": 26,
+   "x1": 264,
+   "y1": 26,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 244,
+   "y0": 32,
+   "x1": 264,
+   "y1": 32,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 244,
+   "y0": 38,
+   "x1": 264,
+   "y1": 38,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 244,
+   "y0": 44,
+   "x1": 264,
+   "y1": 44,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 244,
+   "y0": 50,
+   "x1": 264,
+   "y1": 50,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 244,
+   "y0": 56,
+   "x1": 264,
+   "y1": 56,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 244,
+   "y0": 62,
+   "x1": 264,
+   "y1": 62,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 244,
+   "y0": 68,
+   "x1": 264,
+   "y1": 68,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 244,
+   "y0": 74,
+   "x1": 264,
+   "y1": 74,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 244,
+   "y0": 80,
+   "x1": 264,
+   "y1": 80,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 244,
+   "y0": 86,
+   "x1": 264,
+   "y1": 86,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 244,
+   "y0": 92,
+   "x1": 264,
+   "y1": 92,
+   "width": 1.2
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 205,
+   "y": 24,
+   "size": 7,
+   "colour": "#9d9ca2",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ],
+ "mode": "rect"
+}

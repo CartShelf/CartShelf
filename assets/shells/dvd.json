@@ -1,0 +1,58 @@
+{
+ "name": "DVD / Blu-ray disc for PS2, Xbox, Wii, Wii U, PS3: the PS1 disc style with a smaller hub (owner, 2026-11-22: hole 12.5%, print from 28% of the diameter); ring = art.RINGS dvd (hub, rim) as fractions of the width",
+ "media": "dvd",
+ "shape": "circle",
+ "size_mm": [
+  120,
+  120
+ ],
+ "px_per_mm": 4.266666666666667,
+ "colour": "#ececee",
+ "style": "flat",
+ "outline": {
+  "width": 1.15,
+  "k": 0.63
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   120,
+   120
+  ]
+ },
+ "marks": [
+  {
+   "type": "ring",
+   "x": 60.0,
+   "y": 60.0,
+   "r": 15.3,
+   "width": 0.45,
+   "colour": "#959595"
+  },
+  {
+   "type": "ring",
+   "x": 60.0,
+   "y": 60.0,
+   "r": 9.3,
+   "width": 0.35,
+   "colour": "#b4b4b6"
+  },
+  {
+   "type": "hole",
+   "x": 60.0,
+   "y": 60.0,
+   "r": 7.5,
+   "through": true
+  }
+ ],
+ "slot": "printed on the disc face (ring mode: hub and rim stay plain)",
+ "mode": "ring",
+ "ring": [
+  0.14,
+  0.45703125
+ ]
+}

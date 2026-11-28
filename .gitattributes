@@ -1,0 +1,6 @@
+*.sh text eol=lf
+*.py text eol=lf
+# Files copied to the handheld must keep LF line endings on any checkout
+device/** text eol=lf
+# tools/shellstudio writes it with CRLF and keeps every other entry byte for byte (installs are hash-checked): the same on any checkout
+assets/carts/carts.json text eol=crlf

@@ -1,0 +1,225 @@
+{
+ "name": "Steam Deck console icon for Ports (measured from Console Images/cleaned-2026-11-22/ports.png; drawn in code)",
+ "media": "console-ports",
+ "size_mm": [
+  298,
+  117
+ ],
+ "px_per_mm": 2,
+ "colour": "#26262a",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.15,
+  "dark": 0.82,
+  "darker": 0.66,
+  "gradient": 0,
+  "bevel_inset": 0.5,
+  "bevel_light": 1.0,
+  "bevel_dark": 1.5
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 34
+  },
+  "tr": {
+   "type": "round",
+   "r": 34
+  },
+  "bl": {
+   "type": "round",
+   "r": 34
+  },
+  "br": {
+   "type": "round",
+   "r": 34
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    74,
+    12,
+    150,
+    93
+   ],
+   "r": 4,
+   "colour": "#0f0f11",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    19.0,
+    26.5,
+    22,
+    7
+   ],
+   "r": 0.8,
+   "colour": "#111113",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    26.5,
+    19.0,
+    7,
+    22
+   ],
+   "r": 0.8,
+   "colour": "#111113",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    51,
+    21,
+    22,
+    22
+   ],
+   "r": 11,
+   "colour": "#18181b",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    55,
+    25,
+    14,
+    14
+   ],
+   "r": 7,
+   "colour": "#2c2c30",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    22,
+    60,
+    40,
+    40
+   ],
+   "r": 6,
+   "colour": "#1b1b1e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    236,
+    60,
+    40,
+    40
+   ],
+   "r": 6,
+   "colour": "#1b1b1e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    225,
+    21,
+    22,
+    22
+   ],
+   "r": 11,
+   "colour": "#18181b",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    229,
+    25,
+    14,
+    14
+   ],
+   "r": 7,
+   "colour": "#2c2c30",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    264,
+    18,
+    8,
+    8
+   ],
+   "r": 4,
+   "colour": "#111113",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    274,
+    28,
+    8,
+    8
+   ],
+   "r": 4,
+   "colour": "#111113",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    264,
+    38,
+    8,
+    8
+   ],
+   "r": 4,
+   "colour": "#111113",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    254,
+    28,
+    8,
+    8
+   ],
+   "r": 4,
+   "colour": "#111113",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 149,
+   "y": 58,
+   "size": 10,
+   "colour": "#e8e8ea",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ],
+ "mode": "rect"
+}

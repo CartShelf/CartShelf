@@ -1,0 +1,108 @@
+{
+ "name": "Genesis (measured from the owner's straight-on reference, New folder/Genesis_cartridge_New.png, top-left cart)",
+ "media": "md",
+ "size_mm": [
+  109,
+  72.16
+ ],
+ "px_per_mm": 4,
+ "colour": "#1e1f23",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.9,
+  "dark": 0.7,
+  "darker": 0.45,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.5,
+  "bevel_dark": 0.75
+ },
+ "outline": {
+  "width": 0.5,
+  "k": 0.3
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 4.54
+  },
+  "tr": {
+   "type": "round",
+   "r": 4.54
+  },
+  "bl": {
+   "type": "round",
+   "r": 0.4
+  },
+  "br": {
+   "type": "round",
+   "r": 0.4
+  }
+ },
+ "side_steps": [],
+ "grips": [],
+ "panels": [],
+ "recess": {
+  "rect": [
+   12.36,
+   0.5,
+   84.02,
+   66.11
+  ],
+  "r": 0.3,
+  "depth": 0.4
+ },
+ "label": {
+  "rect": [
+   22.96,
+   1.0,
+   72.92,
+   65.11
+  ]
+ },
+ "marks": [
+  {
+   "type": "line",
+   "x0": 12.11,
+   "y0": 0.6,
+   "x1": 12.11,
+   "y1": 72.16,
+   "width": 0.5
+  },
+  {
+   "type": "line",
+   "x0": 96.64,
+   "y0": 0.6,
+   "x1": 96.64,
+   "y1": 72.16,
+   "width": 0.5
+  },
+  {
+   "type": "window",
+   "rect": [
+    12.62,
+    0.5,
+    10.09,
+    66.11
+   ],
+   "r": 0,
+   "colour": "#c81818",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 17.41,
+   "y": 33.81,
+   "size": 4.4,
+   "colour": "#f4f2ee",
+   "font": "plain",
+   "bold": true,
+   "angle": -90
+  }
+ ],
+ "slot": "the sunken label recess beside the red stripe",
+ "mode": "rect"
+}

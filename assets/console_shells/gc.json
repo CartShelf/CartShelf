@@ -1,0 +1,181 @@
+{
+ "name": "GameCube console icon, from above (measured from New folder/Gamecube.jpg; drawn in code)",
+ "media": "console-gc",
+ "size_mm": [
+  150,
+  161
+ ],
+ "px_per_mm": 2,
+ "colour": "#4b4a9c",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.3,
+  "dark": 0.8,
+  "darker": 0.6,
+  "gradient": 0,
+  "bevel_inset": 0.5,
+  "bevel_light": 1.0,
+  "bevel_dark": 1.5
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 10
+  },
+  "tr": {
+   "type": "round",
+   "r": 10
+  },
+  "bl": {
+   "type": "round",
+   "r": 10
+  },
+  "br": {
+   "type": "round",
+   "r": 10
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    20,
+    2,
+    110,
+    12
+   ],
+   "r": 4,
+   "colour": "#2e2d6e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    23,
+    26,
+    104,
+    104
+   ],
+   "r": 52,
+   "colour": "#3f3d8e",
+   "depth": 0
+  },
+  {
+   "type": "ring",
+   "x": 75,
+   "y": 78,
+   "r": 52,
+   "colour": "#33317a",
+   "width": 1.4
+  },
+  {
+   "type": "ring",
+   "x": 75,
+   "y": 78,
+   "r": 16,
+   "colour": "#33317a",
+   "width": 1.0
+  },
+  {
+   "type": "window",
+   "rect": [
+    124,
+    24,
+    12,
+    12
+   ],
+   "r": 6,
+   "colour": "#9c9cb4",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    124,
+    124,
+    12,
+    12
+   ],
+   "r": 6,
+   "colour": "#9c9cb4",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    14,
+    150,
+    22,
+    9
+   ],
+   "r": 2,
+   "colour": "#2a2966",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    46,
+    150,
+    22,
+    9
+   ],
+   "r": 2,
+   "colour": "#2a2966",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    82,
+    150,
+    22,
+    9
+   ],
+   "r": 2,
+   "colour": "#2a2966",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    114,
+    150,
+    22,
+    9
+   ],
+   "r": 2,
+   "colour": "#2a2966",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 75,
+   "y": 78,
+   "size": 6,
+   "colour": "#8c8bc8",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ],
+ "mode": "rect"
+}

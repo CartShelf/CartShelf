@@ -1,0 +1,125 @@
+{
+ "name": "N64 (measured from the owner's cart photo, New folder/N64_cartridge.png)",
+ "media": "n64",
+ "size_mm": [
+  116,
+  78.8
+ ],
+ "px_per_mm": 4,
+ "colour": "#88878f",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.14,
+  "dark": 0.8,
+  "darker": 0.62,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.5,
+  "bevel_dark": 0.75
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "top_arc": 11.0,
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 0
+  },
+  "tr": {
+   "type": "round",
+   "r": 0
+  },
+  "bl": {
+   "type": "step",
+   "w": 2.9,
+   "h": 0.55,
+   "r": 0.3
+  },
+  "br": {
+   "type": "step",
+   "w": 2.9,
+   "h": 0.55,
+   "r": 0.3
+  }
+ },
+ "side_steps": [],
+ "grips": [],
+ "panels": [],
+ "recess": {
+  "rect": [
+   28.27,
+   5.8,
+   59.46,
+   67.0
+  ],
+  "r": 2.8,
+  "depth": 0.5
+ },
+ "label": {
+  "rect": [
+   29.2,
+   6.6,
+   57.6,
+   65.4
+  ]
+ },
+ "marks": [
+  {
+   "type": "line",
+   "x0": 22.3,
+   "y0": 4.6,
+   "x1": 22.3,
+   "y1": 78.8,
+   "width": 0.5
+  },
+  {
+   "type": "line",
+   "x0": 93.7,
+   "y0": 4.6,
+   "x1": 93.7,
+   "y1": 78.8,
+   "width": 0.5
+  },
+  {
+   "type": "window",
+   "rect": [
+    0,
+    55.6,
+    6.8,
+    20.6
+   ],
+   "r": 1.0,
+   "colour": "#7c7b83",
+   "depth": 0.4
+  },
+  {
+   "type": "window",
+   "rect": [
+    109.2,
+    55.6,
+    6.8,
+    20.6
+   ],
+   "r": 1.0,
+   "colour": "#7c7b83",
+   "depth": 0.4
+  }
+ ],
+ "slot": "the sunken label recess",
+ "mode": "rect",
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 58.0,
+   "y": 3.0,
+   "size": 3.4,
+   "colour": "#69686f",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ]
+}

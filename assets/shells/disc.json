@@ -1,0 +1,58 @@
+{
+ "name": "PS1 disc (measured from the owner's disc picture, New folder/PSX_Disc.png; print area = art.RINGS['disc']); ring = art.RINGS disc (hub, rim) as fractions of the width, for previews",
+ "media": "disc",
+ "shape": "circle",
+ "size_mm": [
+  120,
+  120
+ ],
+ "px_per_mm": 4.266666666666667,
+ "colour": "#ececee",
+ "style": "flat",
+ "outline": {
+  "width": 1.15,
+  "k": 0.63
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   120,
+   120
+  ]
+ },
+ "marks": [
+  {
+   "type": "ring",
+   "x": 60,
+   "y": 60,
+   "r": 11.8,
+   "width": 0.45,
+   "colour": "#959595"
+  },
+  {
+   "type": "ring",
+   "x": 60,
+   "y": 60,
+   "r": 7.6,
+   "width": 0.35,
+   "colour": "#b4b4b6"
+  },
+  {
+   "type": "hole",
+   "x": 60,
+   "y": 60,
+   "r": 7.03,
+   "through": true
+  }
+ ],
+ "slot": "printed on the disc face (ring mode: hub and rim stay plain)",
+ "mode": "ring",
+ "ring": [
+  0.16796875,
+  0.45703125
+ ]
+}

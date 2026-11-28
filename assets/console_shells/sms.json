@@ -1,0 +1,210 @@
+{
+ "name": "Master System console icon, from above (measured from Console Images/Sega-Master-System-Set.png; drawn in code)",
+ "media": "console-sms",
+ "size_mm": [
+  365,
+  170
+ ],
+ "px_per_mm": 2,
+ "colour": "#1f1f23",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.25,
+  "dark": 0.8,
+  "darker": 0.62,
+  "gradient": 0,
+  "bevel_inset": 0.5,
+  "bevel_light": 1.2,
+  "bevel_dark": 1.8
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 8
+  },
+  "tr": {
+   "type": "round",
+   "r": 8
+  },
+  "bl": {
+   "type": "round",
+   "r": 8
+  },
+  "br": {
+   "type": "round",
+   "r": 8
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    140,
+    14,
+    95,
+    10
+   ],
+   "r": 3,
+   "colour": "#08080a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    128,
+    40,
+    120,
+    70
+   ],
+   "r": 2,
+   "colour": "#c4202a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    140,
+    52,
+    60,
+    4
+   ],
+   "r": 0.0,
+   "colour": "#1a1a1c",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    140,
+    64,
+    40,
+    4
+   ],
+   "r": 0.0,
+   "colour": "#1a1a1c",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    210,
+    52,
+    28,
+    40
+   ],
+   "r": 2,
+   "colour": "#1a1a1c",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    0,
+    132,
+    365,
+    4
+   ],
+   "r": 0.0,
+   "colour": "#c4202a",
+   "depth": 0
+  },
+  {
+   "type": "line",
+   "x0": 10,
+   "y0": 145,
+   "x1": 355,
+   "y1": 145,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 10,
+   "y0": 151,
+   "x1": 355,
+   "y1": 151,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 10,
+   "y0": 157,
+   "x1": 355,
+   "y1": 157,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 10,
+   "y0": 163,
+   "x1": 355,
+   "y1": 163,
+   "width": 1.2
+  },
+  {
+   "type": "window",
+   "rect": [
+    30,
+    40,
+    36,
+    14
+   ],
+   "r": 3,
+   "colour": "#3a3a40",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    30,
+    62,
+    36,
+    14
+   ],
+   "r": 3,
+   "colour": "#3a3a40",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    297,
+    57,
+    6,
+    6
+   ],
+   "r": 3,
+   "colour": "#b01818",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 30,
+   "y": 20,
+   "size": 7,
+   "colour": "#e8e8ea",
+   "font": "plain",
+   "bold": true,
+   "italic": true,
+   "align": "left"
+  }
+ ],
+ "mode": "rect"
+}

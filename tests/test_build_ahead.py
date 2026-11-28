@@ -1,0 +1,141 @@
+"""Carts built on the label's thread (SP perf.log 2026-11-27: still frames' "prefetch in", median 50 ms, one cart build each on
+the main thread): the thread builds the cart around the label it read, the main thread only takes it. The same picture as a
+cart built on the main thread, to the byte; a cart built before a clear / forget, or while a game runs, is never used."""
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import pygame  # noqa: E402
+
+from cartshelf import art, scale, systems  # noqa: E402
+from cartshelf.theme import Theme  # noqa: E402
+
+
+class BuildAhead(unittest.TestCase):
+    def setUp(self):
+        pygame.init()
+        pygame.display.set_mode((64, 64))
+        art._fonts.clear()                       # an earlier test may have quit pygame, leaving dead cached fonts
+        self._scale = (scale.S, scale.ART)
+        scale.set_scale(1.0)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.n = 0
+
+    def tearDown(self):
+        scale.set_scale(*self._scale)
+
+    def game(self, sid, colour=None):
+        self.n += 1
+        pic = pygame.Surface((300, 220), pygame.SRCALPHA)
+        pic.fill(((30 + self.n * 20) % 256, 90, 160, 255))
+        pygame.draw.circle(pic, (240, 200, 40, 255), (150, 110), 70)
+        path = Path(self.tmp.name, f"{sid}{self.n}.png")
+        pygame.image.save(pic, str(path))
+        key = f"{sid}:game{self.n}.rom"
+        g = SimpleNamespace(key=key, title=f"Game {self.n}", system=systems.BY_ID[sid], choices=[("label", path)],
+                            label=path, label_kind="label")
+        theme = Theme()
+        if colour:
+            theme.cart_games = {key: {"colour": colour, "finish": "solid"}}
+        return g, theme
+
+    def wait(self, c, args):
+        for _ in range(400):
+            if c.loader.has(args):
+                return
+            time.sleep(0.01)
+        self.fail("the label's thread never finished")
+
+    def ahead(self, g, theme, between=None):
+        """(the cart as _base gives it after the thread built it, whether the thread's one was used)."""
+        c = art.ArtCache(theme=theme)
+        args = c._label_args(g)
+        self.assertFalse(c._ready(g))                 # queued: label, shell, cart on the thread
+        self.wait(c, args)
+        if between:
+            between(c)
+        used = g.key in c._ahead
+        return c._base(g), used, c
+
+    def main_built(self, g, theme):
+        return art.ArtCache(theme=theme)._base(g)    # label read and cart built on the main thread, as before
+
+    def same(self, a, b):
+        self.assertEqual(a.get_size(), b.get_size())
+        self.assertEqual(pygame.image.tobytes(a, "RGBA"), pygame.image.tobytes(b, "RGBA"))
+
+    def test_the_threads_cart_is_the_main_threads_to_the_byte(self):
+        for sid, colour in (("gba", None), ("gba", "#3366cc"), ("nes", None), ("psx", None), ("snes", "#cc3344"), ("nds", None)):
+            with self.subTest(sid=sid, colour=colour):
+                g, theme = self.game(sid, colour)
+                got, used, c = self.ahead(g, theme)
+                self.assertTrue(used, "the cart was not built on the thread")
+                self.assertIn(g.key, c.base)
+                self.same(got, self.main_built(g, theme))
+
+    def test_a_clear_or_forget_meanwhile_throws_the_threads_cart_away(self):
+        for step in (lambda c: c.clear(), lambda c, k=None: c.forget("other")):
+            g, theme = self.game("gba")
+            c = art.ArtCache(theme=theme)
+            args = c._label_args(g)
+            c._ready(g)
+            self.wait(c, args)
+            built = c._ahead[g.key][2]
+            step(c)
+            got = c._base(g)
+            self.assertIsNot(got, built)
+            self.same(got, self.main_built(g, theme))
+
+    def test_nothing_is_built_ahead_while_a_game_runs(self):
+        g, theme = self.game("gba")
+        c = art.ArtCache(theme=theme)
+        c.paused = True
+        args = c._label_args(g)
+        c._ready(g)
+        self.wait(c, args)
+        self.assertNotIn(g.key, c._ahead)
+        c.paused = False
+        self.same(c._base(g), self.main_built(g, theme))
+
+    def test_a_printed_label_stays_on_the_main_thread(self):
+        g = SimpleNamespace(key="gba:none.gba", title="No Art", system=systems.BY_ID["gba"], choices=[], label=None,
+                            label_kind=None)
+        c = art.ArtCache(theme=Theme())
+        self.assertIsNone(c._label_args(g))
+        self.assertTrue(c._ready(g))
+        c._base(g)
+        self.assertFalse(c._ahead)
+
+    def test_prefetch_takes_the_threads_cart(self):
+        g, theme = self.game("gba", "#22aa66")
+        c = art.ArtCache(theme=theme)
+        self.assertTrue(c.prefetch([g]))              # asks the thread
+        self.wait(c, c._label_args(g))
+        self.assertIn(g.key, c._ahead)
+        c.begin_frame()
+        self.assertTrue(c.prefetch([g]))              # takes it: no build on this frame
+        self.assertNotIn(g.key, c._ahead)
+        self.same(c.base[g.key], self.main_built(g, theme))
+
+    def test_carts_never_picked_up_are_not_kept_for_ever(self):
+        c = art.ArtCache(theme=Theme())
+        games = [self.game("gba")[0] for _ in range(45)]
+        for g in games:
+            c._ready(g)
+        for _ in range(800):
+            if not c.loader.pending():
+                break
+            time.sleep(0.01)
+        self.assertLessEqual(len(c._ahead), 40)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,162 @@
+{
+ "name": "PS3 (original) console icon, front view lying flat (simplified; measured from New folder/Ps3-fat-console.png; drawn in code)",
+ "media": "console-ps3",
+ "size_mm": [
+  325,
+  98
+ ],
+ "px_per_mm": 2,
+ "colour": "#1b1b1f",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.45,
+  "dark": 0.8,
+  "darker": 0.6,
+  "gradient": 0,
+  "bevel_inset": 0.5,
+  "bevel_light": 1.2,
+  "bevel_dark": 1.5
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "top_arc": 8,
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 6
+  },
+  "tr": {
+   "type": "round",
+   "r": 6
+  },
+  "bl": {
+   "type": "round",
+   "r": 6
+  },
+  "br": {
+   "type": "round",
+   "r": 6
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    6,
+    30,
+    46,
+    48
+   ],
+   "r": 6,
+   "colour": "#3a3a40",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    10,
+    34,
+    38,
+    40
+   ],
+   "r": 4,
+   "colour": "#26262b",
+   "depth": 0
+  },
+  {
+   "type": "line",
+   "x0": 4,
+   "y0": 80,
+   "x1": 321,
+   "y1": 80,
+   "width": 1.2
+  },
+  {
+   "type": "window",
+   "rect": [
+    70,
+    46,
+    170,
+    5
+   ],
+   "r": 2.5,
+   "colour": "#050507",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    272,
+    40,
+    30,
+    3
+   ],
+   "r": 1.5,
+   "colour": "#55555c",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    272,
+    54,
+    30,
+    3
+   ],
+   "r": 1.5,
+   "colour": "#55555c",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    310.4,
+    39.4,
+    3.2,
+    3.2
+   ],
+   "r": 1.6,
+   "colour": "#3fcf6a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    310.4,
+    53.4,
+    3.2,
+    3.2
+   ],
+   "r": 1.6,
+   "colour": "#e04040",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 155,
+   "y": 66,
+   "size": 6,
+   "colour": "#64646c",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ],
+ "mode": "rect"
+}

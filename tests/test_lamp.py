@@ -1,0 +1,310 @@
+"""#24: the lamp goes out (lamp.py)."""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import pygame  # noqa: E402
+
+from cartshelf import lamp, motion, screensaver  # noqa: E402
+from cartshelf.app import App  # noqa: E402
+from cartshelf.config import load_config  # noqa: E402
+from tests.still_clock import setUpModule, tearDownModule  # noqa: E402, F401 - pictures are compared
+
+
+def pixels(s):
+    return pygame.image.tobytes(s, "RGB")
+
+
+class Base(unittest.TestCase):
+    MOVES = ("lamp",)
+    SIZE = (720, 480)
+    LITE = False
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        (base / "roms" / "gba").mkdir(parents=True)
+        for n in ("Alpha", "Bravo", "Cargo"):
+            (base / "roms" / "gba" / f"{n}.gba").write_bytes(b"x")
+        self.clock = 1000.0
+        for target, name, value in ((motion, "MOVES", {"lite": self.MOVES, "pc": (), "android": ()}), (motion, "now", lambda: self.clock),
+                                    (lamp, "lite", lambda app: self.LITE)):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.app = a = App(load_config(str(base / "roms"), str(base / "data"), dry_run=True, windowed=True, scale=1), headless=True)
+        self.addCleanup(pygame.quit)
+        a.cfg.motion = "full"
+        if self.SIZE != (720, 480):
+            a.canvas = pygame.Surface(self.SIZE)
+            a.cfg.width, a.cfg.height = self.SIZE
+            a.renderer = type(a.renderer)(a.cfg, a.theme)
+        a.saver = screensaver.Saver("dim", 1, 60, clock=lambda: self.clock)
+        a.enter_shelf([s.id for s in a.shelves].index("gba"))
+        a.t += 10
+        for g in a.shelf.games:
+            a.renderer.art._base(g)
+        a.renderer.art.scaled.clear()
+        for _ in range(8):
+            self.frame()
+
+    def frame(self):
+        a = self.app
+        a.toast = None
+        a.saver.update(busy=False)
+        lamp.tick(a)
+        a.render()
+        return pixels(a.canvas)
+
+    def idle(self):
+        self.clock += 61
+        return self.frame()
+
+    def bright(self, x, y):
+        return sum(self.app.canvas.get_at((int(x), int(y)))[:3])
+
+    def out(self):
+        self.idle()
+        self.clock += 0.81
+        return self.frame()
+
+
+class LampTests(Base):
+    def test_it_closes_to_a_pool_and_stays(self):
+        lit = self.frame()
+        self.assertEqual(self.idle(), lit)                      # the first frame is the shelf
+        self.assertNotEqual(lamp.moving(self.app), self.LITE)
+        seen = []
+        for _ in range(8):
+            self.clock += 0.1
+            seen.append(self.frame())
+        self.clock += 0.1
+        last = self.frame()
+        self.assertGreaterEqual(len(set(seen)), 5)
+        self.assertFalse(lamp.moving(self.app))
+        x, y, _ = self.app.lamp.pool
+        self.assertGreater(self.bright(x, y), 100)
+        w, h = self.SIZE
+        for px, py in ((3, 3), (w - 4, 3), (3, h - 4), (w - 4, h - 4)):
+            self.assertLess(self.bright(px, py), 40)
+        with mock.patch.object(self.app.renderer, "draw", side_effect=AssertionError):      # nothing is drawn any more
+            self.clock += 5
+            self.assertEqual(self.frame(), last)
+
+    def test_the_middle_is_as_it_was_and_it_only_gets_darker(self):
+        lit = self.app.canvas.copy()
+        self.out()
+        x, y, _ = self.app.lamp.pool
+        a, b = lit.get_at((int(x), int(y))), self.app.canvas.get_at((int(x), int(y)))
+        self.assertLess(max(abs(a[k] - b[k]) for k in range(3)), 24)
+        for px in range(0, self.SIZE[0], 37):
+            for py in range(0, self.SIZE[1], 41):
+                for k in range(3):
+                    self.assertLessEqual(self.app.canvas.get_at((px, py))[k], lit.get_at((px, py))[k])
+
+    def test_the_first_press_wakes_and_does_nothing_else(self):
+        lit = self.frame()
+        self.out()
+        self.assertTrue(self.app.saver.note_input())
+        first = self.frame()
+        self.clock += 0.05
+        second = self.frame()
+        if not self.LITE:
+            self.assertNotEqual(first, lit)
+            self.assertNotEqual(first, second)
+            self.assertTrue(lamp.moving(self.app))
+        self.clock += 0.2
+        self.assertEqual(self.frame(), lit)
+        self.assertIsNone(self.app.lamp)
+
+    def test_blank_afterwards_as_before(self):
+        self.out()
+        self.clock += 60
+        self.frame()
+        self.assertIsNone(self.app.lamp)
+        self.assertEqual(max(pixels(self.app.canvas)), 0)
+
+    def test_never_blank_goes_to_the_plain_dim(self):
+        self.app.saver.blank_s = 0
+        self.out()
+        self.clock += 200
+        self.frame()
+        self.assertIsNotNone(self.app.lamp)
+        self.clock += 100
+        got = self.frame()
+        self.assertIsNone(self.app.lamp)
+        x, y, _ = lamp._pool(self.app)
+        self.assertGreater(self.bright(x, y), 0)
+        self.clock += 100
+        self.assertEqual(self.frame(), got)
+
+    def test_other_screens_calm_and_off_have_the_plain_dim(self):
+        def menu():
+            self.app.on_action("start")
+
+        def studio():
+            self.app.open_studio()
+
+        def calm():
+            self.app.cfg.motion = "calm"
+
+        def off():
+            self.app.cfg.animations = False
+        for what in (menu, studio, calm, off):
+            what()
+            self.frame()
+            self.idle()
+            self.assertIsNone(self.app.lamp, what.__name__)
+            self.assertEqual(self.app.saver.state, "dim")
+            self.app.saver.note_input()
+            self.app.menu = None
+            self.app.close_studio()
+            self.app.cfg.motion, self.app.cfg.animations = "full", True
+            self.frame()
+
+    def test_a_menu_that_opens_itself_ends_it(self):
+        self.out()
+        self.app.on_action("start")
+        self.frame()
+        self.assertIsNone(self.app.lamp)
+
+    def test_a_game_that_starts_ends_it(self):
+        self.out()
+        self.app.saver.update(busy=True)
+        self.app.pending = (self.app.game, 1e9)
+        lamp.tick(self.app)
+        self.assertIsNone(self.app.lamp)
+
+    def test_the_slideshow_waits_for_it(self):
+        s = self.app.saver = screensaver.Saver("show", 1, 60, clock=lambda: self.clock, art=[screensaver.Art("x.png")])
+        with mock.patch("cartshelf.screensaver_look.draw") as show:
+            self.idle()
+            self.assertEqual(s.state, "show")
+            self.clock += 0.4
+            self.frame()
+            self.assertFalse(show.called)
+            self.clock += 0.41
+            self.frame()
+            self.clock += 0.1
+            self.frame()
+            self.assertTrue(show.called)
+            self.assertIsNone(self.app.lamp)
+            self.assertAlmostEqual(s.clock() - s.started, 0.11, places=2)
+
+    def test_the_systems_page(self):
+        self.app.mode = "home"
+        for _ in range(6):
+            self.frame()
+        self.out()
+        self.assertIsNotNone(self.app.lamp)
+        x, y, _ = self.app.lamp.pool
+        self.assertAlmostEqual(x, self.SIZE[0] / 2)
+        self.assertGreater(self.bright(x, y), self.bright(5, 5))
+
+    def test_idle_again_while_the_light_comes_back(self):
+        self.out()
+        self.app.saver.note_input()
+        self.frame()
+        self.app.saver.last_input -= 61
+        self.frame()
+        m = self.app.lamp
+        self.assertIsNone(m.woke)
+        self.assertIsNone(m.still)
+
+
+class WideTests(LampTests):
+    SIZE = (852, 480)
+
+
+class UprightTests(LampTests):
+    SIZE = (480, 900)
+
+
+class SpTests(LampTests):
+    LITE = True
+
+    def test_steps(self):
+        self.idle()
+        seen = []
+        for _ in range(30):
+            seen.append(lamp.closed(self.app, self.app.lamp))
+            self.clock += 0.03
+        self.assertEqual(len(set(seen)), lamp.STEPS + 1)
+
+
+class OffTests(Base):
+    MOVES = ()
+
+    def test_as_before(self):
+        lit = self.frame()
+        self.out()
+        self.assertIsNone(self.app.lamp)
+        self.app.saver.note_input()
+        self.assertEqual(self.frame(), lit)
+
+
+class AheadTests(Base):
+    """SP: the steps are made in the last seconds before the dim."""
+    LITE = True
+
+    def test_one_picture_a_frame_and_the_same_ones(self):
+        a = self.app
+        a.saver.last_input = self.clock
+        lamp.tick(a)
+        self.assertIsNone(a.lamp_ahead)
+        self.clock += a.saver.minutes * 60 - lamp.AHEAD + 0.1
+        a.saver.update()
+        counts = []
+        for _ in range(9):
+            lamp.tick(a)
+            counts.append(len(a.lamp_ahead.ready))
+        self.assertEqual(counts, [0, 1, 2, 3, 4, 5, 6, 6, 6])
+        fresh = lamp.Lamp(pool=lamp._pool(a), size=a.canvas.get_size())
+        for k, pic in a.lamp_ahead.ready.items():
+            q = next(lamp.ease_in_out(n / lamp.STEPS) for n in range(1, 7) if round(lamp.ease_in_out(n / lamp.STEPS) * 200) == k)
+            self.assertEqual(pixels(pic), pixels(lamp.picture(fresh, q)))
+        self.clock += lamp.AHEAD
+        a.saver.update()
+        lamp.tick(a)
+        self.assertEqual(len(a.lamp.ready), 6)
+        self.assertIsNone(a.lamp_ahead)
+        with mock.patch.object(lamp, "light", side_effect=AssertionError("made late")):
+            for _ in range(10):
+                lamp.draw(a)
+                self.clock += 0.1
+        self.assertIsNotNone(a.lamp.still)
+
+    def test_a_press_throws_them_away_and_another_cart_starts_again(self):
+        a = self.app
+        self.clock = a.saver.last_input + a.saver.minutes * 60 - 1
+        for _ in range(4):
+            lamp.tick(a)
+        self.assertEqual(len(a.lamp_ahead.ready), 3)
+        a.saver.note_input()
+        lamp.tick(a)
+        self.assertIsNone(a.lamp_ahead)
+
+    def test_not_elsewhere(self):
+        a = self.app
+        self.clock = a.saver.last_input + a.saver.minutes * 60 - 1
+        for change in (lambda: setattr(a.cfg, "motion", "calm"), lambda: setattr(a.saver, "minutes", 0)):
+            change()
+            lamp.tick(a)
+            self.assertIsNone(a.lamp_ahead)
+            a.cfg.motion = "full"
+        with mock.patch.object(lamp, "lite", lambda app: False):
+            a.saver.minutes = 1
+            lamp.tick(a)
+            self.assertIsNone(a.lamp_ahead)
+
+
+if __name__ == "__main__":
+    unittest.main()

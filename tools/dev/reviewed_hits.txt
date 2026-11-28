@@ -1,0 +1,7 @@
+# Reviewed private-word hits in BUILT files (privacy_gate.py). Third-party files where a word from the private list
+# was found by coincidence, checked by a person. Never the word itself: its number in the list only.
+# A line: sha256 of the file | word N | every place (v<view>@<hex offset>) | path (for people) | why it is not personal
+# It passes only when hash, word number and places are all exactly so; anything else fails again.
+# Get a line with: python tools/dev/privacy_gate.py --no-rev --build PATH --explain (then write the reason yourself).
+b068df4d59b06b113cfc3c4d6419bdf699d2c2eeb547c9119e2044c98cdc4a59 | word 2 | v0@57acb8 | web demo: demo/cdn/0.9.3/cpython312/main.data (pygbag 0.9.3's CPython 3.12) | inside an author's name in a book reference in CPython's own random.py comment; third-party, not personal (checked 2026-11-28)
+19a66cde0201edf3590cd37b0080abb53aade774bff446d320f084e38dd8b22f | word 2 | v0@53854b5 | PC build: ffmpeg/avcodec-63.dll (BtbN LGPL shared build) | inside a person's name in brotli's built-in word dictionary; third-party, not personal (checked 2026-11-24 and 2026-11-28)

@@ -1,0 +1,196 @@
+"""Colours of the background, the shelf and the menu highlight, kept in theme.json.
+
+Colours are stored as hue (0-355), saturation and brightness (0-100), which
+is what the Theme menu edits with left/right on a D-pad. A wallpaper picture
+in <data_dir>/wallpapers/ still overrides the background colour.
+"""
+from __future__ import annotations
+
+import colorsys
+import json
+import logging
+import os
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+
+from . import safe_fs
+
+log = logging.getLogger(__name__)
+
+# wood looks for the shelf: (hue, saturation, brightness) of the plank's top face
+WOODS = {
+    "oak": (27, 58, 62), "walnut": (24, 58, 40), "maple": (33, 42, 84),
+    "ebony": (20, 22, 24), "white": (40, 5, 90), "slate": (215, 15, 42),
+}
+BAR_STYLES = {"charcoal": (220, 8, 16), "navy": (222, 45, 26), "plum": (300, 30, 24),
+              "olive": (80, 30, 24)}
+BAR_NAMES = [("system", "Match console"), ("bay_dark", "Bay dark"), ("bay_light", "Bay light"), ("charcoal", "Charcoal"), ("navy", "Navy"), ("plum", "Plum"), ("olive", "Olive"),
+             ("custom", "Custom colour")]
+SCENE_NAMES = [("shelf", "Shelf"), ("desk", "Desk"), ("wall", "House wall")]   # wall: wall_scene.py (owner, 2026-11-25)
+DESK_STYLES = [("wood", "Wood"), ("metal", "Brushed metal"), ("blueprint", "Drafting table"), ("mat", "Cutting mat"),
+               ("slate", "Slate board")]   # desk_styles.py (owner, 2026-11-25)
+BAR_MODES = [("off", "Off"), ("carts", "Cart shelves"), ("all", "All shelves")]
+WOOD_NAMES = [("oak", "Oak"), ("walnut", "Walnut"), ("maple", "Maple"), ("ebony", "Ebony"),
+              ("white", "White paint"), ("slate", "Slate"), ("custom", "Custom colour")]
+
+
+@dataclass
+class Theme:
+    preset: str = "classic"
+    bg_mode: str = "system"         # "system": each system's own colour; "custom": one colour
+    bg_hue: int = 230
+    bg_sat: int = 35
+    bg_val: int = 45
+    bg_light: int = 50              # 0 = near black, 50 = the classic look, 100 = light
+    bg_glow: bool = True
+    shelf_wood: str = "oak"
+    shelf_hue: int = 27
+    shelf_sat: int = 58
+    shelf_val: int = 62
+    accent_mode: str = "system"     # "system": the shelf's colour, "custom": accent_*
+    accent_hue: int = 32
+    accent_sat: int = 76
+    accent_val: int = 82
+    scene: str = "shelf"            # "shelf": wall + wooden shelf, "desk": carts on a desktop, "wall": a painted house wall
+    wall_paint: str = "cream"       # the house wall (wall_scene.PAINTS)
+    wall_shelf: str = "sliding"     # the real shelf on the house wall: "sliding", "stationary", or "off" = Stationary edgeless (wall_scene.MOTIONS)
+    desk_shelf: str = "off"         # the same on a desk; Stationary edgeless until chosen (owner 2026-11-28: the still shelf on desks too)
+    desk_style: str = "wood"        # "wood" (desk_wood below) or one of desk_styles.STYLES
+    desk_wood: str = "walnut"
+    desk_hue: int = 24
+    desk_sat: int = 58
+    desk_val: int = 40
+    bar_mode: str = "off"           # bottom bar: "off", "carts" (cartridge games), "all"
+    bar_style: str = "charcoal"
+    bar_hue: int = 220
+    bar_sat: int = 8
+    bar_val: int = 16
+    # cart shell colours (see shells.py): {system id: {"colour": ..., "finish": ...}}
+    cart_systems: dict = field(default_factory=dict)
+    cart_games: dict = field(default_factory=dict)   # same, per game key
+    console_systems: dict = field(default_factory=dict)   # console colours per system (console_colours.py)
+    cart_shuffle: dict = field(default_factory=dict)      # the carts of all systems shuffled (cart_shuffle.py); {} = not
+    shuffle_bar: dict = field(default_factory=dict)       # the bar before a shuffle of shapes switched it on (studio.bars_on); {} = it didn't
+    path: Path | None = field(default=None, repr=False, compare=False)
+
+    # -- storage --------------------------------------------------------------
+
+    @classmethod
+    def load(cls, path: Path, handheld: bool = False) -> "Theme":
+        """`handheld`: the SP's build. Its real shelf starts Off (SP bench 2026-11-26: too slow there); one the user chose stays."""
+        theme = cls(path=path)
+        if handheld:
+            theme.wall_shelf = "off"
+        try:
+            raw = safe_fs.read_json(path, keeps=True)
+        except FileNotFoundError:
+            return theme
+        except (OSError, ValueError) as exc:
+            log.error("theme.json unreadable, using the default: %s", exc)
+            return theme
+        names = {f.name for f in fields(cls)} - {"path"}
+        for key, value in raw.items():
+            if key in names:
+                setattr(theme, key, value)
+        # slot's bar art was replaced by CartShelf's own bay (2026-11-20)
+        theme.bar_style = {"slot_dark": "bay_dark", "slot_light": "bay_light"}.get(theme.bar_style, theme.bar_style)
+        return theme
+
+    def save(self) -> None:
+        if self.path is None:
+            return
+        data = asdict(self)
+        data.pop("path")
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            safe_fs.replace(tmp, self.path)   # retried: Windows may hold it open
+            safe_fs.save_worked(self.path)
+        except OSError as exc:
+            log.error("could not save theme: %s", exc)
+            safe_fs.save_failed(self.path)
+
+    def apply_preset(self, name: str) -> None:
+        base = Theme(**PRESETS.get(name, {}))
+        for f in fields(Theme):
+            if f.name not in KEPT:
+                setattr(self, f.name, getattr(base, f.name))
+        self.preset = name
+
+    # -- colours --------------------------------------------------------------
+
+    def background(self, system_colour) -> tuple:
+        """(top, bottom, glow) colours of the wall behind the shelf."""
+        colour = system_colour if self.bg_mode == "system" else hsv(self.bg_hue, self.bg_sat, self.bg_val)
+        l = max(0, min(100, self.bg_light)) / 100
+        if l <= 0.5:   # darkening, reaching the classic shades at 0.5
+            top_t, bottom_t = 0.95 - 0.5 * l, 1.0 - 0.16 * l
+        else:          # brightening towards a light wall
+            top_t, bottom_t = 0.70 - 1.2 * (l - 0.5), 0.92 - 1.0 * (l - 0.5)
+        top = mix(colour, (14, 14, 20), top_t)
+        bottom = mix(colour, (6, 6, 10), bottom_t)
+        return top, bottom, mix(colour, (255, 255, 255), 0.25)
+
+    def real_shelf(self) -> str:
+        """The real shelf (wall_scene.py) in this scene: "off", "sliding" or "stationary"."""
+        got = {"wall": self.wall_shelf, "desk": self.desk_shelf}.get(self.scene, "off") if isinstance(self.scene, str) else "off"
+        return got if got in ("off", "sliding", "stationary") else "off"
+
+    def wood(self) -> tuple:
+        h, s, v = WOODS.get(self.shelf_wood, (self.shelf_hue, self.shelf_sat, self.shelf_val))
+        return hsv(h, s, v)
+
+    def desk(self) -> tuple:
+        h, s, v = WOODS.get(self.desk_wood, (self.desk_hue, self.desk_sat, self.desk_val))
+        return hsv(h, s, v * 0.8)   # a desktop reads darker than a shelf edge
+
+    def bar(self) -> tuple:
+        if self.bar_style.startswith(("slot_", "bay_")) or self.bar_style == "system":  # layered bars; fallback colour
+            return hsv(*BAR_STYLES["charcoal"])
+        return hsv(*BAR_STYLES.get(self.bar_style, (self.bar_hue, self.bar_sat, self.bar_val)))
+
+    def accent(self, system_colour) -> tuple:
+        if self.accent_mode == "custom":
+            return hsv(self.accent_hue, self.accent_sat, self.accent_val)
+        return system_colour
+
+
+PRESETS = {
+    "classic": {},
+    "midnight": {"bg_mode": "custom", "bg_hue": 230, "bg_sat": 45, "bg_val": 40, "bg_light": 35,
+                 "shelf_wood": "ebony", "accent_mode": "custom", "accent_hue": 210, "accent_sat": 60,
+                 "accent_val": 85},
+    "arcade": {"bg_mode": "custom", "bg_hue": 285, "bg_sat": 70, "bg_val": 55, "bg_light": 50,
+               "shelf_wood": "custom", "shelf_hue": 320, "shelf_sat": 70, "shelf_val": 70,
+               "accent_mode": "custom", "accent_hue": 180, "accent_sat": 80, "accent_val": 85},
+    "pastel": {"bg_mode": "custom", "bg_hue": 200, "bg_sat": 30, "bg_val": 85, "bg_light": 90,
+               "shelf_wood": "white", "accent_mode": "custom", "accent_hue": 340, "accent_sat": 45,
+               "accent_val": 85, "bg_glow": False},
+    "mono": {"bg_mode": "custom", "bg_hue": 0, "bg_sat": 0, "bg_val": 50, "bg_light": 40,
+             "shelf_wood": "slate", "accent_mode": "custom", "accent_hue": 0, "accent_sat": 0,
+             "accent_val": 65},
+    "desk": {"scene": "desk", "desk_wood": "walnut",              # (a new install's bar: first_run.THEME)
+             "accent_mode": "custom", "accent_hue": 38, "accent_sat": 70, "accent_val": 85},
+    "handheld": {"bg_mode": "custom", "bg_hue": 75, "bg_sat": 45, "bg_val": 55, "bg_light": 70,
+                 "shelf_wood": "maple", "accent_mode": "custom", "accent_hue": 95, "accent_sat": 55,
+                 "accent_val": 60},
+}
+# a preset keeps the cart and console colours, and the bottom bar with its colour (owner, 2026-11-25: picking a theme had switched it off)
+KEPT = ("path", "cart_systems", "cart_games", "console_systems", "cart_shuffle", "shuffle_bar", "bar_mode", "bar_style", "bar_hue", "bar_sat", "bar_val")
+PRESET_NAMES = [("classic", "Classic wood"), ("desk", "Desk"), ("midnight", "Midnight"), ("arcade", "Arcade"),
+                ("pastel", "Pastel"), ("mono", "Mono"), ("handheld", "Pocket green"),
+                ("custom", "Custom")]
+
+
+def hsv(h, s, v) -> tuple:
+    r, g, b = colorsys.hsv_to_rgb((h % 360) / 360, max(0, min(100, s)) / 100, max(0, min(100, v)) / 100)
+    return int(r * 255), int(g * 255), int(b * 255)
+
+
+def mix(a, b, t):
+    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+def shade(c, f):
+    return tuple(max(0, min(255, int(v * f))) for v in c[:3])

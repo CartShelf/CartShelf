@@ -1,0 +1,70 @@
+"""SSH / SD-busy status (2026-11-22, owner chose B): a grey >_ chip while SSH is connected and an
+amber "Saving to SD card - don't power off" pill while busy, top right on every screen (bottom
+right on the Cart Editor, search and badge studio, whose top right is taken)."""
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+
+class StatusLookTests(unittest.TestCase):
+    def setUp(self):
+        from cartshelf import art
+        art.reset_fonts() if hasattr(art, "reset_fonts") else None
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        roms = base / "roms"
+        (roms / "gba").mkdir(parents=True)
+        (roms / "gba" / "Cart.gba").write_bytes(b"x")
+        from cartshelf.app import App
+        from cartshelf.config import load_config
+        cfg = load_config(str(roms), str(base / "data"), dry_run=True, windowed=True, scale=1)
+        cfg.fullscreen = False
+        self.app = App(cfg, headless=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def amber_at(self, x, y):
+        got = self.app.canvas.get_at((x, y))[:3]
+        return all(abs(a - b) <= 10 for a, b in zip(got, self.app.renderer.STATUS_AMBER))
+
+    def test_nothing_without_ssh_or_writing(self):
+        app = self.app
+        app.mode = "home"
+        app.remote = SimpleNamespace(latest={"ssh": 0, "busy": False, "why": ""})
+        app.renderer.draw(app.canvas, app)
+        self.assertFalse(self.amber_at(720 - 16 - 34 - 8 - 20, 16 + 13))
+
+    def test_busy_pill_top_right_and_the_level_card_steps_down(self):
+        app, r = self.app, self.app.renderer
+        app.mode = "home"
+        app.remote = SimpleNamespace(latest={"ssh": 1, "busy": True, "why": "writing"})
+        app.level_popup = ("volume", 50, time.monotonic())
+        r.draw(app.canvas, app)
+        pill = r._status_pill()
+        x = 720 - 16 - 34 - 8 - pill.get_width()
+        self.assertTrue(self.amber_at(x + 6, 16 + 13))      # the pill's left end
+        self.assertEqual(r._status_drop, 34)                 # the level card moved under it
+
+    def test_bottom_right_on_the_cart_editor(self):
+        app, r = self.app, self.app.renderer
+        app.mode = "home"
+        app.enter_shelf(0)
+        app.fx.clear()
+        app.on_action("y")
+        self.assertIsNotNone(app.studio)
+        app.remote = SimpleNamespace(latest={"ssh": 0, "busy": True, "why": "writing"})
+        r.draw(app.canvas, app)
+        pill = r._status_pill()
+        self.assertTrue(self.amber_at(720 - 16 - pill.get_width() + 6, 480 - 18 - 13))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,243 @@
+{
+ "gb": {
+  "label": [
+   0.1272,
+   0.2923,
+   0.7456,
+   0.5596
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/gb.json; no logos; RetroShelf wording in our own type",
+  "slot": "the sunken label recess"
+ },
+ "gba": {
+  "label": [
+   0.1261,
+   0.2117,
+   0.7478,
+   0.6654
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/gba.json; no logos; RetroShelf wording in our own type",
+  "slot": "label recess"
+ },
+ "gbc": {
+  "label": [
+   0.1272,
+   0.2923,
+   0.7456,
+   0.5596
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/gbc.json; no logos; RetroShelf wording in our own type",
+  "slot": "the sunken label recess"
+ },
+ "md": {
+  "label": [
+   0.2106,
+   0.0139,
+   0.669,
+   0.9023
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/md.json; no logos; RetroShelf wording in our own type",
+  "slot": "the sunken label recess beside the red stripe"
+ },
+ "n64": {
+  "label": [
+   0.2517,
+   0.0838,
+   0.4966,
+   0.8299
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/n64.json; no logos; RetroShelf wording in our own type",
+  "slot": "the sunken label recess"
+ },
+ "nds": {
+  "label": [
+   0.1048,
+   0.0634,
+   0.8061,
+   0.8133
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/nds.json; no logos; RetroShelf wording in our own type",
+  "slot": "the sunken label recess"
+ },
+ "nes": {
+  "label": [
+   0.4254,
+   0.065,
+   0.4146,
+   0.5909
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/nes.json; no logos; RetroShelf wording in our own type",
+  "slot": "the sunken label recess"
+ },
+ "pico8": {
+  "label": [
+   0.1,
+   0.1171,
+   0.8,
+   0.6244
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/pico8.json; no logos; RetroShelf wording in our own type",
+  "slot": "the black-framed square screen"
+ },
+ "port": {
+  "label": [
+   0.1033,
+   0.0933,
+   0.7933,
+   0.7778
+  ],
+  "mode": "rect",
+  "source": "our own Deck-style cartridge shell, drawn in code (tools/draw_port.py), no logos; used for all ports",
+  "slot": "the cover window of the shell (62,84,476,700 of 600x900)"
+ },
+ "disc": {
+  "label": [
+   0.0,
+   0.0,
+   1.0,
+   1.0
+  ],
+  "mode": "ring",
+  "source": "drawn in code by Shell Studio from assets/shells/disc.json; no logos",
+  "slot": "printed on the disc face (ring mode: hub and rim stay plain)"
+ },
+ "sms": {
+  "label": [
+   0.0202,
+   0.3443,
+   0.9597,
+   0.6225
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/sms.json; no logos; RetroShelf wording in our own type",
+  "slot": "the plain lower face"
+ },
+ "snes": {
+  "label": [
+   0.1896,
+   0.0081,
+   0.6224,
+   0.4229
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/snes.json; no logos; RetroShelf wording in our own type",
+  "slot": "the sunken label recess"
+ },
+ "hucard": {
+  "label": [
+   0.068,
+   0.1458,
+   0.864,
+   0.4913
+  ],
+  "mode": "rect",
+  "source": "PC Engine HuCard drawn in code (tools/draw_hucard.py), no logos; owner chose option B (pins at the bottom) 2026-11-22",
+  "slot": "label recess between the top ridges and the chip window"
+ },
+ "cd": {
+  "label": [
+   0,
+   0,
+   1,
+   1
+  ],
+  "mode": "ring",
+  "source": "silver CD drawn in code (tools/draw_cd.py), no logos; PC Engine CD, owner chose \"A, full label\" 2026-11-22"
+ },
+ "umd": {
+  "label": [
+   0.0811,
+   0.1561,
+   0.8377,
+   0.8059
+  ],
+  "mode": "window",
+  "source": "PSP UMD drawn in code (tools/draw_umd.py), no logos; owner chose \"A, smoky black UMD\" 2026-11-22",
+  "slot": "the round window; the disc scan is printed inside it"
+ },
+ "floppy": {
+  "label": [
+   0.1,
+   0.0667,
+   0.8,
+   0.34
+  ],
+  "mode": "rect",
+  "source": "5.25in floppy disk drawn in code (tools/draw_floppy.py), no logos; C64, owner chose \"A, floppy disk\" 2026-11-22",
+  "slot": "the paper label at the top of the sleeve"
+ },
+ "dvd": {
+  "label": [
+   0.0,
+   0.0,
+   1.0,
+   1.0
+  ],
+  "mode": "ring",
+  "source": "drawn in code by Shell Studio from assets/shells/dvd.json; no logos",
+  "slot": "printed on the disc face (ring mode: hub and rim stay plain)"
+ },
+ "gcdisc": {
+  "label": [
+   0.0,
+   0.0,
+   1.0,
+   1.0
+  ],
+  "mode": "ring",
+  "source": "drawn in code by Shell Studio from assets/shells/gcdisc.json; no logos",
+  "slot": "printed on the disc face (ring mode: hub and rim stay plain)"
+ },
+ "switchcard": {
+  "label": [
+   0.0681,
+   0.2445,
+   0.8624,
+   0.577
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/switchcard.json; no logos; RetroShelf wording in our own type",
+  "slot": "the label under the red band"
+ },
+ "stream": {
+  "label": [
+   0.14,
+   0.34,
+   0.72,
+   0.52
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/stream.json; no logos",
+  "slot": "the label window in the lower middle"
+ },
+ "n3dscard": {
+  "label": [
+   0.1048,
+   0.0944,
+   0.8061,
+   0.7864
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/n3dscard.json; no logos; RetroShelf wording in our own type",
+  "slot": "the sunken label recess"
+ },
+ "pcb": {
+  "label": [
+   0.2583,
+   0.1412,
+   0.4833,
+   0.5647
+  ],
+  "mode": "rect",
+  "source": "arcade game board drawn in code (tools/draw_arcade.py), no logos; owner's pick A 2026-11-26",
+  "slot": "the paper sticker in the middle of the board"
+ }
+}

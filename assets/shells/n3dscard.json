@@ -1,0 +1,181 @@
+{
+ "name": "3DS game card (the approved DS card + the 3DS card's top-right tab; drawn in code, no logos; not measured from a 3DS photo: none available)",
+ "media": "n3dscard",
+ "size_mm": [
+  33.0,
+  36.23
+ ],
+ "px_per_mm": 12,
+ "colour": "#9a9da2",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.14,
+  "dark": 0.8,
+  "darker": 0.62,
+  "gradient": 0,
+  "bevel_inset": 0.125,
+  "bevel_light": 0.25,
+  "bevel_dark": 0.375
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 1.0
+  },
+  "tr": {
+   "type": "round",
+   "r": 1.0
+  },
+  "bl": {
+   "type": "cut",
+   "size": 2.2
+  },
+  "br": {
+   "type": "round",
+   "r": 0.8
+  }
+ },
+ "side_steps": [],
+ "grips": [],
+ "panels": [],
+ "recess": {
+  "rect": [
+   3.0,
+   3.0,
+   27.5,
+   29.4
+  ],
+  "r": 1.0,
+  "depth": 0.3
+ },
+ "label": {
+  "rect": [
+   3.46,
+   3.42,
+   26.6,
+   28.49
+  ]
+ },
+ "marks": [],
+ "slot": "the sunken label recess",
+ "mode": "rect",
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 16.5,
+   "y": 34.1,
+   "size": 1.6,
+   "colour": "#7a7e80",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ],
+ "body_points": [
+  [
+   0.0,
+   2.2
+  ],
+  [
+   0.034,
+   1.941
+  ],
+  [
+   0.134,
+   1.7
+  ],
+  [
+   0.293,
+   1.493
+  ],
+  [
+   0.5,
+   1.334
+  ],
+  [
+   0.741,
+   1.234
+  ],
+  [
+   1.0,
+   1.2
+  ],
+  [
+   24.5,
+   1.2
+  ],
+  [
+   25.1,
+   0.0
+  ],
+  [
+   32.2,
+   0.0
+  ],
+  [
+   32.407,
+   0.027
+  ],
+  [
+   32.6,
+   0.107
+  ],
+  [
+   32.766,
+   0.234
+  ],
+  [
+   32.893,
+   0.4
+  ],
+  [
+   32.973,
+   0.593
+  ],
+  [
+   33.0,
+   0.8
+  ],
+  [
+   33.0,
+   35.43
+  ],
+  [
+   32.973,
+   35.637
+  ],
+  [
+   32.893,
+   35.83
+  ],
+  [
+   32.766,
+   35.996
+  ],
+  [
+   32.6,
+   36.123
+  ],
+  [
+   32.407,
+   36.203
+  ],
+  [
+   32.2,
+   36.23
+  ],
+  [
+   2.2,
+   36.23
+  ],
+  [
+   0.0,
+   34.03
+  ]
+ ]
+}

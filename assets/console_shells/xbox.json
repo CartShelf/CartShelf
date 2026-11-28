@@ -1,0 +1,221 @@
+{
+ "name": "Xbox (original) console icon, from above (measured from New folder/Xbox-Console-Set.png; drawn in code)",
+ "media": "console-xbox",
+ "size_mm": [
+  320,
+  263
+ ],
+ "px_per_mm": 2,
+ "colour": "#26262b",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.3,
+  "dark": 0.8,
+  "darker": 0.6,
+  "gradient": 0,
+  "bevel_inset": 0.5,
+  "bevel_light": 1.0,
+  "bevel_dark": 1.5
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 18
+  },
+  "tr": {
+   "type": "round",
+   "r": 18
+  },
+  "bl": {
+   "type": "round",
+   "r": 18
+  },
+  "br": {
+   "type": "round",
+   "r": 18
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "line",
+   "x0": 10,
+   "y0": 10,
+   "x1": 140,
+   "y1": 105,
+   "width": 3.2
+  },
+  {
+   "type": "line",
+   "x0": 310,
+   "y0": 10,
+   "x1": 180,
+   "y1": 105,
+   "width": 3.2
+  },
+  {
+   "type": "line",
+   "x0": 10,
+   "y0": 215,
+   "x1": 140,
+   "y1": 120,
+   "width": 3.2
+  },
+  {
+   "type": "line",
+   "x0": 310,
+   "y0": 215,
+   "x1": 180,
+   "y1": 120,
+   "width": 3.2
+  },
+  {
+   "type": "window",
+   "rect": [
+    130,
+    82,
+    60,
+    60
+   ],
+   "r": 30,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    138,
+    90,
+    44,
+    44
+   ],
+   "r": 22,
+   "colour": "#3aa636",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    0,
+    225,
+    320,
+    38
+   ],
+   "r": 0,
+   "colour": "#16161a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    40,
+    244,
+    150,
+    7
+   ],
+   "r": 2,
+   "colour": "#050507",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    221,
+    236,
+    8,
+    8
+   ],
+   "r": 4,
+   "colour": "#3a3a40",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    241,
+    236,
+    8,
+    8
+   ],
+   "r": 4,
+   "colour": "#3a3a40",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    30,
+    250,
+    18,
+    8
+   ],
+   "r": 2,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    60,
+    250,
+    18,
+    8
+   ],
+   "r": 2,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    250,
+    250,
+    18,
+    8
+   ],
+   "r": 2,
+   "colour": "#2a2a2e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    280,
+    250,
+    18,
+    8
+   ],
+   "r": 2,
+   "colour": "#2a2a2e",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 160,
+   "y": 232,
+   "size": 6,
+   "colour": "#6a6a72",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ],
+ "mode": "rect"
+}

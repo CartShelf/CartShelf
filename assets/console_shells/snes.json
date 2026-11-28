@@ -1,0 +1,166 @@
+{
+ "name": "SNES (US) console icon, from above (measured from Console Images/snes.png; drawn in code)",
+ "media": "console-snes",
+ "size_mm": [
+  255,
+  190
+ ],
+ "px_per_mm": 2,
+ "colour": "#cfced4",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.1,
+  "dark": 0.84,
+  "darker": 0.68,
+  "gradient": 0,
+  "bevel_inset": 0.5,
+  "bevel_light": 1.2,
+  "bevel_dark": 1.8
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 6
+  },
+  "tr": {
+   "type": "round",
+   "r": 6
+  },
+  "bl": {
+   "type": "round",
+   "r": 6
+  },
+  "br": {
+   "type": "round",
+   "r": 6
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   0,
+   0,
+   10,
+   10
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    60,
+    30,
+    135,
+    50
+   ],
+   "r": 4,
+   "colour": "#b9b8be",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    75,
+    48,
+    105,
+    8
+   ],
+   "r": 3,
+   "colour": "#3a3a40",
+   "depth": 0
+  },
+  {
+   "type": "line",
+   "x0": 10,
+   "y0": 150,
+   "x1": 245,
+   "y1": 150,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 10,
+   "y0": 160,
+   "x1": 245,
+   "y1": 160,
+   "width": 1.2
+  },
+  {
+   "type": "line",
+   "x0": 10,
+   "y0": 170,
+   "x1": 245,
+   "y1": 170,
+   "width": 1.2
+  },
+  {
+   "type": "window",
+   "rect": [
+    40,
+    92,
+    46,
+    16
+   ],
+   "r": 3,
+   "colour": "#6b5fb5",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    169,
+    92,
+    46,
+    16
+   ],
+   "r": 3,
+   "colour": "#6b5fb5",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    112,
+    94,
+    31,
+    22
+   ],
+   "r": 3,
+   "colour": "#a9a8ae",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    198.0,
+    16.0,
+    4.0,
+    4.0
+   ],
+   "r": 2.0,
+   "colour": "#b01818",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 18,
+   "y": 14,
+   "size": 7,
+   "colour": "#a2a1a8",
+   "font": "plain",
+   "bold": true,
+   "italic": true,
+   "align": "left"
+  }
+ ],
+ "mode": "rect"
+}

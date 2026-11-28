@@ -1,0 +1,120 @@
+"""Download art: its menus, its accounts and its job (moved from menus.py and app.py, 2026-11-25). Not in the Android app (art_download.py)."""
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+ACCOUNTS_HELP = ("RetroAchievements and ScreenScraper sign-ins.", "ScreenScraper sign-in.")      # (handheld, others)
+LIBRARY_HELP = "Rescan, download art, and what the shelves show."
+DOWNLOAD_HELP = "Labels and box art for your games, over the internet."
+PC_ART_HELP = "Labels and box art for your games, and Steam trailers."
+
+
+def load_accounts(cfg):
+    """The log-ins of the picture sites. Config.secrets_dir (Android: the app's private folder, owner 2026-11-23); data_dir everywhere else."""
+    from .scraper import Accounts
+    return Accounts.load(Path(getattr(cfg, "secrets_dir", None) or cfg.data_dir) / "accounts.json")
+
+
+def _acc_text(app, label, attr, secret=False, help_text=""):
+    from .menus import Item
+    acc = app.accounts
+
+    def put(v):
+        setattr(acc, attr, v.strip())
+        acc.save()
+    return Item(label, "text", secret=secret, help=help_text, get=lambda: getattr(acc, attr), set=put)
+
+
+def art_items(app) -> list:
+    """Download art (was Cart Art & Scraping)."""
+    from .menus import Item, ask_first, submenu
+    if app.job and not app.job.progress.finished:
+        return [Item("Stop downloading art", action=app.job.cancel, close=True)]
+    items = []
+    if app.mode == "shelf" and app.shelf:
+        shelf = app.shelf
+        items.append(Item(f"Download art: {shelf.title}", close=True,
+                          action=lambda: app.start_art(shelf.games)))
+    items.append(Item("Download art: all systems", close=True,
+                      action=lambda: app.start_art(app.all_games()),
+                      help="Over Wi-Fi, games without art. Free box art with no account; labels with ScreenScraper."))
+
+    def replace():
+        app.menu = None
+        app.start_art(app.all_games(), True)
+
+    def ask():
+        n = len(app.all_games())
+        return ask_first(app, "Replace all art?", [f"Looks up {'the game' if n == 1 else f'all {n} games'} again and puts new pictures over the ones CartShelf downloaded.",
+                                                  "The old ones can't be brought back."], "Replace all art", replace)
+    items.append(submenu("Replace all art", ask, "Looks every game up again. Asks first."))
+    return items
+
+
+def account_rows(app) -> list:
+    """The picture sites' rows on Accounts, above Moonlight."""
+    from .menus import submenu
+    return [submenu("ScreenScraper", lambda: screenscraper(app), "Your sign-in for cart labels and art."),
+            submenu("Scraper keys", lambda: scraper_keys(app), "ScreenScraper developer ID and password, TheGamesDB key.")]
+
+
+def sign_out_row(app):
+    from .menus import ask_first, submenu
+
+    def sign_out():
+        app.menu = app.menu.parent if app.menu is not None else None      # Accounts again
+        app.sign_out()
+    return submenu("Sign out (forget all)", lambda: ask_first(app, "Sign out?", ["Forgets your ScreenScraper sign-in and the scraper keys here. You would have to type them "
+                                                                                 "again.", "RetroAchievements stays."], "Sign out", sign_out),
+                   "Forget the ScreenScraper sign-in and the scraper keys. Asks first.")
+
+
+def screenscraper(app):
+    from .menus import Item, Menu
+    return Menu("ScreenScraper", [
+        _acc_text(app, "ScreenScraper user", "ss_user", help_text="Free account at screenscraper.fr."),
+        _acc_text(app, "ScreenScraper password", "ss_password", True),
+        Item("Test ScreenScraper sign-in", action=app.test_signin),
+    ])
+
+
+def scraper_keys(app):
+    from .menus import Menu
+    return Menu("Scraper keys", [
+        _acc_text(app, "Developer ID", "ss_devid", help_text="Required by ScreenScraper's API."),
+        _acc_text(app, "Developer password", "ss_devpassword", True),
+        _acc_text(app, "TheGamesDB key", "tgdb_key", True, "Used when ScreenScraper has no art."),
+    ])
+
+
+def test_signin(app) -> None:
+    from .scraper import Accounts, ScrapeError, ScreenScraper
+    if not app.accounts.ss_ready:
+        app.notify("Add the developer ID and password first", 3)
+        return
+    app.notify("Checking ScreenScraper...", 10)
+    acc = Accounts(**{k: getattr(app.accounts, k) for k in Accounts.FIELDS})
+
+    def work():
+        try:
+            user = ScreenScraper(acc).user_info()
+            name = user.get("id") or acc.ss_user or "developer account"
+            left = ""
+            if user.get("maxrequestsperday"):
+                used = int(user.get("requeststoday") or 0)
+                left = f", {int(user['maxrequestsperday']) - used} requests left today"
+            app._signin_result = f"Signed in as {name}{left}"
+        except ScrapeError as exc:
+            app._signin_result = str(exc)
+    threading.Thread(target=work, daemon=True).start()
+
+
+def start_art(app, games, force: bool = False) -> None:
+    from .scraper import ScrapeJob
+    if not games:
+        app.notify("No games to look up")
+        return
+    app.job = ScrapeJob(games, app.cfg.labels_dir, app.accounts, force=force)
+    app.job.start()
+    app.notify(f"Looking up art for {len(games)} games")

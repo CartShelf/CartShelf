@@ -1,0 +1,293 @@
+{
+ "name": "Nintendo DS Lite console icon, open (measured from Console Images/NDS.png; drawn straight on, in code)",
+ "media": "console-nds",
+ "size_mm": [
+  133,
+  150
+ ],
+ "px_per_mm": 4,
+ "colour": "#2c2c30",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.12,
+  "dark": 0.82,
+  "darker": 0.66,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.6,
+  "bevel_dark": 0.9
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 6
+  },
+  "tr": {
+   "type": "round",
+   "r": 6
+  },
+  "bl": {
+   "type": "round",
+   "r": 6
+  },
+  "br": {
+   "type": "round",
+   "r": 6
+  }
+ },
+ "recess": {
+  "rect": []
+ },
+ "label": {
+  "rect": [
+   35.5,
+   14,
+   62,
+   46
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    0,
+    72,
+    133,
+    6
+   ],
+   "r": 0,
+   "colour": "#1d1d20",
+   "depth": 0
+  },
+  {
+   "type": "line",
+   "x0": 3,
+   "y0": 75,
+   "x1": 130,
+   "y1": 75,
+   "width": 0.5
+  },
+  {
+   "type": "window",
+   "rect": [
+    33.5,
+    12,
+    66,
+    50
+   ],
+   "r": 2,
+   "colour": "#141416",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    35.5,
+    14,
+    62,
+    46
+   ],
+   "r": 0.3,
+   "colour": "#7e868c",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    33.5,
+    86,
+    66,
+    50
+   ],
+   "r": 2,
+   "colour": "#141416",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    35.5,
+    88,
+    62,
+    46
+   ],
+   "r": 0.3,
+   "colour": "#7e868c",
+   "depth": 0
+  },
+  {
+   "type": "dimples",
+   "x": 14,
+   "y": 30.0,
+   "count": 3,
+   "spacing": 2.6,
+   "r": 0.6
+  },
+  {
+   "type": "dimples",
+   "x": 14,
+   "y": 32.6,
+   "count": 3,
+   "spacing": 2.6,
+   "r": 0.6
+  },
+  {
+   "type": "dimples",
+   "x": 14,
+   "y": 35.2,
+   "count": 3,
+   "spacing": 2.6,
+   "r": 0.6
+  },
+  {
+   "type": "dimples",
+   "x": 112,
+   "y": 30.0,
+   "count": 3,
+   "spacing": 2.6,
+   "r": 0.6
+  },
+  {
+   "type": "dimples",
+   "x": 112,
+   "y": 32.6,
+   "count": 3,
+   "spacing": 2.6,
+   "r": 0.6
+  },
+  {
+   "type": "dimples",
+   "x": 112,
+   "y": 35.2,
+   "count": 3,
+   "spacing": 2.6,
+   "r": 0.6
+  },
+  {
+   "type": "window",
+   "rect": [
+    10.5,
+    105.5,
+    15,
+    5
+   ],
+   "r": 0.8,
+   "colour": "#1b1b1e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    15.5,
+    100.5,
+    5,
+    15
+   ],
+   "r": 0.8,
+   "colour": "#1b1b1e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    112.2,
+    98.2,
+    5.6,
+    5.6
+   ],
+   "r": 2.8,
+   "colour": "#1b1b1e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    119.2,
+    105.2,
+    5.6,
+    5.6
+   ],
+   "r": 2.8,
+   "colour": "#1b1b1e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    112.2,
+    112.2,
+    5.6,
+    5.6
+   ],
+   "r": 2.8,
+   "colour": "#1b1b1e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    105.2,
+    105.2,
+    5.6,
+    5.6
+   ],
+   "r": 2.8,
+   "colour": "#1b1b1e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    112.6,
+    126.6,
+    2.8,
+    2.8
+   ],
+   "r": 1.4,
+   "colour": "#1b1b1e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    112.6,
+    133.6,
+    2.8,
+    2.8
+   ],
+   "r": 1.4,
+   "colour": "#1b1b1e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    19.0,
+    134.0,
+    2.0,
+    2.0
+   ],
+   "r": 1.0,
+   "colour": "#3ccf5a",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 66.5,
+   "y": 67,
+   "size": 2.6,
+   "colour": "#5a5a60",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ],
+ "mode": "rect"
+}
