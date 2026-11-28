@@ -43,7 +43,6 @@ CartShelf is a frontend: it starts your games in the emulators you already have.
 | **Windows PC** | **Beta**, free | Also shows your installed Steam, Epic and Minecraft games |
 | **Handheld** | **Beta**, free | Needs Knulli. Tested on the RG SP; others untested |
 | **Android** | For patrons | Android 11+, 64-bit. Tested on one phone, the Galaxy Z Flip8 |
-| **Google TV** | **Beta**, for patrons | Expect bugs. Tried on one Google TV Streamer. Separate 32-bit app |
 
 > **Bring your own games.** CartShelf comes with no ROMs, BIOS files, firmware, keys, emulators or game art.
 
@@ -61,7 +60,7 @@ No. You bring your own. Only use game files you have the right to use; we can't 
 <summary><b>What is free, and what is for patrons?</b></summary>
 <br>
 
-The Windows and handheld (Knulli) versions are free, for everyone. They are a beta: expect bugs. Android and the Google TV beta are for patrons: ready-made builds, updates while you are a member, and each build's complete source code under the GPL.
+The Windows and handheld (Knulli) versions are free, for everyone. They are a beta: expect bugs. Android is for patrons: ready-made builds, updates while you are a member, and each build's complete source code under the GPL.
 
 </details>
 
@@ -77,7 +76,7 @@ Not yet. The beta is unsigned, so Windows or a virus scanner may warn about it o
 <summary><b>What happens if I stop being a patron?</b></summary>
 <br>
 
-A version you installed keeps working. You stop getting new Android and Google TV builds; Windows and handheld stay free.
+A version you installed keeps working. You stop getting new Android builds; Windows and handheld stay free.
 
 </details>
 
@@ -121,7 +120,7 @@ The first public version is **0.9 beta**, for Windows and the Knulli handheld.
 
 - **Windows:** the setup or the zip from [Releases](https://github.com/CartShelf/CartShelf/releases)
 - **Handheld (Knulli):** `cartshelf.zip` from the same [Releases](https://github.com/CartShelf/CartShelf/releases) ([how to install](docs/HANDHELD.md))
-- **Android and the Google TV beta, for patrons:** the Patreon page comes later
+- **Android, for patrons:** the Patreon page comes later
 - **Questions and bug reports:** [GitHub Issues](https://github.com/CartShelf/CartShelf/issues)
 
 # Using RetroShelf
