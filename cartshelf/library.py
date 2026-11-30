@@ -34,7 +34,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import safe_fs
+from . import arcade_names, safe_fs
 from .systems import SYSTEMS, System
 
 log = logging.getLogger(__name__)
@@ -48,7 +48,10 @@ SKIP_DIRS = {"images", "videos", "manuals", "media", "downloaded_images",
 MAX_DEPTH = 2
 # folders that ARE one game (ES-DE's "directories interpreted as files", checked in its user guide 2026-11-22):
 # PS3 discs kept as a folder renamed "<name>.ps3", passed to RPCS3 as the ROM. PC build only (no ps3 on the handheld).
-DIR_GAMES = {"ps3": (".ps3",)}
+DIR_GAMES = {"ps3": (".ps3",), "dos": (".pc", ".dos")}      # (dos: Knulli's game folders, 2026-11-30)
+# systems whose game file sits in a folder of the game's own, named after the game (ScummVM: "Broken Sword/sword1.scummvm"):
+# without a gamelist name, the title is that folder's name, not the file's
+FOLDER_TITLES = {"scummvm"}
 VIDEO_EXTS = (".mp4", ".mkv", ".webm", ".avi")
 OWN_VIDEO_EXTS = (".mkv", ".webm", ".avi", ".mp4")   # our own videos/: the Scrape Helper only writes .mp4, so the user's clip wins
 _TAGS = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]")
@@ -86,6 +89,10 @@ CART_TAGS = ("cartridge",)
 # them). Empty on the handheld, where none of this runs.
 EXTRA_MEDIA: list = []       # ES-DE downloaded_media roots: <root>/<folder>/<type>/<rom stem>.png|.jpg
 EXTRA_GAMELISTS: list = []   # ES-DE gamelists roots: <root>/<folder>/gamelist.xml (paths relative to the ROMs)
+# Arcade titles (arcade_names.py): a names list already on the user's machine, read live and never copied (PC build: ES-DE's
+# resources/MAME, set by pc.setup): (mamenames.xml, mamebioses.xml, mamedevices.xml). None on the handheld: there the
+# shipped table, the hand-typed titles and gamelist.xml give the titles.
+ARCADE_LISTS: list = []
 ESDE_MEDIA = (("label", "labels"), ("cart", "cartphotos"), ("cart", "physicalmedia"),
               ("art", "covers"), ("art", "box2dfront"))  # gamelist.xml elements holding a photo of the physical cart
 
@@ -314,10 +321,11 @@ def _scan_folder(system: System, folder: Path, labels_dir: Path, prefix: str, li
         meta = _gamelist(folder, listing, Path(root) / folder.name / "gamelist.xml")
         if meta:
             break
+    arcade = _arcade_names(files, meta) if system.id in arcade_names.SYSTEMS else None
     games = []
     for path in files:
         try:
-            game = _game(system, folder, labels_dir, prefix, path, skip, meta, listing)
+            game = _game(system, folder, labels_dir, prefix, path, skip, meta, listing, arcade)
         except OSError as exc:   # an unreadable picture or file: skip it, keep the rest
             safe_fs.warn(path, exc)
             continue
@@ -326,8 +334,18 @@ def _scan_folder(system: System, folder: Path, labels_dir: Path, prefix: str, li
     return games
 
 
-def _game(system, folder, labels_dir, prefix, path, skip, meta, listing):
-    """One game, or None (hidden / a disc of an .m3u)."""
+def _arcade_names(files, meta) -> tuple:
+    """({code: title}, BIOS / device codes) for an arcade folder's sets (arcade_names.py): the names list on this
+    machine is read for these codes only."""
+    entries = [(rom_stem(p), meta.get(os.path.normcase(os.path.normpath(p)), ("",))[0]) for p in files]
+    names, bioses, devices = (list(ARCADE_LISTS) + [None, None, None])[:3]
+    local = arcade_names.read_names(names, [code for code, _ in entries]) if names else {}
+    not_games = arcade_names.read_not_games(*(p for p in (bioses, devices) if p))
+    return arcade_names.titles(entries, local), not_games
+
+
+def _game(system, folder, labels_dir, prefix, path, skip, meta, listing, arcade=None):
+    """One game, or None (hidden / a disc of an .m3u / an arcade BIOS set). `arcade`: _arcade_names() for an arcade folder."""
     norm = os.path.normcase(os.path.normpath(path))
     if norm in skip:
         return None
@@ -335,6 +353,13 @@ def _game(system, folder, labels_dir, prefix, path, skip, meta, listing):
     if hidden:
         return None
     stem = rom_stem(path)
+    if arcade is not None:
+        titles, not_games = arcade
+        if arcade_names.hidden(stem, name, not_games):
+            return None
+        name = titles.get(stem) or name
+    if not name and system.id in FOLDER_TITLES and path.parent != folder:
+        name = clean_title(path.parent.name)
     def downloaded(folder):
         return listing.first(labels_dir.parent / folder / system.id, stem, (".png", ".jpg"))
     def skraped(sub):

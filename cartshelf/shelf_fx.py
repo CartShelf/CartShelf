@@ -495,9 +495,14 @@ def _label_video(r, c, g, st, floor, player, kind="cart"):
     else:
         box = _visible(g, surf) if art.label_choice(r.theme, g)[0] == "cart" else pygame.Rect(0, 0, w_, h_)
         fx, fy, fw, fh = t[1]
-        rect = pygame.Rect(round(x + box.x + fx * box.w), round(y + box.y + fy * box.h),
-                           round(fw * box.w), round(fh * box.h))
-        if g.system.media in art.WINDOWS:        # a round window (PSP UMD): a round video
+        # where the picture lands (a blit cuts its position to whole pixels) and the label inside it as render_from_template
+        # prints it (whole pixels cut too): the video is the printed label to the pixel at every size (2026-11-30)
+        rect = pygame.Rect(int(x) + box.x + int(fx * box.w), int(y) + box.y + int(fy * box.h),
+                           max(1, int(fw * box.w)), max(1, int(fh * box.h)))
+        if g.system.media in art.WINDOWS:        # a round window (PSP UMD): a round video, as big as its print
+            outer = art.WINDOWS[g.system.media][1]
+            d = max(1, round(2 * outer * rect.w))
+            rect = pygame.Rect(rect.x + (rect.w - d) // 2, rect.y + (rect.h - d) // 2, d, d)
             radius = rect.w // 2
     if rect.w < P(8) or rect.h < P(8):
         return
@@ -557,7 +562,8 @@ def _extend_label(surf, rect, box, shells, limit=0.12):
     """Grow the found label up / down while a row still looks like label, not plastic: a pale
     top strip of a printed label (NES Castlevania) is close to the grey shell and is left out
     by the mask; here a row counts as label when under half of its pixels match a shell colour
-    closely (12). At most `limit` of the label's height each way."""
+    (`shells`: the photo's sides and the plastic right beside the label, _beside) within 36.
+    At most `limit` of the label's height each way."""
     def shell_like(c):
         return any(abs(c.r - s.r) + abs(c.g - s.g) + abs(c.b - s.b) <= 36 for s in shells)
 
@@ -608,13 +614,46 @@ def _photo_label(g, surf):
                     if area >= 0.2 * box.w * box.h and rect.w < box.w and rect.h < box.h:
                         # a little bigger, so a sliver of the printed label's own edge (anti-aliased
                         # into the shell colour) can't peek out (UI session, NES / SNES photos)
-                        rect = _extend_label(surf, rect, box, samples)
+                        rect = _extend_label(surf, rect, box, samples + _beside(surf, rect, box))
                         grow = max(2, round(rect.h * 0.015))
-                        found = rect.inflate(grow * 2, grow * 2).clip(box)
+                        found = _within_slot(g, rect.inflate(grow * 2, grow * 2).clip(box), box)
     except (ValueError, IndexError, pygame.error):
         found = None
     _labels[key] = found
     return found
+
+
+def _beside(surf, rect, box):
+    """The plastic right beside the found label, left and right of it (owner, 2026-11-30, the SP's GBA cart photos: the shell's
+    outer sides are a light and a dark bevel, the flat face around the label a grey of its own; judged by the sides alone,
+    the face under the label counted as label and the video ran down to the cart's bottom edge)."""
+    d = max(2, round(box.w * 0.02))
+    out = []
+    for x in (rect.x - d, rect.right - 1 + d):
+        if not box.left <= x < box.right:
+            continue
+        for k in (0.3, 0.5, 0.7):
+            c = surf.get_at((x, round(rect.y + rect.h * k)))
+            if c.a > 200:
+                out.append(c)
+    return out
+
+
+SLOT_SLACK = 0.04     # how far past its shape's label area (of the cart's size) a label found on a photo may reach
+
+
+def _within_slot(g, rect, box):
+    """A label found on a photo never reaches more than SLOT_SLACK past the shape's own label area (art.template: fitted to the real
+    carts): a safety net, so a photo the colour test misreads can't spread the video over the plastic."""
+    from . import art
+    t = art.template(getattr(getattr(g, "system", None), "media", None) or "")
+    if t is None:
+        return rect
+    fx, fy, fw, fh = t[1]
+    slot = pygame.Rect(round(box.x + fx * box.w), round(box.y + fy * box.h), round(fw * box.w), round(fh * box.h))
+    slot = slot.inflate(2 * round(box.w * SLOT_SLACK), 2 * round(box.h * SLOT_SLACK))
+    out = rect.clip(slot)
+    return out if out.w > 0 and out.h > 0 else rect
 
 
 def _visible(g, surf):

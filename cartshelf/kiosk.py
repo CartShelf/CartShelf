@@ -22,6 +22,7 @@ Using it from app.py (the UI session wires this; exact lines in the hook note):
 """
 from __future__ import annotations
 
+PAGE = "Kiosk mode"     # its page (menus.advanced) and its switch
 DEFAULT_COMBO = ("y", "l2", "r2")
 MIN_BUTTONS, MAX_BUTTONS = 2, 4
 
@@ -186,9 +187,14 @@ class Kiosk:
             if self.set_enabled(on):
                 getattr(app, "show_kiosk_notice", lambda: None)()
             getattr(app, "save_kiosk", lambda k: None)(self)
+            self._rows_again(app)          # Lock now comes and goes with it
 
         def lock_now():
             self.relock()
+
+        # "Lock now" only while kiosk mode is on (owner's pick A, 2026-11-30, inner-menus review item 24): with it off the row only closed
+        # the menu and locked nothing
+        lock = [Item("Lock now", action=lock_now, close=True, help="Hides the settings again right away.")] if self.enabled else []
 
         keys = getattr(app, "build", "") == "pc"
         corners = None
@@ -196,15 +202,24 @@ class Kiosk:
             from .android import kiosk_corners, pads
             corners = kiosk_corners.UNLOCK
             if not pads.connected(app):    # no buttons to choose or to press
-                return [Item("Kiosk mode", "toggle", get=lambda: self.enabled, set=turn, help=f"Hides settings and editing. {corners}"),
-                        Item("Lock now", action=lock_now, close=True, help="Hides the settings again right away.")]
+                return [Item("Kiosk mode", "toggle", get=lambda: self.enabled, set=turn, help=f"Hides settings and editing. {corners}"), *lock]
         return [
             Item("Kiosk mode", "toggle", get=lambda: self.enabled, set=turn,
                  help="Hides settings and editing. " + (corners or f"Unlock: {unlock_text(self.combo, keys)}.")),
             Item("Unlock buttons", action=lambda: getattr(app, "ask_kiosk_combo", lambda: None)(),
                  help=f"Now {combo_text(self.combo)} + START{f', on the keyboard {keys_text(self.combo)} + ' + key_name('start') if keys else ''}. Choose your own."),
-            Item("Lock now", action=lock_now, close=True, help="Hides the settings again right away."),
+            *lock,
         ]
+
+    def _rows_again(self, app) -> None:
+        """The Kiosk mode page, if it is open (or under what turning it on opened), with this state's rows."""
+        menu = getattr(app, "menu", None)
+        while menu is not None and menu.title != PAGE:
+            menu = menu.parent
+        if menu is not None:
+            menu.items = self.menu_items(app)
+            menu.sel = min(menu.sel, len(menu.items) - 1)
+            menu.load()
 
 
 class ComboEntry:

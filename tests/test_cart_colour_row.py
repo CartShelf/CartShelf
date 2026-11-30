@@ -115,7 +115,7 @@ class OnThePc(Base):
     def test_the_sliders_are_in_theme(self):
         page = menus.colour_systems(self.a).load()
         sub = next(i for i in page.items if i.label == "This game's cart").action().load()
-        self.assertTrue({"Colour", "Hue", "Richness", "Brightness", "Finish", "Use for all SNES", "Reset this cart"} <= set(self.rows(sub)), self.rows(sub))
+        self.assertTrue({"Colour", "Hue", "Richness", "Brightness", "Finish", "Use for all SNES carts", "Reset this cart"} <= set(self.rows(sub)), self.rows(sub))
         self.a.mode = "home"
         self.assertNotIn("This game's cart", self.rows(menus.colour_systems(self.a)))
 
@@ -129,6 +129,34 @@ class OnThePc(Base):
         self.a.kiosk.set_enabled(True)
         self.a.kiosk.relock()
         self.assertNotIn("Cart colour", self.rows(menus.this_game(self.a, self.a.game).load()))
+
+
+class UseForAll(Base):
+    """Owner's pick A, 2026-11-30 (review-use-for-all-before-after.png): "Use for all SNES carts" asks first on the question page (Cancel
+    chosen); it recoloured every cart of the system at once, with only a toast."""
+    profile = "pc"
+
+    def test_it_asks_first_and_cancel_changes_nothing(self):
+        from cartshelf import motion
+        game = self.a.game
+        page = self.a.menu = menus.cart_colour_menu(self.a, game=game).load()
+        page.sel = [i.label for i in page.items].index(f"Use for all {game.system.short} carts")
+        before = dict(self.a.theme.cart_systems.get(game.system.id, {}))
+        self.a.menu_action("a")
+        q = self.a.menu
+        self.assertEqual((q.title, [i.label for i in q.items], q.sel), (f"Use this colour for all {game.system.short} carts?",
+                                                                       ["Cancel", f"Use for all {game.system.short} carts"], 0))
+        self.assertTrue(q.question and "can't be brought back" in q.paragraph[-1])
+        self.a.menu_action("a")                                            # Cancel
+        self.assertIs(self.a.menu, page)
+        self.assertEqual(self.a.theme.cart_systems.get(game.system.id, {}), before)
+        self.a.menu_action("a")
+        self.a.menu.sel = 1
+        with mock.patch.object(motion, "now", lambda: 1e9):                # (the question has been up long enough)
+            self.a.menu_action("a")
+        self.assertIs(self.a.menu, page)                                   # this page again
+        self.assertIn("colour", self.a.theme.cart_systems[game.system.id])
+        self.assertIn("carts updated", self.a.toast[0])
 
 
 class OnTheHandheld(Base):

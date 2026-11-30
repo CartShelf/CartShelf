@@ -51,8 +51,9 @@ class Config:
     text_size: int = 100      # PC: Display & Sound > Text size, 80-120 % (screens' letters; art.TEXT_SCALE)
     warmth: int = 0           # night light, 0-100: CartShelf's screens tinted warm (MENU + L/R)
     sounds: str = "all"       # interface sounds: "all" (menus + shelves), "menus" or "off"
-    cart_art: str = "skraper"  # "skraper" = Skraper's photos of the real carts when there is one;
-                               # "cartshelf" = always CartShelf's own code-drawn carts, labels printed on
+    cart_art: str = "skraper"  # "skraper" (shown as "Your own pictures" since 2026-11-28) = Skraper's photo of the game's real
+                               # cart when there is one, else the user's own blank-cart photo <data_dir>/carts/<shape>.png, else
+                               # CartShelf's drawn cart (ui.Renderer.cart_dirs); "cartshelf" = always CartShelf's own carts
     # unused since 2026-11-21 (the badges and their editor were removed with the AI art); kept so
     # older config.json files still load and keep their values
     system_icons: dict = field(default_factory=dict)
@@ -71,6 +72,7 @@ class Config:
     thumb_arrows: bool = True       # Android, upright / cover: the arrows by the thumb (android/thumbs.py)
     kiosk_combo: list = field(default_factory=lambda: ["y", "l2", "r2"])   # held, then START, unlocks
     shown_systems: list = field(default_factory=list)   # empty systems the user added (add_system.py): their ids
+    empty_systems: str = ""         # Shelves > Systems without games (add_system.mode): "hidden" / "added" / "all" / "demo"; "" = from the older keys
     hidden_systems: list = field(default_factory=list)  # systems the user took off the Systems page (add_system.py, owner 2026-11-25)
     file_names: dict = field(default_factory=dict)      # system id -> "on": file names under the titles (file_names.py, owner 2026-11-25)
     add_button: bool = True         # the "+" bay at the end of the Systems page
@@ -80,6 +82,7 @@ class Config:
     demo: bool = False          # the Windows demo .exe: games never start (insert + eject only, no toast)
     video_snaps: str = "label"   # video.MODES: "label" | "behind" | "off" (START > Look)
     quick_start: bool = True   # start from last time's library, rescan in the background (library_cache.py)
+    game_memory: str = "exit"  # the handheld while a game runs: "exit" = CartShelf closes (handoff.py), "stay" = stays open (game_memory.py)
     shelf_sorts: dict = field(default_factory=dict)   # shelf id -> sorting.SORTS name (R1 on a shelf)
     shelf_filters: dict = field(default_factory=dict)  # shelf id -> filters.FILTERS name (hold R1 on a shelf)
     systems_zoom: str = "normal"  # the same for the Systems page (X cycles the page in view)
@@ -123,8 +126,8 @@ _JSON_KEYS = {
     "show_empty_systems", "launch_command", "launch_overrides",
     "poweroff_command", "reboot_command", "clock_24h", "show_hints", "start_on", "animations", "motion",
     "sharp_scaling", "shelf_name", "sounds", "warmth", "text_size", "cart_art", "console_art", "system_icons",
-    "display_mode", "last_full_mode", "rom_setup", "games_zoom", "systems_zoom", "shelf_sorts", "quick_start", "video_snaps", "demo", "systems_sort", "system_icon_colours",
-    "backdrop", "steam_trailers", "epic_covers", "pause_when", "all_games_shelf", "screensaver_minutes", "screensaver_blank_s", "screensaver_style", "screensaver_dark_m", "kiosk", "kiosk_touch", "thumb_arrows", "kiosk_combo", "new_games_shelf", "demo_games", "shown_systems", "hidden_systems", "file_names", "add_button", "shelf_filters",
+    "display_mode", "last_full_mode", "rom_setup", "games_zoom", "systems_zoom", "shelf_sorts", "quick_start", "game_memory", "video_snaps", "demo", "systems_sort", "system_icon_colours",
+    "backdrop", "steam_trailers", "epic_covers", "pause_when", "all_games_shelf", "screensaver_minutes", "screensaver_blank_s", "screensaver_style", "screensaver_dark_m", "kiosk", "kiosk_touch", "thumb_arrows", "kiosk_combo", "new_games_shelf", "demo_games", "shown_systems", "empty_systems", "hidden_systems", "file_names", "add_button", "shelf_filters",
 }
 
 
@@ -231,3 +234,23 @@ def load_config(roms: str | None = None, data: str | None = None,
 
 
 DEFAULT_SCREEN = (1920, 1080)   # a "from the display" profile loaded before the screen is known: 16:9
+
+
+def shown_folder(data_dir, name: str) -> str:
+    r"""A folder in the data folder as the user finds it, for help texts and toasts: from the card's root on a handheld
+    ("system/cartshelf/carts"), under %APPDATA% on the PC ("%APPDATA%\CartShelf\carts"), from the app's files folder on
+    Android ("CartShelf/carts"), else the full path."""
+    path = Path(data_dir) / name
+    parts = path.parts
+    if "userdata" in parts:
+        return "/".join(parts[parts.index("userdata") + 1:])
+    if "files" in parts and ("Android" in parts or parts[1:2] == ("data",)):        # .../Android/data/<app>/files, /data/user/0/<app>/files
+        at = len(parts) - 1 - parts[::-1].index("files")
+        return "/".join(parts[at + 1:])
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        try:
+            return "%APPDATA%\\" + str(path.relative_to(appdata))
+        except ValueError:
+            pass
+    return str(path)

@@ -31,12 +31,17 @@ FOLDER_ALIASES = {
     "pcecd": "pcenginecd", "tg16cd": "pcenginecd", "pcenginecd": "pcenginecd",
     "dc": "dreamcast", "dreamcast": "dreamcast", "psp": "psp", "c64": "c64",
     "pico8": "pico8", "pico-8": "pico8", "ports": "ports",
+    "fbneo": "fbneo", "fba": "fbneo", "cps": "fbneo", "cps1": "fbneo", "cps2": "fbneo", "cps3": "fbneo",
+    "mame": "mame", "arcade": "mame", "neogeo": "neogeo",
+    "atari2600": "atari2600", "a2600": "atari2600", "atari7800": "atari7800", "a7800": "atari7800",
+    "saturn": "saturn", "sega32x": "sega32x", "32x": "sega32x", "ngpc": "ngpc", "ngp": "ngpc",
+    "scummvm": "scummvm", "dos": "dos", "lynx": "lynx", "atarilynx": "lynx",
+    "wswanc": "wswanc", "wswan": "wswanc", "wonderswan": "wswanc", "wonderswancolor": "wswanc",
+    "virtualboy": "virtualboy", "vb": "virtualboy",
 }
 # systems CartShelf doesn't show (Knulli may still run them): extension -> name, for the report
 OTHER_EXTS = {
-    ".32x": "Sega 32X", ".a26": "Atari 2600", ".a78": "Atari 7800",
-    ".lnx": "Atari Lynx", ".ws": "WonderSwan", ".wsc": "WonderSwan Color", ".vb": "Virtual Boy",
-    ".ngp": "Neo Geo Pocket", ".ngc": "Neo Geo Pocket Color", ".3ds": "Nintendo 3DS",
+    ".3ds": "Nintendo 3DS",
     ".cia": "Nintendo 3DS", ".nsp": "Nintendo Switch", ".xci": "Nintendo Switch", ".rvz": "GameCube / Wii",
     ".wbfs": "Wii", ".gcm": "GameCube", ".col": "ColecoVision", ".int": "Intellivision",
     ".min": "Pokemon Mini", ".sg": "SG-1000", ".adf": "Amiga", ".dsk": "Amstrad / MSX disk",
@@ -115,7 +120,7 @@ def sniff(head: bytes, read_at=None, size: int = 0) -> tuple:
     if h[0x100:0x104] == b"SEGA" or h[0x100:0x105] == b" SEGA":
         text = h[0x100:0x110].decode("ascii", "replace").upper()
         if "32X" in text:
-            return "", "Sega 32X header (not on CartShelf)"
+            return "sega32x", "Sega 32X header"
         return "megadrive", "Mega Drive header"
     if h[:8] == b"MComprHD":
         return "", "CHD disc image"

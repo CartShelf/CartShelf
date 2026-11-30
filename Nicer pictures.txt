@@ -8,8 +8,10 @@ on your own card, for your own use; CartShelf never sends or shares it.
 
 There are two separate settings, both in START > Look:
 
-  Cart pictures      Skraper photos  = a photo of the real cart, when Skraper
-                                       found one (the default)
+  Cart pictures      Your own pictures = a photo of the real cart, when Skraper
+                                       found one, else your own blank cart
+                                       picture (see part 3), else CartShelf's
+                                       cart (the default)
                      CartShelf      = CartShelf's own carts, drawn in code, for
                                        every game, with the game's label printed on
 
@@ -29,7 +31,7 @@ ScreenScraper account.
 CartShelf uses two kinds of Skraper picture:
   - the label scan of the cart   -> shown on the cart, at its real shape
   - a photo of the whole cart    -> shown instead of CartShelf's cart
-                                    (when Cart pictures = Skraper photos)
+                                    (when Cart pictures = Your own pictures)
 
 1. Put your games on your PC in one folder per system, named like Knulli's
    (nes, snes, megadrive, mastersystem, gb, gbc, gba, nds, n64, psx ...).
@@ -109,3 +111,32 @@ To use console pictures on the Systems page, add your own:
 
 To go back, set Console pictures to CartShelf; your pictures stay in
 the folder for later.
+
+PART 3: YOUR OWN BLANK CART PICTURES
+------------------------------------
+
+Games without a Skraper photo of their real cart (homebrew, ROM hacks, your
+own games) are shown on CartShelf's drawn carts. You can use your own photo
+of a blank cart instead, one per cart shape:
+
+1. Take or find a picture of the cart, straight on, cropped to the cart's
+   edges, as a PNG (a see-through background looks best).
+
+2. Name it after the shape:
+       nes.png  snes.png  n64.png  gb.png  gbc.png  gba.png  nds.png
+       n3dscard.png  switchcard.png  md.png  sms.png  pico8.png
+       hucard.png  umd.png  floppy.png  pcb.png  disc.png  cd.png
+       dvd.png  gcdisc.png  port.png  stream.png
+
+3. Copy them into a "carts" folder beside the "consoles" folder of part 2.
+
+4. In CartShelf: START > Look > Cart pictures > Your own pictures (the
+   default). Choosing it says how many shapes it found. A shape without a
+   picture of yours keeps CartShelf's cart, and a game's own Skraper photo
+   still wins.
+
+The game's label goes where CartShelf's own cart of that shape has it, so
+crop the photo to the cart's edges. If your cart's label sits elsewhere,
+add a carts.json beside the pictures, for example:
+       {"gba": {"label": [0.125, 0.2125, 0.7486, 0.6675]}}
+(left, top, width, height of the label, as parts of the picture's size).

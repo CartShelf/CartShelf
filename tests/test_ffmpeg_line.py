@@ -50,7 +50,8 @@ class Line(unittest.TestCase):
         for p in (mock.patch("cartshelf.pc.sources", return_value=[]), mock.patch("cartshelf.pc.installed_launchers", lambda: set()),
                   mock.patch("cartshelf.pc.esde_install", return_value=None), mock.patch.object(pygame.mouse, "set_visible"),
                   mock.patch.object(ffmpeg_get, "Fetch", FakeFetch), mock.patch.object(video, "ffmpeg", lambda *a, **k: None),
-                  mock.patch.dict(os.environ, {"CARTSHELF_PC_DATA": str(base / "data")})):
+                  mock.patch.dict(os.environ, {"CARTSHELF_PC_DATA": str(base / "data"),
+                                               "APPDATA": str(base / "appdata")})):   # (sealed: no real copy of ffmpeg, old data folder too)
             p.start()
             self.addCleanup(p.stop)
         ffmpeg_get._ROOT[:] = []
@@ -90,7 +91,7 @@ class Line(unittest.TestCase):
         lines = []
         with mock.patch.object(ffmpeg_line, "text", side_effect=lambda size, words, ink: lines.append(words) or pygame.Surface((10, 10))):
             self.line.draw(self.app.canvas, self.app)
-        self.assertIn("Getting FFmpeg: 39 of 78 MB", lines)
+        self.assertIn(f"Getting FFmpeg: 39 of {round(ffmpeg_get.SIZE / 1e6)} MB", lines)   # the pin's size
         f.state, f.message = "done", "FFmpeg is ready: video previews work now."
         self.app.update(0.01, 101.0)
         self.assertIsNone(self.line.state)
@@ -122,7 +123,8 @@ class Line(unittest.TestCase):
         self.assertEqual(ffmpeg_get.choice(), "not now")
 
     def test_the_words_as_given(self):
-        self.assertEqual(ffmpeg_get.ASK, "Video previews need FFmpeg (about 78 MB, from FFmpeg-Builds on GitHub). Get it?")
+        mb = round(ffmpeg_get.SIZE / 1e6)                          # follows the pin (tools/ffmpeg_repin.py)
+        self.assertEqual(ffmpeg_get.ASK, f"Video previews need FFmpeg (about {mb} MB, from FFmpeg-Builds on GitHub). Get it?")
         self.assertEqual(ffmpeg_line.wrap(ffmpeg_get.ASK, 15, 10_000), [ffmpeg_get.ASK])
 
 

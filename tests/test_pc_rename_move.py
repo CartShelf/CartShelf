@@ -158,6 +158,57 @@ class Move(Temp):
         self.assertEqual((profiles.PC.data_dir.name, profiles.PC.roms_dir.parent.name), ("CartShelf", "CartShelf"))
 
 
+class NeverNew(Temp):
+    """Owner's data, 2026-11-28: an uninstall had removed the settings files; the moved folder was taken for a new install and
+    first_run wrote the built-in look over it. A moved folder is never new; nothing moved is overwritten."""
+
+    def test_a_moved_folder_without_settings_is_not_new(self):
+        from cartshelf import first_run
+        self.put(f"{OLD}/theme.json.before-helper-picks", json.dumps({"cart_games": {"gba:A.gba": {"label": "x.png"}}}).encode())
+        self.put(f"{OLD}/scrapehelper_picks.json", b"{}")
+        self.put(f"{OLD}/boxart/gba/A.png", b"\x89PNG")
+        new = data_move.run()
+        self.assertEqual(data_move.LAST["result"], "moved")
+        self.assertIn("none of the settings files", data_move.LAST["warning"])
+        self.assertTrue((new / data_move.MARKER).is_file())
+        self.assertFalse(first_run.is_new(new))
+        before = {p.name: p.read_bytes() for p in new.iterdir() if p.is_file()}
+        self.assertFalse(first_run.apply(SimpleNamespace(data_dir=new)))
+        self.assertEqual({p.name: p.read_bytes() for p in new.iterdir() if p.is_file()}, before)      # nothing written
+        log = mock.Mock()
+        data_move.log_last(log)
+        self.assertIn("none of the settings files", log.warning.call_args[0][1])
+
+    def test_a_fresh_install_is_still_new_and_a_good_move_has_no_warning(self):
+        from cartshelf import first_run
+        self.assertTrue(first_run.is_new(self.ad / "CartShelf"))
+        self.put(f"{OLD}/theme.json", b"{}")
+        data_move.run()
+        self.assertNotIn("warning", data_move.LAST)
+        self.assertFalse(first_run.is_new(self.ad / "CartShelf"))
+
+    def test_the_note_says_what_happened(self):
+        self.put(f"{OLD}/state.json", b"{}")
+        data_move.run()
+        note = (self.ad / OLD / data_move.NOTE).read_text(encoding="utf-8")
+        self.assertIn("changed nothing here except this note", note)
+        self.assertEqual(data_move.MARKER, __import__("cartshelf.first_run", fromlist=["MOVED"]).MOVED)
+
+
+
+class UntrustedLinks(unittest.TestCase):
+    def test_said_once_as_information_not_as_damage(self):
+        from cartshelf import safe_fs
+        err = OSError(22, "The path cannot be traversed because it contains an untrusted mount point")
+        err.winerror = safe_fs.UNTRUSTED_MOUNT
+        with mock.patch.object(safe_fs, "_warned", set()), self.assertLogs("cartshelf.safe_fs", "INFO") as said:
+            for k in range(5):
+                safe_fs.warn(f"C:/Emulation/roms/s{k}/media/labels/.", err)
+            safe_fs.warn("C:/x/bad/.", OSError(5, "Input/output error"))
+        self.assertEqual([r.levelname for r in said.records], ["INFO", "WARNING"])
+        self.assertIn("downloaded_media", said.records[0].getMessage())
+
+
 class OtherFolders(Temp):
     def test_the_helper_and_rom_tools_move_their_own_once(self):
         from romtools import store as rt

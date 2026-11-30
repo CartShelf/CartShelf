@@ -30,8 +30,8 @@ ORDER = ("port", "snes", "nes", "n64", "md", "sms", "gb", "gbc", "gba", "nds", "
 
 
 PLAIN = "plain"             # no cart at all: a program's own icon on the shelf (owner, 2026-11-23; pc/custom.py). Programs only
-NOT_OFFERED = ("stream", PLAIN, "pcb")   # owner, 2026-11-22: the stream stick is Moonlight's own shelf shape only; the arcade
-                                         # board (2026-11-28) waits for the arcade shelves (fbneo / mame, PC session) to be offered
+NOT_OFFERED = ("stream", PLAIN)   # owner, 2026-11-22: the stream stick is Moonlight's own shelf shape only. The arcade board (pcb,
+                                  # owner's pick A) is offered since the arcade shelves came (fbneo / mame, 2026-11-30)
 
 
 def offered(media: str) -> bool:

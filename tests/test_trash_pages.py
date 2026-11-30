@@ -55,6 +55,8 @@ class Base(unittest.TestCase):
         cfg.all_games_shelf, cfg.animations = True, False
         app = App(cfg, headless=True)
         app.cfg.animations, app.cfg.dry_run = False, False         # (no game is ever started in these tests)
+        # (before the folder goes: its label threads end; full suite 2026-11-30, WinError 145 removing data/cache)
+        self.addCleanup(lambda: self.assertTrue(app.renderer.art.stop(10.0)))
         return app
 
     def open(self, sid, title):

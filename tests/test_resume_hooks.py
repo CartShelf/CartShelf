@@ -115,6 +115,18 @@ class ResumeHookTests(unittest.TestCase):
         self.assertFalse(resume.autosave_on(self.app.device.conf))
         self.assertNotIn("Auto save / load", [i.label for i in page.items])
 
+    def test_one_name_on_a_system_s_page_too(self):
+        # owner's pick A, 2026-11-30 (review-resume-prompt-name-before-after.png): the same setting had two names
+        page = menus.system_settings(self.app, self.game.system.id)
+        row = next(i for i in page.items if i.label == "Resume prompt")
+        self.assertNotIn("Auto save / load", [i.label for i in page.items])
+        self.assertIn("Default: as in Game Settings", row.help)
+        row.load()
+        self.assertEqual(row.value, "")                                     # Default: Game Settings' switch decides
+        row.change("0")
+        self.assertFalse(resume.autosave_on(self.app.device.conf, self.game.system.id))
+        self.assertTrue(resume.autosave_on(self.app.device.conf))           # the others still follow Game Settings
+
 
 if __name__ == "__main__":
     unittest.main()

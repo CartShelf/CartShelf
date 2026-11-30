@@ -77,6 +77,53 @@ SYSTEMS = (
            (".gg", ".bin", ".zip", ".7z")),
     System("segacd", "Sega CD / Mega-CD", "SCD", "cd", (34, 34, 40),
            (".cue", ".iso", ".chd", ".m3u", ".zip", ".7z"), folders=("megacd",)),
+    # Arcade (missing-systems group 2, owner approved 2026-11-22; plan of record "A"): Knulli's own two arcade systems, so
+    # emulatorlauncher gets a system it knows. fbneo also reads FB Alpha's and ES-DE / EmuDeck's CPS folders, mame their
+    # "arcade" folder (keys "<id>:<folder>/<file>", so one set in two folders stays two games). Files are sets named by
+    # short codes (sf2.zip): library.py takes their titles from arcade_names and hides BIOS sets. .zip / .7z: Knulli's
+    # es_systems.cfg (read on the SP by the SP operator, 2026-11-30), as ES-DE. Shape: the arcade game board (pcb, owner's pick A).
+    System("fbneo", "FinalBurn Neo", "FBNEO", "pcb", (28, 96, 58), (".zip", ".7z"),
+           folders=("fba", "cps1", "cps2", "cps3", "cps")),
+    System("mame", "MAME", "MAME", "pcb", (40, 36, 60), (".zip", ".7z"), folders=("arcade",)),
+    # Neo Geo (group 2, 2026-11-30): its sets are short codes too (mslug.zip), so the arcade titles apply; neogeo.zip itself
+    # is the BIOS (hidden). .zip / .7z: Knulli's (SP operator, 2026-11-30; ES-DE also lists .neo). Shape: the arcade
+    # board stands in until the cart session draws an AES / MVS cart.
+    System("neogeo", "Neo Geo", "NEOGEO", "pcb", (30, 30, 34), (".zip", ".7z")),
+    # Atari 2600 and 7800 (group 2, 2026-11-30): Knulli's ids and extensions (es_systems.cfg, read on the SP by the SP
+    # operator, 2026-11-30). Shape: the Master System cart stands in until the cart session draws an Atari cart (one for both).
+    System("atari2600", "Atari 2600", "2600", "sms", (110, 72, 40), (".a26", ".bin", ".zip", ".7z")),
+    System("atari7800", "Atari 7800", "7800", "sms", (36, 36, 40), (".a78", ".bin", ".zip", ".7z")),
+    # Sega Saturn (group 2, 2026-11-30): Knulli's extensions (SP operator, 2026-11-30) plus .7z. A disc: the CD shape. On
+    # the RG SP it is best effort (YabaSanshiro: some 2D games are fine, many 3D ones slow).
+    # Sega 32X (group 2, 2026-11-30): Knulli's extensions (SP operator, 2026-11-30; .chd = the 32X CD games). Shape: the
+    # Genesis / Mega Drive cart (the 32X plays Genesis-shaped carts) until the cart session draws its own.
+    System("sega32x", "Sega 32X", "32X", "md", (40, 40, 44), (".32x", ".chd", ".smd", ".bin", ".md", ".zip", ".7z")),
+    # Neo Geo Pocket / Color (group 2, 2026-11-30): one shelf, Knulli's ngpc (.ngc, SP operator 2026-11-30); ES-DE's ngp
+    # folder and its .ngp files are read too (the same cores play both). Shape: the Game Boy Color cart stands in.
+    System("ngpc", "Neo Geo Pocket Color", "NGPC", "gbc", (40, 40, 46), (".ngc", ".ngp", ".zip", ".7z"), folders=("ngp",)),
+    # ScummVM (group 4, owner approved; 2026-11-30): Knulli's layout (its _info.txt, read by the SP operator): one folder per
+    # game holding "<ScummVM short name>.scummvm" beside the game's files, or a .squashfs image; ES-DE's .svm too. The
+    # title is the game's folder (library.FOLDER_TITLES). Shape: the floppy stands in.
+    System("scummvm", "ScummVM", "SCUMM", "floppy", (60, 120, 60), (".scummvm", ".svm", ".squashfs")),
+    # DOS (group 4, 2026-11-30): Knulli's extensions and layout (SP operator, 2026-11-30): a game is a FOLDER named
+    # "<game>.pc" or "<game>.dos" holding its files and a dosbox.bat (library.DIR_GAMES: one game, not walked into), or a
+    # .zip / .dosz / .squashfs (DOSBox Pure) or a CD image; .7z as every system. Shape: the floppy stands in.
+    System("dos", "DOS", "DOS", "floppy", (70, 70, 80),
+           (".pc", ".dos", ".zip", ".squashfs", ".dosz", ".m3u", ".iso", ".cue", ".7z")),
+    # Atari Lynx (group 4, 2026-11-30): Knulli's lynx and its extensions (SP operator, 2026-11-30); ES-DE's atarilynx folder
+    # read too. Shape: the HuCard (a card about the Lynx card's size) stands in.
+    System("lynx", "Atari Lynx", "LYNX", "hucard", (60, 60, 66), (".lnx", ".lyx", ".bll", ".o", ".zip", ".7z"),
+           folders=("atarilynx",)),
+    # WonderSwan / Color (group 4, 2026-11-30): one shelf, Knulli's wswanc (.wsc) with its wswan folder (.ws) and ES-DE's
+    # wonderswan / wonderswancolor folders (SP operator, 2026-11-30; the same cores play both). Shape: the Game Boy cart
+    # stands in.
+    System("wswanc", "WonderSwan Color", "WSC", "gb", (70, 70, 120), (".ws", ".wsc", ".pc2", ".zip", ".7z"),
+           folders=("wswan", "wonderswan", "wonderswancolor")),
+    # Virtual Boy (group 4, 2026-11-30): Knulli's extensions (SP operator, 2026-11-30) plus ES-DE's .vboy. Shape: the Game
+    # Boy cart stands in.
+    System("virtualboy", "Virtual Boy", "VB", "gb", (150, 30, 36), (".vb", ".vboy", ".zip", ".7z")),
+    System("saturn", "Sega Saturn", "SAT", "cd", (52, 52, 58),
+           (".cue", ".ccd", ".m3u", ".chd", ".iso", ".mds", ".zip", ".7z")),
     # PortMaster installs one launcher script per port at the top of roms/ports.
     System("ports", "Ports", "PORT", "port", (206, 144, 46),
            (".sh",), recursive=False),

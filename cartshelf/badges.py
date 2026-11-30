@@ -33,6 +33,19 @@ COLOURS = {
     "c64":          ((184, 166, 134), (92, 74, 54)),      # 2026-11-22 owner chose "A, beige + floppy"
     "gamegear":     ((44, 84, 170), (236, 230, 214)),     # 2026-11-22 owner chose "B": blue case on the rescan screen
     "segacd":       ((96, 100, 112), (236, 230, 214)),    # 2026-11-22 owner chose "B": grey case on the rescan screen
+    "fbneo":        ((28, 96, 58), (236, 230, 214)),      # STAND-IN (2026-11-30): the arcade board's green, until the owner picks
+    "mame":         ((38, 34, 60), (236, 230, 214)),      # STAND-IN (2026-11-30): the arcade cabinet's violet, until the owner picks
+    "neogeo":       ((30, 30, 34), (214, 176, 70)),       # STAND-IN (2026-11-30): black and gold, until the owner picks
+    "atari2600":    ((110, 72, 40), (236, 230, 214)),     # STAND-IN (2026-11-30): woodgrain brown, until the owner picks
+    "atari7800":    ((36, 36, 40), (214, 60, 52)),        # STAND-IN (2026-11-30): black and red, until the owner picks
+    "saturn":       ((52, 52, 58), (236, 230, 214)),      # STAND-IN (2026-11-30): dark grey, until the owner picks
+    "sega32x":      ((40, 40, 44), (214, 176, 70)),       # STAND-IN (2026-11-30): black and yellow, until the owner picks
+    "ngpc":         ((40, 40, 46), (236, 230, 214)),      # STAND-IN (2026-11-30): charcoal, until the owner picks
+    "scummvm":      ((60, 120, 60), (236, 230, 214)),     # STAND-IN (2026-11-30): green, until the owner picks
+    "dos":          ((70, 70, 80), (236, 230, 214)),      # STAND-IN (2026-11-30): slate, until the owner picks
+    "lynx":         ((60, 60, 66), (230, 160, 50)),       # STAND-IN (2026-11-30): grey and orange, until the owner picks
+    "wswanc":       ((70, 70, 120), (236, 230, 214)),     # STAND-IN (2026-11-30): blue-grey, until the owner picks
+    "virtualboy":   ((150, 30, 36), (20, 20, 20)),        # STAND-IN (2026-11-30): red and black, until the owner picks
     "favorites":    ((206, 168, 70), (255, 246, 214)),
     "recents":      ((120, 128, 140), (240, 240, 244)),
     "all":          ((56, 56, 64), (240, 236, 226)),

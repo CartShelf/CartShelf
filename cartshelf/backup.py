@@ -6,7 +6,10 @@ the user added), rom_folders.json (extra ROM folders), not_sure.json (the user's
 found_emulators.json (the emulator programs chosen on CartShelf's pages). Every other data file is listed in LEFT_OUT
 with its reason (tests/test_backup_covers.py fails when a new one is in neither). NEVER accounts.json, and any field whose name looks
 like a secret (password / token / key / credential ...) is dropped from a copy before it is written: a backup can be
-shared, mailed or put on a cloud drive. Not included: ROMs, pictures, labels, caches (they can be rebuilt or are big).
+shared, mailed or put on a cloud drive. Not included: ROMs, pictures, labels, caches (they can be rebuilt or are big). One kind of
+picture IS included (owner, 2026-11-28): the user's own stickers, <data_dir>/stickers/*.png (own_stickers.py), as "stickers/<file>.png",
+as they are: PNGs only (their signature checked), STICKER_MAX each, STICKER_MOST at most; on restore a name must be exactly
+"stickers/<plain file name>.png" (no folder, no "..", nothing hidden) or the whole backup is refused.
 
 The zip: those files + `retroshelf-backup.json` (format version, when, app, each file's SHA-256 + size).  [RENAME-STEP2]
 Made in <data_dir>/backups/retroshelf-backup-YYYYMMDD-HHMMSS.zip (or any `dest`), written to a temp name first.  [RENAME-STEP2]
@@ -60,11 +63,12 @@ LEFT_OUT = {
     "known_games.json": "what this library's scans have seen; an older or foreign one would flood New Games",
     "moonlight.json": "pairing with one PC; its keys are not backed up",
     "choice.json": "ffmpeg/choice.json: whether this device fetches FFmpeg (asked once per device)",
-    "background.json": "this PC's display and background mode",
+    "background.json": "this PC's display and desktop background",
     "android.json": "hand-written paths of this device's RetroArch",
     "cores.json": "which cores ran on this device; restored elsewhere it would hide the missing-core question",
     "folder_help.json": "which folders were opened to emulators on this device",
     "android_out.json": "what was open when the app was left",
+    "place.json": "handoff/place.json: where the user was while a game runs; read once when CartShelf comes back (handoff.py)",
     # a copy, or made again by itself
     "scan-report-games.json": "the game names of the last PC scan report; the next report writes it again",
     "desk_more.json": "a copy of desk.json's own 'more', which the backup carries",
@@ -83,6 +87,26 @@ LEFT_OUT = {
     "Config.json": "another program's file, only read",
     "RiotClientInstalls.json": "another program's file, only read",
 }
+STICKERS = "stickers/"              # the user's own sticker pictures (own_stickers.py): <data>/stickers/*.png in the zip as stickers/<file>
+STICKER_MAX = 2 * 1024 * 1024       # each (a sticker is a few KB to a few hundred)
+STICKER_MOST = 64
+PNG = b"\x89PNG\r\n\x1a\n"
+
+
+def is_sticker(name) -> bool:
+    """A sticker picture's name in a backup: exactly "stickers/<plain file name>.png" (no folder, no path trick, nothing hidden)."""
+    if not isinstance(name, str) or not name.startswith(STICKERS):
+        return False
+    file = name[len(STICKERS):]
+    return (bool(file) and not any(ch in file for ch in "/\\:") and not file.startswith(".") and file.lower().endswith(".png")
+            and file == Path(file).name)
+
+
+def _target(root: Path, name: str) -> Path:
+    """Where a backup's file goes in the data folder."""
+    return root / "stickers" / name[len(STICKERS):] if is_sticker(name) else root / name
+
+
 MANIFEST = "cartshelf-backup.json"
 OLD_MANIFEST = "retroshelf-backup.json"         # a backup made before the rename (2026-11-28): restored the same  # RENAME-STEP2
 APPS = ("CartShelf", "RetroShelf")              # the manifest's "app": this name, or the one before the rename  # RENAME-STEP2
@@ -162,6 +186,7 @@ def make_backup(data_dir, dest=None, now=None) -> Path:
             continue
         clean = json.dumps(scrub(parsed, dropped, f"{name}:"), indent=1).encode("utf-8")
         members[name] = clean
+    members.update(_sticker_members(data / "stickers"))
     if not members:
         raise BackupError("Nothing to back up yet")
     when = now if now is not None else time.time()
@@ -186,6 +211,28 @@ def make_backup(data_dir, dest=None, now=None) -> Path:
     if dropped:
         log.info("backup: left out secret-looking fields: %s", ", ".join(dropped))
     return dest
+
+
+def _sticker_members(folder: Path) -> dict:
+    """{"stickers/<file>.png": bytes} of the user's own stickers, as they are; a file that isn't a PNG, is too big or can't be read is
+    left out (said in the log), never an error."""
+    out: dict = {}
+    try:
+        files = sorted((p for p in folder.iterdir() if p.is_file() and is_sticker(STICKERS + p.name)), key=lambda p: p.name.casefold()) \
+            if folder.is_dir() else []
+    except OSError:
+        return out
+    for p in files[:STICKER_MOST]:
+        try:
+            raw = p.read_bytes()
+        except OSError as exc:
+            log.warning("backup: sticker %s not read (%s), left out", p.name, exc.__class__.__name__)
+            continue
+        if len(raw) > STICKER_MAX or not raw.startswith(PNG):
+            log.info("backup: sticker %s left out (not a PNG, or over %d MB)", p.name, STICKER_MAX >> 20)
+            continue
+        out[STICKERS + p.name] = raw
+    return out
 
 
 def list_backups(data_dir) -> list:
@@ -236,16 +283,19 @@ def _read(path) -> tuple:
         for n in names:
             if n in (MANIFEST, OLD_MANIFEST) or n.endswith("/"):
                 continue
-            if n not in FILES:
+            if n not in FILES and not is_sticker(n):
                 problems.append(f"Unexpected file refused: {n}")
+        if sum(is_sticker(n) for n in manifest["files"]) > STICKER_MOST:
+            problems.append(f"More than {STICKER_MOST} stickers")
         for n, meta in manifest["files"].items():
-            if n not in FILES:
+            sticker = is_sticker(n)
+            if n not in FILES and not sticker:
                 problems.append(f"Unexpected file refused: {n}")
                 continue
             if n not in names:
                 problems.append(f"{n} is missing from the zip")
                 continue
-            if z.getinfo(n).file_size > MAX_FILE:
+            if z.getinfo(n).file_size > (STICKER_MAX if sticker else MAX_FILE):
                 problems.append(f"{n} is too big")
                 continue
             try:
@@ -255,6 +305,12 @@ def _read(path) -> tuple:
                 continue
             if not isinstance(meta, dict) or hashlib.sha256(raw).hexdigest() != meta.get("sha256"):
                 problems.append(f"{n} does not match its checksum")
+                continue
+            if sticker:                                          # a picture, as it was: only a PNG
+                if raw.startswith(PNG):
+                    data[n] = raw
+                else:
+                    problems.append(f"{n} is not a PNG picture")
                 continue
             try:
                 parsed = json.loads(raw.decode("utf-8"))
@@ -281,21 +337,26 @@ def inspect(path) -> dict:
 
 
 def _same(target: Path, raw: bytes) -> bool:
-    """The file there holds what the backup's does (the layout of the text doesn't count)."""
+    """The file there holds what the backup's does (the layout of the text doesn't count; a picture: byte for byte)."""
     try:
+        if target.suffix.lower() == ".png":
+            return target.read_bytes() == raw
         return json.loads(target.read_text(encoding="utf-8-sig")) == json.loads(raw)
     except (OSError, ValueError):
         return False
+
+
+def _order(data: dict) -> list:
+    """The backup's files in the order they are planned and restored: the settings files, then the stickers by name."""
+    return [n for n in FILES if n in data] + sorted((n for n in data if is_sticker(n)), key=str.casefold)
 
 
 def plan_restore(path, data_dir) -> dict:
     """What a restore would do: {"created", "items": [(name, "replace" | "add" | "same")]}; raises BackupError."""
     manifest, data = _read(path)
     items = []
-    for n in FILES:
-        if n not in data:
-            continue
-        target = Path(data_dir) / n
+    for n in _order(data):
+        target = _target(Path(data_dir), n)
         if not target.exists():
             items.append((n, "add"))
         else:
@@ -326,18 +387,19 @@ def restore(path, data_dir, confirmed: bool = False) -> Result:
     staged: dict = {}
     result = Result()
     try:
-        for n in FILES:
-            if n in data:
-                tmp = root / f"{n}.restore-tmp"
-                tmp.write_bytes(data[n])
-                staged[n] = tmp
+        for n in _order(data):
+            target = _target(root, n)
+            target.parent.mkdir(parents=True, exist_ok=True)       # (stickers/: the first one restored makes it)
+            tmp = target.with_name(target.name + ".restore-tmp")
+            tmp.write_bytes(data[n])
+            staged[n] = tmp
     except OSError as exc:
         _drop(staged.values())
         raise BackupError(f"Could not stage the files ({exc.__class__.__name__}); nothing changed")
     done: list = []                              # (target, bak or None)
     try:
         for n, tmp in staged.items():
-            target = root / n
+            target = _target(root, n)
             if not _same(target, data[n]):
                 result.changed.append(n)
             bak = None
@@ -416,7 +478,7 @@ def confirm_view(plan: dict) -> dict:
     rows: dict = {}                                       # files that share a line show the strongest news among them
     rank = {"same": 0, "add": 1, "replace": 2}
     for n, how in plan["items"]:
-        label = NAMES.get(n, n)
+        label = NAMES.get(n) or ("Your own stickers" if is_sticker(n) else n)     # (all the stickers: one line)
         if label not in rows or rank[how] > rank[rows[label]]:
             rows[label] = how
     return {"mode": "confirm", "created": _when(plan["created"]),

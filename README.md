@@ -413,9 +413,10 @@ CartShelf can download real label art for the cart fronts:
   account at screenscraper.fr raises your daily limit.
 - TheGamesDB API key: optional, requested from thegamesdb.net.
 
-**On the device:** START > Cart Art & Scraping. Each account line opens an
-on-screen keyboard (A type, B delete, Y shift, X space, START done, SELECT
-cancel). Then use **Test ScreenScraper sign-in**, and **Download art**. You can keep
+**On the device:** START > Accounts > ScreenScraper: your sign-in and the keys
+on one page. Each line opens an on-screen keyboard (A type, B delete, Y shift,
+X space, START done, SELECT cancel). Then use **Test sign-in** (it lights up
+once the developer ID and password are in), and **Download art**. You can keep
 browsing while it downloads; a counter shows at the top right.
 
 **On a PC** (faster), with the SD card plugged in:

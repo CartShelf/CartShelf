@@ -216,11 +216,11 @@ def _owner():
         return None
 
 
-def choose(app) -> None:
-    """The folder picker; a folder without games still works (empty systems are hidden), but say so."""
+def choose(app, typed: str = "Type the folder works with a controller") -> None:
+    """The folder picker; a folder without games still works (empty systems are hidden), but say so. `typed`: how this page types a folder."""
     picked = pick_folder(owner=_owner())
     if picked is None:
-        app.notify("No folder chosen: Type the folder works with a controller", 4)
+        app.notify(f"No folder chosen: {typed}", 4)
         return
     n = count_games(picked)
     use_folder(app, picked)
@@ -381,7 +381,9 @@ def page(app, found=None, first: bool = True):
     """The setup page: what was found and the choices. First start (`first`) or Games & Library > ROM folder."""
     from .menus import Item, Menu, info
     found = search() if found is None else found
-    if first and getattr(app, "build", "") == "pc":
+    if not first:
+        return now_page(app, found)
+    if getattr(app, "build", "") == "pc":
         places = first_places(app, found)
         if places:
             return first_page(app, places)                    # (nothing anywhere: the page below, as before)
@@ -400,14 +402,32 @@ def page(app, found=None, first: bool = True):
                        help="Windows' folder picker. Keep one folder per system inside it (snes, gba, psx ...).")]
     items.append(Item("Type the folder", action=lambda: type_folder(app),
                       help="Type its path with the on-screen keyboard (works with a controller)."))
-    if first:
-        items.append(Item("Skip", action=lambda: skip(app),
-                          help="Steam, Epic and Minecraft still work. Games & Library > ROM folder later."))
+    items.append(Item("Skip", action=lambda: skip(app),
+                      help="Steam, Epic and Minecraft still work. Games & Library > ROM folder later."))
+    return Menu("Your games", items, paragraph=() if found else ("No ROM folder was found: choose yours.",))
+
+
+def now_page(app, found=()):
+    """Games & Library > ROM folder (owner's pick A, 2026-11-30, inner-menus review item 6): the folder in use IS the row: A = Windows'
+    picker, Y = type its path. How many games are in it is a sentence above (paragraph rule), and "Use the one found" is there only when
+    a folder found is another one. It was "Now", "Found your games in" and "Games" as lines, then "Use this" (nothing new when the found
+    folder was the one in use), "Choose another folder" and "Type the folder"."""
+    from .menus import Item, Menu, submenu
+    from .pc import rom_places
+    now = getattr(app.cfg, "roms_dir", None)
+    same = lambda a, b: os.path.normcase(os.path.abspath(str(a))) == os.path.normcase(os.path.abspath(str(b)))    # noqa: E731
+    if now:
+        n = games_in(now, app)
+        said = f"CartShelf finds {'1 game' if n == '1' else f'{n} games'} in this folder."
     else:
-        items.insert(0, info("Now", lambda: str(app.cfg.roms_dir)))
-        from .menus import submenu
-        from .pc import rom_places
-        items.append(submenu(rom_places.TITLE, lambda: rom_places.page(app), "Games in other folders, and folders with names like GC and Wii."))
-    # the page opens on "Use this" only at the first start: later that changes the folder that is in use
-    sel = next((i for i, it in enumerate(items) if it.label.startswith("Choose")), 0) if found and not first else 0
-    return Menu("Your games" if first else TITLE, items, sel=sel, paragraph=() if found else ("No ROM folder was found: choose yours.",))
+        said = "No ROM folder is chosen yet: choose yours."
+    items = [Item(str(now) if now else "Choose your ROM folder", action=lambda: choose(app, "Y on the folder types its path"),
+                  alt=lambda: type_folder(app), alt_words="Type it", right="Change",
+                  help="A: choose another folder in Windows' picker.  Y: type its path (works with a controller).")]
+    other = next((f for f, _ in found if not now or not same(f, now)), None)
+    if other is not None:
+        m = games_in(other, app)
+        items.append(Item(f"Use the one found: {other}", action=lambda: use_folder(app, other),
+                          help=f"{'1 game' if m == '1' else f'{m} games'} there. Your games from this folder instead."))
+    items.append(submenu(rom_places.TITLE, lambda: rom_places.page(app), "Games in other folders, and folders with names like GC and Wii."))
+    return Menu(TITLE, items, paragraph=(said,))

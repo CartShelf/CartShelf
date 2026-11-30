@@ -78,6 +78,20 @@ class WifiBackgroundTests(unittest.TestCase):
         off.assert_called_once()
         self.assertEqual(self.app.toast[0], "Wi-Fi off")
 
+    def test_on_with_no_network_opens_the_list(self):
+        # owner's pick A, 2026-11-30 (review-wifi-no-network-before-after.png): it only said "Choose a network first"
+        dev = self.app.device
+        dev.conf.set("wifi.ssid", "")
+        page = self.app.menu = menus.controls(self.app).load()
+        page.sel = [i.label for i in page.items].index("Wi-Fi")
+        with mock.patch.object(dev, "wifi_enabled", lambda: False),                 mock.patch.object(dev, "wifi_scan", return_value=["Home", "Cafe"]), mock.patch.object(dev, "wifi_connect") as connect:
+            page.items[page.sel].change(True)
+            self.assertEqual((self.app.menu.title, self.app.menu.parent), ("Choose network", page))
+            self.assertIs(page.items[page.sel].value, False)                  # the switch as it really is
+            self.wait_done()
+            self.assertEqual([i.label for i in self.app.menu.items], ["Home", "Cafe"])
+        connect.assert_not_called()                                           # nothing joined without a choice
+
     def test_the_network_page_opens_at_once_and_fills_in(self):
         with mock.patch.object(self.app.device, "wifi_scan", side_effect=self.slow(["Home", "Cafe"])):
             page = menus.wifi_networks(self.app)

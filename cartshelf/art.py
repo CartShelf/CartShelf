@@ -458,7 +458,7 @@ def _details(media, surf, colour, w, h):
 # tools/import_carts.py saves <shape>.png plus carts.json ({shape: {"label": [x, y, w, h]
 # as fractions, "mode": "rect" | "light" | "ring"}}) in assets/carts/ (or <data_dir>/carts/).
 
-_cart_dirs = [PROJECT_ROOT / "assets" / "carts"]
+_cart_dirs = [PROJECT_ROOT / "assets" / "carts"]      # (BUILT_IN_CARTS, below)
 _templates: dict = {}
 
 
@@ -570,26 +570,61 @@ def standin(media: str, short: str, height: int | None = None, cache_dir: Path |
     return surf
 
 
+BUILT_IN_CARTS = PROJECT_ROOT / "assets" / "carts"
+
+
+def _specs(folder: Path) -> dict:
+    """A folder's carts.json ({shape: {"label": [...], "mode": ...}}), or {} when it is missing or unreadable."""
+    import json
+    try:
+        specs = json.loads((folder / "carts.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    return specs if isinstance(specs, dict) else {}
+
+
+def cart_spec(folder: Path, media: str):
+    """The label area for `media` in `folder`: its own carts.json entry, else (a user's folder of photos, Interface > Cart
+    pictures > Your own pictures, owner 2026-11-28: "a user only drops <media>.png in") the built-in template's for that
+    shape. None when neither has one."""
+    spec = _specs(folder).get(media)
+    if not (isinstance(spec, dict) and spec.get("label")) and Path(folder) != BUILT_IN_CARTS:
+        spec = _specs(BUILT_IN_CARTS).get(media)
+    if not (isinstance(spec, dict) and spec.get("label")):
+        return None
+    return spec
+
+
+def own_shapes(folder: Path) -> list:
+    """The shapes a folder of the user's own cart pictures covers: <shape>.png with a label area (its carts.json or the
+    built-in one), sorted. Bad names are left out; the pictures themselves are read only when drawn."""
+    from . import safe_fs
+    return sorted(p.stem for p in safe_fs.listdir(Path(folder))
+                  if p.suffix.lower() == ".png" and p.is_file() and cart_spec(folder, p.stem))
+
+
 def template(media: str):
     """(picture, label fractions, mode) for a cart picture, or None to draw the cart."""
     if media in _templates:
         return _templates[media]
     found = None
     for folder in _cart_dirs:
-        path, spec_path = folder / f"{media}.png", folder / "carts.json"
-        if not (path.is_file() and spec_path.is_file()):
+        path = folder / f"{media}.png"
+        if not path.is_file():
+            continue
+        spec = cart_spec(folder, media)
+        if not spec:
             continue
         try:
-            import json
-            spec = json.loads(spec_path.read_text(encoding="utf-8-sig")).get(media)
-            if not spec:
-                continue
+            label = tuple(float(v) for v in spec["label"])
+            if len(label) != 4:
+                raise ValueError(f"label {label}")
             img = pygame.image.load(str(path))
             if pygame.display.get_surface():
                 img = img.convert_alpha()
-            found = (img, tuple(spec["label"]), spec.get("mode", "rect"))
+            found = (img, label, spec.get("mode", "rect"))
             break
-        except (OSError, ValueError, KeyError, pygame.error) as exc:
+        except (OSError, ValueError, TypeError, KeyError, pygame.error) as exc:   # a bad picture: the next folder's (quietly)
             log.warning("cart picture %s unusable: %s", path, exc)
     _templates[media] = found
     return found
@@ -1255,6 +1290,7 @@ class ArtCache:
         self.loaded_last = 0   # labels read on the main thread during the current frame
         self.tall = base_h()      # the Games size the kept pictures were drawn for
         self.built_last = 0    # carts built from their art during the current frame
+        self.standins = 0      # plain stand-in carts handed out, ever (handoff.Hold: a frame without one has all its art)
         self.focus = None      # the selected game's key: the one cart that may wait for its art
         self.placeholders: dict = {}
         self._ahead: dict = {}  # game key -> (generation, label args, cart) built on the label's thread (_build_with)
@@ -1358,6 +1394,7 @@ class ArtCache:
         return self.cache_dir.parent / "standins" if self.cache_dir else None
 
     def _placeholder(self, game, q: int, dim: bool):
+        self.standins += 1
         key = (game.system.media, q, dim)
         surf = self.placeholders.get(key)
         if surf is None:
@@ -1406,6 +1443,7 @@ class ArtCache:
             if not ready:
                 if later(args[0]):                       # (only in the cloud: the loading thread gets it; the stand-in meanwhile)
                     self.loader.request(args, urgent=game.key == self.focus)
+                    self.standins += 1
                     return standin(media, game.system.short)
                 label = self._label(*args)
                 self.loaded_last += 1

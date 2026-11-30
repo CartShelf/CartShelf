@@ -267,7 +267,7 @@ class Pages(Base):
     def test_the_rom_page_opens_on_a_choice_that_changes_nothing(self):
         m = rom_setup.page(self.a, found=[(Path("D:/Games/roms"), 5)], first=False).load()
         menus.steady(m)
-        self.assertTrue(m.items[m.sel].label.startswith("Choose"))
+        self.assertEqual(m.items[m.sel].label, str(self.a.cfg.roms_dir))      # the folder in use: A opens the picker, nothing changes yet
         m = rom_setup.page(self.a, found=[(Path("D:/Games/roms"), 5)], first=True).load()
         menus.steady(m)
         self.assertEqual(m.items[m.sel].label, "Continue" if getattr(self.a, "build", "") == "pc" else "Use this")   # (PC: the places page, 2026-11-28)

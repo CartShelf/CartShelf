@@ -131,11 +131,33 @@ class KioskTests(unittest.TestCase):
             def save_kiosk(self, kk):
                 App.saved += 1
         items = k.menu_items(App())
-        self.assertEqual([i.label for i in items], ["Kiosk mode", "Unlock buttons", "Lock now"])
+        self.assertEqual([i.label for i in items], ["Kiosk mode", "Unlock buttons"])     # Lock now only while it is on (owner, 2026-11-30)
         items[0].change(True)
         self.assertTrue(k.enabled)
         self.assertEqual((App.noticed, App.saved), (1, 1))
+        self.assertEqual([i.label for i in k.menu_items(App())], ["Kiosk mode", "Unlock buttons", "Lock now"])
         self.assertIn("L2", items[0].help)
+
+
+
+class LockNowTests(unittest.TestCase):
+    """Owner's pick A, 2026-11-30 (review-kiosk-lock-now-before-after.png): "Lock now" only while kiosk mode is on; turned off on its page, the
+    row goes at once."""
+
+    def test_the_row_goes_when_it_is_turned_off_on_its_page(self):
+        from types import SimpleNamespace as NS
+        from cartshelf.menus import Menu
+        k = K.Kiosk()
+        k.set_enabled(True)
+        k.unlocked = True                                     # (opened with the combo)
+        app = NS(build="pc", save_kiosk=lambda kk: None, show_kiosk_notice=lambda: None, try_kiosk_touch=lambda: False, menu=None)
+        page = app.menu = Menu(K.PAGE, k.menu_items(app)).load()
+        self.assertEqual([i.label for i in page.items], ["Kiosk mode", "Unlock buttons", "Lock now"])
+        page.items[0].change(False)
+        self.assertFalse(k.enabled)
+        self.assertEqual([i.label for i in app.menu.items], ["Kiosk mode", "Unlock buttons"])
+        self.assertIs(app.menu, page)                         # the same page, its rows again
+        self.assertEqual(page.sel, 0)
 
 
 if __name__ == "__main__":

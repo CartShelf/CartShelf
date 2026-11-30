@@ -1277,9 +1277,9 @@ class Settings(Base):
         self.assertIn("Display", self.labels())
         self.desk.mons = [ONE]
         self.assertNotIn("Display", self.labels())
-        self.assertIn("Background mode", [i.label for i in menus.window_items(self.app)])
+        self.assertIn("Desktop background", [i.label for i in menus.window_items(self.app)])    # (was "Background mode": owner's pick A, 2026-11-30)
         self.app.back = None
-        self.assertNotIn("Background mode", [i.label for i in menus.window_items(self.app)])
+        self.assertNotIn("Desktop background", [i.label for i in menus.window_items(self.app)])
 
     def to_info(self):
         self.desk.focus = ME
@@ -1293,8 +1293,16 @@ class Settings(Base):
     def test_the_page_first_only_its_three_rows_can_be_chosen(self):
         self.to_info()
         self.assertEqual(self.app.menu.title, "CartShelf as your background")
-        self.assertEqual([i.label for i in self.app.menu.items], ["Turn it on", "Never show this info again", "Cancel"])
-        self.assertEqual(self.app.menu.sel, 2)
+        self.assertEqual([i.label for i in self.app.menu.items], ["Turn it on", "Show how to leave each time", "Cancel"])   # (was "Never show
+        self.assertEqual(self.app.menu.sel, 2)                                                                              # this info again")
+        row = self.app.menu.items[1]
+        row.load()
+        self.assertIs(row.value, True)                              # On = shown, as on Desktop background (owner's pick A, 2026-11-30)
+        self.assertIn("Display & Sound > Desktop background > Show how to leave each time", row.help)
+        row.change(False)
+        self.assertIs(self.back.saved.info, False)
+        row.change(True)
+        self.assertIs(self.back.saved.info, True)
         seen = set()
         for _ in range(6):
             seen.add(self.app.menu.items[self.app.menu.sel].kind)
@@ -1306,7 +1314,7 @@ class Settings(Base):
         self.assertEqual(lines.call_args.args[1], background.LINES)
         self.app.render()
         self.app.menu_action("a")                                   # Cancel
-        self.assertEqual(self.app.menu.title, "Background mode")
+        self.assertEqual(self.app.menu.title, "Desktop background")
         self.assertFalse(self.back.on or self.app.menu.items[0].value)
 
     def test_the_rows_are_drawn_below_the_lines_and_can_be_clicked_there(self):
@@ -1345,7 +1353,7 @@ class Settings(Base):
         self.choose("Turn it on")
         self.assertEqual(self.app.menu.sel, 1)                      # remembered
         self.choose("Cancel")
-        self.assertEqual(self.app.menu.title, "Background mode")
+        self.assertEqual(self.app.menu.title, "Desktop background")
         self.assertFalse(self.back.on)
         self.back.saved.put(info=False)                             # without the page: the question all the same
         self.app.menu_action("a")

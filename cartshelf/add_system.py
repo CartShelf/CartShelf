@@ -1,5 +1,5 @@
-"""Add a system (owner, 2026-11-23): empty systems stay hidden; the "+" bay at the far right of the Systems page (and Games & Library >
-Shelves > Add a system) lists them, a switch each. One switched on shows on the Systems page with no games, and its shelf is the plus
+"""Add a system (owner, 2026-11-23): empty systems stay hidden; the "+" bay at the far right of the Systems page (and Y on Games & Library >
+Shelves > Systems without games) lists them, a switch each. One switched on shows on the Systems page with no games, and its shelf is the plus
 page (empty_shelf.py). cfg.shown_systems: their ids; unknown ones are ignored and kept (another build may know them).
 
 The bay: the PC's own (pc/custom_menus.py: programs, folders, systems) and, new, on the handheld and Android (folders, systems:
@@ -21,9 +21,70 @@ _bay: dict = {}
 
 
 def shown(cfg) -> set:
-    """The systems the user added (a config.json somebody edited may hold anything)."""
+    """The systems the user added (a config.json somebody edited may hold anything); none while Systems without games is Hidden (the list is
+    kept: The ones I added brings them back)."""
     got = getattr(cfg, "shown_systems", None)
-    return {s for s in got if isinstance(s, str)} if isinstance(got, (list, tuple)) else set()
+    if getattr(cfg, "empty_systems", "") == "hidden" or not isinstance(got, (list, tuple)):
+        return set()
+    return {s for s in got if isinstance(s, str)}
+
+
+# -- Shelves > Systems without games (owner's pick A, 2026-11-30, inner-menus review item 16): one row for what were three (Add a system,
+#    Show empty systems, Demo games; with Show empty systems on, Add a system went away without a word) -------------------------------------
+MODE_TITLE = "Systems without games"
+MODES = (("hidden", "Hidden"), ("added", "The ones I added"), ("all", "All"), ("demo", "All, with demo games"))
+MODE_HELP = ("Hidden: only systems with games. The ones I added: Y adds one. All: every system, with 0 games.", " Demo games: 3 made-up games on each.")
+
+
+def _demos(app) -> bool:
+    """Demo games are the PC's only (pc/demo_games.allowed); the handheld never imports the PC package."""
+    return getattr(app, "build", "") == "pc"
+
+
+def modes(app) -> list:
+    return list(MODES) if _demos(app) else list(MODES[:3])
+
+
+def mode(app) -> str:
+    """What the row says, from cfg.empty_systems, else from the older settings (Show empty systems, Demo games, the added list)."""
+    cfg = app.cfg
+    if _demos(app) and cfg.demo_games is True:
+        return "demo"
+    got = getattr(cfg, "empty_systems", "")
+    if got in ("hidden", "added", "all"):
+        return got
+    if cfg.show_empty_systems:
+        return "all"
+    return "added" if shown(cfg) else "hidden"
+
+
+def set_mode(app, value: str) -> None:
+    """The row's choice, written to every setting it stands for (the older ones go on meaning the same)."""
+    from .config import save_setting
+    if value not in dict(modes(app)):
+        return
+    save_setting(app.cfg, "empty_systems", value)
+    save_setting(app.cfg, "show_empty_systems", value in ("all", "demo"))
+    if _demos(app) and (value == "demo" or app.cfg.demo_games is True):
+        from .pc import demo_games
+        demo_games.set_on(app, value == "demo")               # (builds the shelves)
+    else:
+        app.build_shelves()
+
+
+def mode_row(app):
+    """Shelves' row: Left / Right choose; Y adds one (the Add a system page)."""
+    from .menus import Item
+
+    def add_one():
+        if mode(app) in ("all", "demo"):
+            app.notify("Every system shows already", 3)
+        elif not candidates(app):
+            app.notify("Every system has games", 3)
+        else:
+            app.open_submenu(page(app))
+    return Item(MODE_TITLE, "choice", options=modes(app), get=lambda: mode(app), set=lambda v: set_mode(app, v), alt=add_one, alt_words="Add one",
+                help=MODE_HELP[0] + (MODE_HELP[1] if _demos(app) else ""))
 
 
 HIDE_HELP = "Takes it off the Systems page. Its games stay in All Games, Favorites, folders and search. Back: Games & Library > Shelves."
@@ -135,6 +196,8 @@ def set_shown(app, sid: str, on: bool) -> None:
     from .config import save_setting
     got = app.cfg.shown_systems
     ids = [s for s in got if isinstance(s, str) and s != sid] if isinstance(got, (list, tuple)) else []
+    if on and getattr(app.cfg, "empty_systems", "") == "hidden":
+        save_setting(app.cfg, "empty_systems", "added")      # one added while they were Hidden: The ones I added
     save_setting(app.cfg, "shown_systems", ids + [sid] if on else ids)
     app.build_shelves()
 

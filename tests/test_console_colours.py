@@ -596,6 +596,13 @@ class MenuTests(unittest.TestCase):
         for i in page.items:
             sub = i.action()
             self.assertLessEqual(len(sub.items), 7)
+            if i.label == menus.NEWER:              # the "Newer" groups, folded into one row (owner's pick A, 2026-11-30)
+                self.assertEqual([j.label for j in sub.items], [n for n, _ in menus.NEWER_GROUPS])
+                for j in sub.items:
+                    inner = j.action()
+                    self.assertLessEqual(len(inner.items), 7)
+                    names.update({k.label: k for k in inner.items})
+                continue
             names.update({j.label: j for j in sub.items})
         for s in ("GameCube", "Wii", "PlayStation 2", "Xbox", "Nintendo 64"):
             self.assertIn(s, " ".join(names))

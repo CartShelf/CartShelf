@@ -55,7 +55,7 @@ class SelfTestRunTests(unittest.TestCase):
         text = self.report()
         self.assertEqual(code, 0, text)
         self.assertRegex(text.splitlines()[-1], r"^SELFTEST: \d+ passed, \d+ warnings, 0 failed$")
-        for name in ("Look > Cart pictures: 2 values", "Shelves > Show empty systems: 2 values", "Shelves > All Games shelf: 2 values",
+        for name in ("Look > Cart pictures: 2 values", "Shelves > Systems without games: 3 values", "Shelves > All Games shelf: 2 values",
                      "Advanced > Animations: 3 values", "Background > Background: 3 values", "Background > Glow: 2 values",
                      "Advanced > Show framerate: read only",
                      "Theme > Preset", "Cart colour > Finish", "Display & Sound > Night light: 3 values",

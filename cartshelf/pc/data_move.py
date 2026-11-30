@@ -29,7 +29,9 @@ from pathlib import Path
 
 from .. import safe_fs
 
-NOTE ="MOVED-TO-CartShelf.txt"
+NOTE = "MOVED-TO-CartShelf.txt"
+MARKER = ".moved-from-retroshelf"                  # in the new folder: it was moved, so it is never a new install (first_run.is_new)  # RENAME-STEP2
+SETTINGS = ("config.json", "state.json", "theme.json", "desk.json", "folders.json")   # (first_run's: what a used folder has)
 RENAMES = {"retroshelf.log": "cartshelf.log", "retroshelf.log.1": "cartshelf.log.1",  # RENAME-STEP2: the old names, as found
            "RetroShelf-report.zip": "CartShelf-report.zip"}  # RENAME-STEP2
 SKIP = ("roms", "retroshelf.lock")                 # not copied: the ROM folder stays (config.json points to it); a lock is a run's  # RENAME-STEP2
@@ -150,13 +152,17 @@ def move_once(old: Path, new: Path, skip=(), clock=time.time) -> str:
         _fix_json(part, old, new)
         if "roms" in skip:
             _keep_roms(part, old)
+        (part / MARKER).write_text(f"copied from {old}\n", encoding="utf-8")
+        if not any((old / name).exists() for name in SETTINGS):
+            LAST["warning"] = "the old folder had none of the settings files (config.json, theme.json ...): removed before the move?"
         os.rename(part, new)
     except Exception as exc:                       # noqa: BLE001 - nothing switched: the caller uses the old folder this time
         shutil.rmtree(part, ignore_errors=True)
         return f"failed: {exc}"
     try:
-        (old / NOTE).write_text(f"This folder was copied to {new} when CartShelf (the new name of RetroShelf) first started.\n"
-                                "CartShelf uses that folder now. This one was left as it was: it may be deleted.\n", encoding="utf-8")
+        (old / NOTE).write_text(f"What was in this folder was copied to {new} when CartShelf (the new name of RetroShelf) first started;\n"
+                                "the move changed nothing here except this note. CartShelf uses that folder now; this one may be deleted.\n",
+                                encoding="utf-8")
     except OSError:
         pass                                       # (a note that can't be written: the move stands)
     return "moved"
@@ -165,11 +171,14 @@ def move_once(old: Path, new: Path, skip=(), clock=time.time) -> str:
 def run(old_name: str = "RetroShelf", new_name: str = "CartShelf", skip=SKIP) -> Path:  # RENAME-STEP2: the old name
     """The PC's data folder, moved when needed: the folder this start should use (the old one when the move didn't happen)."""
     old, new = appdata() / old_name, appdata() / new_name
+    LAST.clear()
     LAST.update(result=move_once(old, new, skip), old=str(old), new=str(new))
     return old if LAST["result"] != "moved" and not new.exists() and old.is_dir() else new
 
 
 def log_last(log) -> None:
     """Once logging runs (main.py): what the move did, when it did anything."""
+    if LAST.get("warning"):
+        log.warning("data folder: %s", LAST["warning"])
     if LAST.get("result") and LAST["result"] != "nothing":
         log.info("data folder: %s (%s -> %s)", LAST["result"], LAST.get("old"), LAST.get("new"))

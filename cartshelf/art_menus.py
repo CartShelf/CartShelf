@@ -55,8 +55,7 @@ def art_items(app) -> list:
 def account_rows(app) -> list:
     """The picture sites' rows on Accounts, above Moonlight."""
     from .menus import submenu
-    return [submenu("ScreenScraper", lambda: screenscraper(app), "Your sign-in for cart labels and art."),
-            submenu("Scraper keys", lambda: scraper_keys(app), "ScreenScraper developer ID and password, TheGamesDB key.")]
+    return [submenu("ScreenScraper", lambda: screenscraper(app), "Your sign-in and the keys for cart labels and art.")]
 
 
 def sign_out_row(app):
@@ -71,27 +70,25 @@ def sign_out_row(app):
 
 
 def screenscraper(app):
+    """Everything the picture sites need on one page (owner's pick A, 2026-11-30): it was the sign-in here and the keys on "Scraper keys",
+    a row further down Accounts, and Test said "Add the developer ID and password first" without saying where. Test is the last, big
+    button, dim until the developer ID and password are in."""
     from .menus import Item, Menu
     return Menu("ScreenScraper", [
-        _acc_text(app, "ScreenScraper user", "ss_user", help_text="Free account at screenscraper.fr."),
-        _acc_text(app, "ScreenScraper password", "ss_password", True),
-        Item("Test ScreenScraper sign-in", action=app.test_signin),
-    ])
-
-
-def scraper_keys(app):
-    from .menus import Menu
-    return Menu("Scraper keys", [
+        _acc_text(app, "User", "ss_user", help_text="Free account at screenscraper.fr: more art a day. You can leave it empty."),
+        _acc_text(app, "Password", "ss_password", True, "Your screenscraper.fr password."),
         _acc_text(app, "Developer ID", "ss_devid", help_text="Required by ScreenScraper's API."),
-        _acc_text(app, "Developer password", "ss_devpassword", True),
-        _acc_text(app, "TheGamesDB key", "tgdb_key", True, "Used when ScreenScraper has no art."),
-    ])
+        _acc_text(app, "Developer password", "ss_devpassword", True, "Required by ScreenScraper's API."),
+        _acc_text(app, "TheGamesDB key", "tgdb_key", True, "Used when ScreenScraper has no art. You can leave it empty."),
+        Item("Test sign-in", action=app.test_signin, off=lambda: not app.accounts.ss_ready,
+             help="Checks the sign-in and the keys with ScreenScraper."),
+    ], form=True)
 
 
 def test_signin(app) -> None:
     from .scraper import Accounts, ScrapeError, ScreenScraper
     if not app.accounts.ss_ready:
-        app.notify("Add the developer ID and password first", 3)
+        app.notify("Add the developer ID and password above first", 3)
         return
     app.notify("Checking ScreenScraper...", 10)
     acc = Accounts(**{k: getattr(app.accounts, k) for k in Accounts.FIELDS})

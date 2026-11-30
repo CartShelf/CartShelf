@@ -39,7 +39,9 @@ DROP_AFTER = 60.0       # seconds paused until the drawn pictures are let go
 NEAR = 8
 NAME = "background.json"
 CLICKS = ("double", "one", "nothing")
-REFUSED = "Windows did not allow the background mode: a normal window"
+SHOW_INFO = "Show how to leave each time"     # the one row for the info page's setting, on both pages (2026-11-30)
+TITLE = "Desktop background"      # its page and row (owner's pick A, 2026-11-30: it was "Background mode", beside Theme's own "Background")
+REFUSED = "Windows did not allow the desktop background: a normal window"
 INPUT = (pygame.KEYDOWN, pygame.KEYUP, pygame.TEXTINPUT, pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP, pygame.MOUSEMOTION, pygame.MOUSEWHEEL,
          pygame.FINGERDOWN, pygame.FINGERUP, pygame.FINGERMOTION, pygame.JOYBUTTONDOWN, pygame.JOYBUTTONUP, pygame.JOYHATMOTION,
          pygame.JOYAXISMOTION, pygame.CONTROLLERBUTTONDOWN, pygame.CONTROLLERBUTTONUP, pygame.CONTROLLERAXISMOTION)
@@ -48,7 +50,7 @@ KEYS = (pygame.KEYDOWN, pygame.KEYUP, pygame.TEXTINPUT, pygame.JOYBUTTONDOWN, py
 KEYS_S, LIT_S = 6.0, 0.12
 PRESS = (pygame.KEYDOWN, pygame.JOYBUTTONDOWN, pygame.CONTROLLERBUTTONDOWN)
 TIP = "CartShelf (your background)"
-LEAVE, CLOSE, BACK, MENU = "Leave background mode", "Close CartShelf", "Put my windows back", "Menu"
+LEAVE, CLOSE, BACK, MENU = "Leave desktop background", "Close CartShelf", "Put my windows back", "Menu"
 
 
 class Saved:
@@ -788,7 +790,7 @@ def settings_menu(app):
             next_step(app)
     rows = [Item("CartShelf as your background", "toggle", get=is_on, set=put,
                  help="Behind your windows, until you leave it. Never starts with Windows by itself."),
-            Item("Show how to leave each time", "toggle", get=lambda: cfg.info,
+            Item(SHOW_INFO, "toggle", get=lambda: cfg.info,
                  set=lambda v: cfg.put(info=bool(v)), help="The page with the ways out, before it is turned on.")]
     mons = back._monitors()
     if len(mons) > 1 or cfg.display and find(mons, cfg.display) is None and mons:
@@ -807,7 +809,7 @@ def settings_menu(app):
                      options=[("double", "Double click minimises them"), ("one", "One click minimises them"), ("nothing", "Does nothing")],
                      get=lambda: cfg.click, set=lambda v: cfg.put(click=v),
                      help="Only windows on this display. CartShelf takes no other input while one is open."))
-    return Menu("Background mode", rows)
+    return Menu(TITLE, rows)
 
 
 LINES = (("Leave", "move the mouse to the top edge, or right click"), ("Always works", "the icon by the clock (F11 too, after a click on CartShelf)"),
@@ -822,8 +824,10 @@ def info_menu(app):
     cfg = app.back.saved
     menu = Menu("CartShelf as your background", [
         Item("Turn it on", action=lambda: next_step(app), help="CartShelf goes behind your windows. Nothing else on this PC is changed."),
-        Item("Never show this info again", "toggle", get=lambda: not cfg.info,
-             set=lambda v: cfg.put(info=not v)),
+        # the same words as the setting on its page, On = shown (owner's pick A, 2026-11-30, inner-menus review item 27): it said "Never show this
+        # info again", the same setting the other way round (Off here was On there)
+        Item(SHOW_INFO, "toggle", get=lambda: cfg.info, set=lambda v: cfg.put(info=bool(v)),
+             help=f"Off: this page isn't shown before it is turned on. Back on: Display & Sound > {TITLE} > {SHOW_INFO}."),
         Item("Cancel", action=lambda: to_settings(app))], sel=2)
     menu.low, menu.extra = background_look.LINES_LOW, lambda c, m: background_look.lines(c, LINES)
     return menu
@@ -831,7 +835,7 @@ def info_menu(app):
 
 def to_settings(app) -> None:
     menu = app.menu
-    while menu is not None and menu.title != "Background mode":
+    while menu is not None and menu.title != TITLE:
         menu = menu.parent
     app.menu = menu.load() if menu is not None else None
 

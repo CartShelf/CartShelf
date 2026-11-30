@@ -30,6 +30,7 @@ class FilterTests(unittest.TestCase):
             (roms / "nes" / n).write_bytes(b"x")
         self.data = Path(self.tmp.name) / "data"
         self.roms = roms
+        self._apps = []                     # every App made here: their picture threads end before the folder goes
         self.app = self.make()
         self.app.mode = "home"
         self.app.enter_shelf([s.id for s in self.app.shelves].index("nes"))
@@ -38,10 +39,13 @@ class FilterTests(unittest.TestCase):
         app = App(load_config(str(self.roms), str(self.data), dry_run=True, windowed=True, profile="rg34xx-sp"),
                   headless=True)
         app.cfg.animations = False
+        self._apps.append(app)
         return app
 
     def tearDown(self):
         menus.KIOSK[0] = None
+        for app in self._apps:              # (full suite 2026-11-30: a label thread still wrote data/cache while it was removed)
+            app.renderer.art.stop(10.0)
         pygame.quit()
         self.tmp.cleanup()
 

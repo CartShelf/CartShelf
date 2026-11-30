@@ -1,5 +1,6 @@
-"""Demo games (owner, 2026-11-24): made-up games on the systems the user has none for, to see the shelves. PC build only; asked at the first start, a
-switch in Games & Library > Shelves, off for everyone who was never asked (cfg.demo_games: None / True / False).
+"""Demo games (owner, 2026-11-24): made-up games on the systems the user has none for, to see the shelves. PC build only; asked at the first start,
+"All, with demo games" in Games & Library > Shelves > Systems without games (add_system.mode, 2026-11-30), off for everyone who was never asked
+(cfg.demo_games: None / True / False).
 
 They are no files and never in App.library: App.build_shelves asks `games` for a system whose library list is empty, and nothing else does. So the
 library cache, New Games, All Games, Favorites, Recently Played, folders, play stats, the screensaver, RetroAchievements, art downloads, the trash and
@@ -45,6 +46,19 @@ GAMES = {                                  # system -> (the label's shape, its t
     "pico8": ("pico8", NEW3),
     "gamegear": ("strip", NEW3),
     "segacd": ("disc", NEW3),
+    "fbneo": ("squat", NEW3),       # the board's label is a little wider than tall
+    "mame": ("squat", NEW3),
+    "neogeo": ("squat", NEW3),
+    "atari2600": ("strip", NEW3),
+    "atari7800": ("strip", NEW3),
+    "saturn": ("disc", NEW3),
+    "sega32x": ("squat", NEW3),
+    "ngpc": ("squat", NEW3),
+    "scummvm": ("strip", NEW3),
+    "dos": ("strip", NEW3),
+    "lynx": ("hucard", NEW3),
+    "wswanc": ("squat", NEW3),
+    "virtualboy": ("squat", NEW3),
     "ps2": ("disc", NEW3),
     "gc": ("disc", NEW3),
     "wii": ("disc", NEW3),
@@ -131,7 +145,7 @@ def set_on(app, value: bool) -> None:
 
 
 def switch(app) -> list:
-    """Games & Library > Shelves."""
+    """A demo game's This game (Games & Library > Shelves has it as "All, with demo games": add_system.mode_row)."""
     from ..menus import Item
     if not allowed(app):
         return []
@@ -150,7 +164,7 @@ def ask(app, then=None):
         app.menu = after
     return Menu("Show demo games?", [
         Item("Yes, on systems without games", action=lambda: answer(True), help=WORDS),
-        Item("No", action=lambda: answer(False), help="Later: START > Games & Library > Shelves > Demo games.")], parent=after)      # B: no answer, on to that page
+        Item("No", action=lambda: answer(False), help="Later: START > Games & Library > Shelves > Systems without games.")], parent=after)      # B: no answer, on to that page
 
 
 def marker():

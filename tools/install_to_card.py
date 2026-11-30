@@ -75,7 +75,8 @@ if keys:  # Knulli uses this file instead of its own key shortcuts (S50triggerha
     if keyconf.exists() and not any(w in keyconf.read_text(encoding="utf-8", errors="ignore") for w in ("CartShelf", "RetroShelf")):  # OLD-NAME: files from before the rename (2026-11-28) say RetroShelf
         sys.exit(f"{keyconf} already exists and isn't CartShelf's: not replacing it. Merge by hand.")
     plan.append((project / "device" / "knulli" / "multimedia_keys.conf", keyconf))
-    plan.append((project / "device" / "knulli" / "volume-key.sh", data / "volume-key.sh"))
+    for script in ("volume-key.sh", "game-exit-key.sh"):   # (cartshelf/device.py KEY_SCRIPTS)
+        plan.append((project / "device" / "knulli" / script, data / script))
 
 # never overwrite something that isn't ours (CartShelf's folder and launcher are)
 ours = (str(data), str(ports / "CartShelf.sh"), str(ports / "CartShelf Diagnostics.sh"), str(custom),

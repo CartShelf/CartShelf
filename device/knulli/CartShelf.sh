@@ -60,4 +60,6 @@ if [ -f "$DATA/console.log" ] && [ "$(wc -c < "$DATA/console.log")" -gt 1048576 
 fi
 
 cd "$APP" || exit 1
+# through the start loop when it is there: it runs a game CartShelf handed over and starts CartShelf again (handoff.py)
+[ -f "$APP/device/knulli/cartshelf-loop.sh" ] && exec /bin/bash "$APP/device/knulli/cartshelf-loop.sh" "$APP" "$DATA" >> "$DATA/console.log" 2>&1
 exec python3 main.py >> "$DATA/console.log" 2>&1

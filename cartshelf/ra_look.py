@@ -226,7 +226,7 @@ def account_panel(c, rect: pygame.Rect, info: dict) -> None:
     dot = {"ok": GREEN, "error": RED, "checking": GOLD}.get(state, DIM)
     pygame.draw.rect(c, PANEL, rect, border_radius=Px(10))
     x, y = rect.x + Px(16), rect.y + Px(14)
-    first = info.get("message") or {"untested": "Not tested yet: choose Test sign-in",
+    first = info.get("message") or {"untested": f"Not tested yet: choose {info.get('test') or 'Test sign-in'}",
                                     "checking": "Checking..."}.get(state, "")
     f = font(Px(16))
     from .art import ellipsize

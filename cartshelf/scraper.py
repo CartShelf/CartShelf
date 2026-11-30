@@ -84,6 +84,12 @@ LIBRETRO_SYSTEMS = {
     "pcengine": "NEC - PC Engine - TurboGrafx 16", "pcenginecd": "NEC - PC Engine CD - TurboGrafx-CD",
     "dreamcast": "Sega - Dreamcast", "psp": "Sony - PlayStation Portable", "c64": "Commodore - 64",
     "gamegear": "Sega - Game Gear", "segacd": "Sega - Mega-CD - Sega CD",   # group 1 (checked, 2026-11-22)
+    "fbneo": "FBNeo - Arcade Games", "mame": "MAME", "neogeo": "SNK - Neo Geo",   # group 2 (sets checked on libretro's GitHub, 2026-11-30)
+    "atari2600": "Atari - 2600", "atari7800": "Atari - 7800",   # group 2 (checked on libretro's GitHub, 2026-11-30)
+    "saturn": "Sega - Saturn", "sega32x": "Sega - 32X",   # group 2 (checked on libretro's GitHub, 2026-11-30)
+    "ngpc": "SNK - Neo Geo Pocket Color",   # group 2 (checked on libretro's GitHub, 2026-11-30)
+    "scummvm": "ScummVM", "dos": "DOS", "lynx": "Atari - Lynx", "wswanc": "Bandai - WonderSwan Color",
+    "virtualboy": "Nintendo - Virtual Boy",   # group 4 (checked on libretro's GitHub, 2026-11-30)
     # PC build's newer consoles (2026-11-22; sets checked to exist on libretro's GitHub; none for Switch)
     "ps2": "Sony - PlayStation 2", "gc": "Nintendo - GameCube", "wii": "Nintendo - Wii",
     "wiiu": "Nintendo - Wii U", "ps3": "Sony - PlayStation 3", "xbox": "Microsoft - Xbox",
@@ -102,7 +108,7 @@ MEDIA_ORDER = {
 }
 DEFAULT_MEDIA_ORDER = ("support-texture", "box-2D", "support-2D")
 REGION_ORDER = ("us", "wor", "eu", "ss", "uk", "jp")
-DISC_SYSTEMS = {"psx", "pcenginecd", "segacd", "dreamcast", "psp", "ps2", "gc", "wii", "wiiu", "ps3", "xbox"}
+DISC_SYSTEMS = {"psx", "pcenginecd", "segacd", "saturn", "dreamcast", "psp", "ps2", "gc", "wii", "wiiu", "ps3", "xbox"}
 
 
 class ScrapeError(Exception):

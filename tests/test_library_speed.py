@@ -10,7 +10,11 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from cartshelf import library  # noqa: E402
+from cartshelf import library, systems  # noqa: E402
+
+# os calls a scan may make besides one look per system folder name: the old cap of 60 less the 26 folder names
+# scanned when it was set (3e057e0)
+FIXED_ALLOWANCE = 60 - 26
 
 
 class ScanCallsTests(unittest.TestCase):
@@ -53,8 +57,15 @@ class ScanCallsTests(unittest.TestCase):
     def test_calls_do_not_grow_with_the_number_of_games(self):
         lib, calls = self.scan_counting()
         self.assertEqual(len(lib["nes"]), 60)
-        # was ~13 per game (~780 here); now a fixed number of folder listings
-        self.assertLess(calls, 60, calls)
+        # was ~13 per game (~780 here); now a fixed number of folder listings: exactly one look per system folder name
+        # (systems grow: 2026-11-30) + the fixed allowance the cap of 60 gave when 26 folder names were scanned (34).
+        folders = sum(1 + len(s.folders) for s in systems.SYSTEMS)
+        self.assertLess(calls, folders + FIXED_ALLOWANCE, (calls, folders))
+        for i in range(5, 60):
+            (self.roms / "nes" / f"Game {i}.nes").unlink()
+        small, few = self.scan_counting()
+        self.assertEqual(len(small["nes"]), 5)
+        self.assertLess(calls - few, 5, (calls, few))          # 55 more games: (almost) no more calls
 
     def test_pictures_are_still_found(self):
         lib, _ = self.scan_counting()

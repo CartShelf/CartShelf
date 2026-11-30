@@ -23,7 +23,7 @@ import math
 
 import pygame
 
-from . import badges, logo, pointer, poster, poster_look, scale
+from . import badges, logo, own_stickers, pointer, poster, poster_look, scale
 from . import menu_look as ml
 from .art import text
 from .scale import px as P
@@ -80,7 +80,8 @@ def warm(placements=()) -> None:
         if poster.is_poster(p.sticker):         # (its picture is opened when it's first drawn)
             continue
         s = placed(p.sticker, getattr(p, "angle", 0), getattr(p, "peel", False), getattr(p, "size", 1.0))
-        _shadow(s)
+        if s is not None:
+            _shadow(s)
 
 
 def _calm(rgb):
@@ -93,8 +94,43 @@ def _rows(name):
     return EXTRA.get(name) or badges.ICONS.get(name) or badges.ICONS["star"]
 
 
-def sticker(name: str, peel: bool = False) -> pygame.Surface:
-    """One sticker, unrotated, with its die-cut border (and folded corner when peeled)."""
+def _bordered(art: pygame.Surface, peel: bool) -> pygame.Surface:
+    """`art` with the die-cut border round what shows (and the folded corner when peeled)."""
+    sil = pygame.mask.from_surface(art).to_surface(setcolor=BORDER, unsetcolor=(0, 0, 0, 0))
+    b = P(BORDER_W)
+    s = pygame.Surface((art.get_width() + 2 * b, art.get_height() + 2 * b), pygame.SRCALPHA)
+    for a in range(0, 360, 15):
+        s.blit(sil, (b + round(b * math.cos(math.radians(a))), b + round(b * math.sin(math.radians(a)))))
+    s.blit(art, (b, b))
+    return _fold(s) if peel else s
+
+
+def art_side() -> int:
+    """A built-in sticker's art size (before its border): an own sticker's longest side is fitted to it."""
+    n = len(_rows(STICKERS[0]))
+    return n * max(2, P(SIZE) // n)
+
+
+def _own(name: str):
+    """(a key part, the picture) of an own sticker; (None, None) when its file is gone or unreadable: skipped quietly."""
+    pic = own_stickers.picture(name)
+    return (None, None) if pic is None else (id(pic), pic)
+
+
+def sticker(name: str, peel: bool = False) -> pygame.Surface | None:
+    """One sticker, unrotated, with its die-cut border (and folded corner when peeled). An own sticker (own_stickers.py): its picture
+    fitted to a built-in's size with the same border, made once; None when its file is gone."""
+    if own_stickers.is_own(name):
+        tag, pic = _own(name)
+        if pic is None:
+            return None
+
+        def made():
+            w, h = pic.get_size()
+            k = art_side() / max(w, h)
+            return _bordered(pygame.transform.smoothscale(pic, (max(1, round(w * k)), max(1, round(h * k)))), peel)
+        return _keep(("sticker", name, tag, bool(peel), scale.S), made)
+
     def make():
         rows = _rows(name)
         n = len(rows)
@@ -107,14 +143,13 @@ def sticker(name: str, peel: bool = False) -> pygame.Surface:
                     continue
                 col = DARK.get(ch) or badges.FIXED.get(ch) or base
                 pygame.draw.rect(art, _calm(col), (i * px, j * px, px, px))
-        sil = pygame.mask.from_surface(art).to_surface(setcolor=BORDER, unsetcolor=(0, 0, 0, 0))
-        b = P(BORDER_W)
-        s = pygame.Surface((art.get_width() + 2 * b, art.get_height() + 2 * b), pygame.SRCALPHA)
-        for a in range(0, 360, 15):
-            s.blit(sil, (b + round(b * math.cos(math.radians(a))), b + round(b * math.sin(math.radians(a)))))
-        s.blit(art, (b, b))
-        return _fold(s) if peel else s
+        return _bordered(art, peel)
     return _keep(("sticker", name, bool(peel), scale.S), make)
+
+
+def title(name: str) -> str:
+    """What the editor's header calls a sticker."""
+    return own_stickers.title(name) if own_stickers.is_own(name) else NAMES.get(name, "sticker")
 
 
 def _fold(s: pygame.Surface) -> pygame.Surface:
@@ -142,20 +177,27 @@ def _fold(s: pygame.Surface) -> pygame.Surface:
 _sized: dict = {}           # stickers at another size, and their shadows: a pinch makes many, so the others' cache never fills with them
 
 
-def placed(name: str, angle: float, peel: bool, size: float = 1.0) -> pygame.Surface:
-    """A sticker turned to its angle (cached per 15 degree step, and per size step); a poster as it is now."""
+def placed(name: str, angle: float, peel: bool, size: float = 1.0) -> pygame.Surface | None:
+    """A sticker turned to its angle (cached per 15 degree step, and per size step); a poster as it is now. None: an own sticker whose
+    file is gone (nothing is drawn)."""
     if poster.is_poster(name):
         return poster_look.placed(name, angle, size)
+    tag = None
+    if own_stickers.is_own(name):
+        tag = _own(name)[0]
+        if tag is None:
+            return None
     step = int(round(angle / 15.0)) * 15 % 360
     if size != 1.0:
-        key = (name, step, bool(peel), scale.S, size)
+        key = (name, tag, step, bool(peel), scale.S, size)
         if key not in _sized:
             if len(_sized) >= 40:
                 _sized.clear()
             s = pygame.transform.rotozoom(sticker(name, peel), -step, size)
             _sized[key] = (s, _dark(s))
         return _sized[key][0]
-    return _keep(("placed", name, step, bool(peel), scale.S), lambda: pygame.transform.rotozoom(sticker(name, peel), -step, 1.0))
+    key = ("placed", name, step, bool(peel), scale.S) if tag is None else ("placed", name, tag, step, bool(peel), scale.S)
+    return _keep(key, lambda: pygame.transform.rotozoom(sticker(name, peel), -step, 1.0))
 
 
 def _dark(surf):
@@ -173,6 +215,8 @@ def draw_one(c, name, x, y, angle=0.0, peel=False, size=1.0) -> pygame.Surface:
     if poster.is_poster(name):                   # flat on the wall or desk: no shadow
         return poster_look.draw_one(c, name, x, y, angle, size)
     s = placed(name, angle, peel, size)
+    if s is None:                                # an own sticker whose file is gone: skipped quietly
+        return None
     at = (int(x) - s.get_width() // 2, int(y) - s.get_height() // 2)
     c.blit(_shadow(s), (at[0] + P(2), at[1] + P(2)))
     c.blit(s, at)
@@ -245,28 +289,53 @@ def _poster_tile() -> pygame.Surface:
     return s
 
 
+SHEET_SHOWN = 7         # the sheet shows this many tiles round the chosen one (more come with the user's own stickers, 2026-11-28)
+
+
+def _tile(name: str):
+    """A sheet tile's picture: the sticker in a 52-unit square (an own one keeps its shape), or the Poster tile; None: a gone own sticker."""
+    if own_stickers.is_own(name):
+        tag = _own(name)[0]
+        flat = sticker(name)
+        if flat is None:
+            return None
+
+        def fit():
+            w, h = flat.get_size()
+            k = P(52) / max(w, h)
+            return pygame.transform.smoothscale(flat, (max(1, round(w * k)), max(1, round(h * k))))
+        return _keep(("tile", name, tag, scale.S), fit)
+    if name not in STICKERS:
+        return _keep(("tile", "poster", scale.S), _poster_tile)
+    return _keep(("tile", name, scale.S), lambda n=name: pygame.transform.smoothscale(sticker(n), (P(52), P(52))))
+
+
 def _sheet(c, chosen: int, used, items=None) -> None:
-    """The sticker sheet along the bottom: five tiles (and the Poster tile); a sticker already on the desk is dimmed."""
+    """The sticker sheet along the bottom: the five tiles, the user's own stickers, the Poster tile; a sticker already on the desk is
+    dimmed. Past SHEET_SHOWN tiles, a window of them round the chosen one (as the poster picker)."""
     items = list(items or STICKERS)
     tile, gap = P(76), P(8)
-    w, h = len(items) * (tile + gap) + gap, tile + 2 * gap
+    shown = min(SHEET_SHOWN, len(items))
+    first = max(0, min(len(items) - shown, chosen - shown // 2))
+    w, h = shown * (tile + gap) + gap, tile + 2 * gap
     panel = pygame.Surface((w, h), pygame.SRCALPHA)
     pygame.draw.rect(panel, (18, 19, 26, 230), panel.get_rect(), border_radius=P(14))
-    for i, name in enumerate(items):
-        r = pygame.Rect(gap + i * (tile + gap), gap, tile, tile)
+    for k in range(shown):
+        i = first + k
+        name = items[i]
+        r = pygame.Rect(gap + k * (tile + gap), gap, tile, tile)
         pygame.draw.rect(panel, ml.CREAM if i == chosen else ml.TILE, r, border_radius=P(12))
-        if name not in STICKERS:
-            pic = _keep(("tile", "poster", scale.S), _poster_tile)
-        else:
-            pic = _keep(("tile", name, scale.S), lambda n=name: pygame.transform.smoothscale(sticker(n), (P(52), P(52))))
+        pic = _tile(name)
+        if pic is None:
+            continue
         if name in used:
             pic = pic.copy()
             pic.set_alpha(90)
         panel.blit(pic, (r.centerx - pic.get_width() // 2, r.centery - pic.get_height() // 2))
     at = ((c.get_width() - w) // 2, c.get_height() - h - P(44))
     c.blit(panel, at)
-    for i in range(len(items)):                        # mouse / touch (pointer.py): a click = choose, again = pick up
-        pointer.hit((at[0] + gap + i * (tile + gap), at[1] + gap, tile, tile), "pick", (i, chosen, len(items)))
+    for k in range(shown):                             # mouse / touch (pointer.py): a click = choose, again = pick up
+        pointer.hit((at[0] + gap + k * (tile + gap), at[1] + gap, tile, tile), "pick", (first + k, chosen, len(items)))
 
 
 PICK_SHOWN = 7          # the poster picker shows this many tiles round the chosen one
@@ -324,6 +393,8 @@ def draw_editor(c, state, desk: pygame.Surface | None = None) -> None:
         lift = (i == sel and held)
         x, y = _at(c, p, P(4) if lift else 0)  # a held sticker lifts a little off the desk
         s = draw_one(c, p.sticker, x, y, getattr(p, "angle", 0), getattr(p, "peel", False), getattr(p, "size", 1.0))
+        if s is None:                          # an own sticker whose file is gone: nothing there to see or click
+            continue
         pointer.hit((x - s.get_width() // 2, y - s.get_height() // 2, s.get_width(), s.get_height()), "sticker", i)
         if i == sel:
             _ring(c, int(x), int(y), max(s.get_width(), s.get_height()) // 2 + P(8), held)
@@ -338,14 +409,16 @@ def draw_editor(c, state, desk: pygame.Surface | None = None) -> None:
             name = picks[min(int(getattr(state, "pick_sel", 0)), len(picks) - 1)]
             line = "Rotating: changes on its own, slowly" if poster.is_rotating(name) else poster_name(name)
         elif sheet:
-            line = "Poster: a game's art, or rotating" if items[int(getattr(state, "sheet_sel", 0)) % len(items)] not in STICKERS \
-                else "Choose a sticker"
+            on = items[int(getattr(state, "sheet_sel", 0)) % len(items)]
+            line = own_stickers.title(on) if own_stickers.is_own(on) else \
+                "Poster: a game's art, or rotating" if on not in STICKERS else "Choose a sticker"
         elif sel is not None and sel < len(placements) and poster.is_poster(placements[sel].sticker):
             name = poster_name(placements[sel].sticker)
             line = f"Moving: {name}" if held else name
         elif sel is not None and sel < len(placements):
-            name = NAMES.get(placements[sel].sticker, "sticker")
-            line = f"Moving the {name.lower()}" if held else f"{name} selected"
+            name = title(placements[sel].sticker)
+            own = own_stickers.is_own(placements[sel].sticker)    # (an own sticker's name keeps its capitals: "Moving Gumbo")
+            line = (f"Moving {name}" if own else f"Moving the {name.lower()}") if held else f"{name} selected"
         else:
             line = "Decorate your desk"
     # fade the header while the selected sticker is under it, so it's never hidden

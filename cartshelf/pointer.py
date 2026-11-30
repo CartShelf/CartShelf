@@ -373,7 +373,9 @@ class Pointer:
             app.on_action("start")
             return
         if source == "mouse" and button in (6, 8):      # X1, the "back" side button (pygame 2: 6; some: 8)
-            app.on_action("b")
+            # on the on-screen keyboard it closes it without saving, like the right click (owner's pick A, 2026-11-30): "back" never
+            # means a letter, and B there deletes one
+            app.on_action("select" if getattr(app, "entry", None) is not None else "b")
             return
         if source == "mouse" and button != 1:
             return
@@ -748,8 +750,8 @@ class Pointer:
 
     def _wheel(self, app, ev):
         step = ev.y if ev.y else -ev.x
-        if not step:
-            return
+        if not step or getattr(app, "entry", None) is not None:
+            return                    # the on-screen keyboard: the wheel moved the chosen key (owner's pick A, 2026-11-30: nothing)
         if getattr(app, "switcher", None) is not None:
             app.switcher.wheel(step)
             self._switcher_settle(app)

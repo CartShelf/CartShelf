@@ -76,11 +76,14 @@ class Keys(unittest.TestCase):
         bin_.mkdir()
         (bin_ / "brightness").write_bytes(FAKE.encode())
         os.chmod(bin_ / "brightness", 0o755)
+        (bin_ / "volume-button-release").write_bytes(b'#!/bin/sh\nrm -f "$CARTSHELF_HELD"\n')        # Knulli's let-go: its held file goes
         self.light = self.dir / "light"
         self.held = self.dir / "held"
         self.env = dict(os.environ, PATH=str(bin_) + os.pathsep + os.environ.get("PATH", ""), LIGHT_FILE=str(self.light),
                         CARTSHELF_BRI_MARK=str(self.dir / "mark"), CARTSHELF_HELD=str(self.held),
-                        CARTSHELF_BRI_LOOP=str(self.dir / "loop"), CARTSHELF_BRI_FIRST="0.3", CARTSHELF_BRI_EVERY="0.05")
+                        CARTSHELF_BRI_LOOP=str(self.dir / "loop"), CARTSHELF_BRI_FIRST="0.3", CARTSHELF_BRI_EVERY="0.05",
+                        CARTSHELF_BRI_OLD_MARK=str(self.dir / "old-mark"), CARTSHELF_KEY_DOWN=str(self.dir / "down"),
+                        CARTSHELF_KEY_UP=str(self.dir / "up"), CARTSHELF_VOLUME_BUTTON_RELEASE=str(bin_ / "volume-button-release"))
 
     def press(self, key, raw, until=None):
         self.light.write_text(f"{raw}\n")
@@ -95,8 +98,7 @@ class Keys(unittest.TestCase):
             time.sleep(0.6)                                         # still held at the top: nothing more may be asked
         else:
             time.sleep(0.15)
-        if self.held.exists():
-            self.held.unlink()                                      # let go (Knulli's volume-button-release)
+        subprocess.run([SH, str(SCRIPT), "release"], env=self.env, timeout=10)   # let go: the release rule (2026-11-28)
         p.wait(10)
         return int(self.light.read_text().split()[0]), (log.read_text().split() if log.exists() else [])
 
@@ -116,6 +118,15 @@ class Keys(unittest.TestCase):
         self.assertEqual(asked, [str(device.light_raw(p)) for p in range(55, 101, 5)])
         self.assertNotIn("255", asked)
         self.assertNotIn("200", asked)
+
+    def test_a_tap_whose_release_ran_first_is_one_step(self):
+        """2026-11-28: triggerhappy may run the release handler before the press's own; the press then sees the key already up."""
+        self.light.write_text("127\n")
+        subprocess.run([SH, str(SCRIPT), "release"], env=self.env, timeout=10)
+        subprocess.Popen([SH, str(SCRIPT), "briup"], env=self.env).wait(10)
+        time.sleep(0.6)
+        self.assertEqual(self.light.read_text().split()[0], str(device.light_raw(55)))   # 50 % -> 55 %, once
+        self.assertFalse(self.held.exists())                                              # its own held file: gone
 
     def test_the_line_ends_lf(self):
         self.assertNotIn(b"\r", SCRIPT.read_bytes())

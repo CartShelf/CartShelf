@@ -13,6 +13,19 @@ import sys
 # (125%, 150%...) from stretching the window again and blurring it.
 os.environ.setdefault("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2")
 
+
+def skip_pkg_resources(device_roms="/userdata/roms") -> bool:
+    """The handheld (a Knulli card): pygame's pkgdata imports pkg_resources only to find its own files inside a zipped package, and
+    falls back to a plain file path without it (pygame 2.5.2 on the SP, read 2026-11-29). That import was 1.4 s of the 3.9 s that
+    importing CartShelf took on the SP: blocked before pygame is imported. Nothing in CartShelf uses pkg_resources."""
+    if not os.path.isdir(device_roms) or "pkg_resources" in sys.modules:
+        return False
+    sys.modules["pkg_resources"] = None     # "import pkg_resources" now raises ImportError
+    return True
+
+
+skip_pkg_resources()
+
 from cartshelf.config import load_config
 
 
@@ -75,9 +88,11 @@ def main() -> int:
         logging.warning("CartShelf is already running: this copy exits")
         return 0
 
+    code = [0]
+
     def start():
         from cartshelf.app import App
-        App(cfg).run()
+        code[0] = App(cfg).run() or 0   # cartshelf.handoff.EXIT: a game handed to the start loop (device/knulli/cartshelf-loop.sh)
     from cartshelf.profiles import PROFILES
     if getattr(PROFILES.get(cfg.profile), "build", "") == "pc":
         from cartshelf import ffmpeg_get
@@ -92,7 +107,7 @@ def main() -> int:
         crash_log.run(cfg.data_dir, start)
     else:
         start()
-    return 0
+    return code[0]
 
 
 def single_instance(path):

@@ -115,6 +115,20 @@ class PageTests(Base):
         self.assertEqual(moonlight.load(self.dir)["host"], "")
         self.assertTrue(any("isn't an address" in n for n in self.app.notes))
 
+    def test_pair_and_test_dim_until_the_address_is_in(self):
+        # owner's pick A, 2026-11-30 (review-moonlight-steps-before-after.png): they looked ready and only said what was missing when pressed
+        from cartshelf.menus import choosable
+        menu = mm.page(self.app).load()
+        pair, test = self.item(menu, "Pair with PC"), self.item(menu, "Test connection")
+        self.assertEqual([choosable(i) for i in menu.items], [True, False, False, True, True, True])   # quality, bitrate: any time
+        self.set_host(menu, "x; reboot")                                     # refused: still dim
+        self.assertFalse(choosable(pair))
+        self.set_host(menu, "192.168.1.50")
+        self.assertTrue(choosable(pair) and choosable(test))
+        self.assertTrue(choosable(self.item(mm.page(self.app).load(), "Pair with PC")))   # and when the page opens again
+        mm._remove(self.app, menu)                                           # Remove Moonlight: the address is gone, dim again
+        self.assertFalse(choosable(pair))
+
     def test_pair_and_test_need_a_host_and_pairing(self):
         menu = mm.page(self.app)
         self.item(menu, "Pair with PC").action()

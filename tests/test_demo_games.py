@@ -25,6 +25,9 @@ class Base(unittest.TestCase):
     ON = True
 
     def setUp(self):
+        from cartshelf import safe_fs                         # a save another test made fail on purpose would show "Couldn't save that change"
+        safe_fs.TELL[0] = False                               # over these toasts at this App's first update (full suites, 2026-11-30)
+        safe_fs._failing.clear()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         from cartshelf.pc import scan_report
@@ -333,14 +336,16 @@ class Switch(Base):
         self.assertEqual([i for i in self.ids() if i in dg.GAMES], ["gba"])
 
     def test_the_row_switches_and_is_kept(self):
-        row = next(i for i in menus._demo_row(self.app))
+        from cartshelf import add_system
+        row = add_system.mode_row(self.app)                     # Shelves > Systems without games (owner's pick A, 2026-11-30)
         row.load()
-        self.assertIs(row.value, False)
-        row.change(True)
+        self.assertEqual(row.value, "hidden")
+        row.change("demo")
         self.assertTrue(dg.is_demo(self.shelf("nes").games[0]))
         self.assertIs(json.loads((self.data / "config.json").read_text(encoding="utf-8"))["demo_games"], True)
-        row.change(False)
+        row.change("hidden")
         self.assertNotIn("nes", self.ids())
+        self.assertIs(self.app.cfg.demo_games, False)
 
     def test_the_question_then_the_rom_folder(self):
         with mock.patch.object(rom_setup, "search", return_value=[]):
@@ -382,7 +387,8 @@ class Handheld(Base):
         with mock.patch.dict(sys.modules, {"cartshelf.pc": None, "cartshelf.pc.demo_games": None}):        # (these builds have no cartshelf/pc)
             self.app.rescan()
             self.assertFalse([g for s in self.app.shelves for g in s.games if getattr(g, "demo", False)])
-            self.assertEqual(menus._demo_row(self.app), [])
+            from cartshelf import add_system
+            self.assertEqual([k for k, _ in add_system.modes(self.app)], ["hidden", "added", "all"])    # no demo games choice
             self.assertEqual(self.app.renderer._demo_words(self.app), "")
             self.app.render()
         self.assertIsNone(dg.ask(self.app))

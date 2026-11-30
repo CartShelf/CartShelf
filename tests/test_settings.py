@@ -238,7 +238,8 @@ class KeyConfTests(unittest.TestCase):
         conf = (knulli / "multimedia_keys.conf").read_text()
         rules = [l for l in conf.splitlines() if l and not l.startswith("#")]
         routed = [l for l in rules if "volume-key.sh" in l]
-        self.assertEqual(len(routed), 4)
+        self.assertEqual(len(routed), 8)                     # the four presses and their four releases (2026-11-28)
+        self.assertEqual(len([l for l in routed if "volume-key.sh release" in l]), 4)
         for l in routed:   # each falls back to Knulli's own script if CartShelf is gone
             self.assertIn("else exec /usr/bin/volume-button", l)
         self.assertIn("KEY_POWER 1                  /usr/bin/power-button", conf)

@@ -169,6 +169,11 @@ class App:
     def __init__(self, cfg: Config, headless: bool = False):
         self.cfg = cfg
         safe_fs.only_for(cfg.data_dir, getattr(cfg, "secrets_dir", None))
+        from . import handoff
+        self._after = handoff.after_game(cfg)   # started again by the start loop after a game (handoff.py): its record, else None
+        self.exit_code = 0                      # handoff.EXIT: ended to hand a game to the start loop
+        self._prep_at = None                    # after a game: when the art preparation begins (handoff.PREP_AFTER)
+        self._held = None                       # after a game: the picture it left, over the shelf until that is drawn (handoff.Hold)
         video.SCREEN = (cfg.width, cfg.height)   # "behind" video frames at the canvas size (PC: 852 wide)
         if not headless:   # a new install starts with the built-in look (owner's theme, 2026-11-22); headless
             from . import first_run   # runs (tests, previews, the self-test, diagnostics) keep the plain defaults
@@ -186,7 +191,7 @@ class App:
             from .pc import background
             self.back = background.start(self)
         self._open_display()
-        if not headless:
+        if not headless and not (self._after and handoff.show_frame(self, self._after)):   # after a game: the picture it left first
             self.splash()
         self._boot_step(0.05, "Controllers")
         self.input = Input(self.state.joy_map, pad_defaults=not on_device())
@@ -260,6 +265,8 @@ class App:
         self._select_at = None     # SELECT went down here (App.t): a tap = Favourite, held = Random
         self._spin = None          # Random's spin onto its pick (pick.py), while it runs
         desk.refresh(desk.path_for(cfg.data_dir))
+        from . import own_stickers
+        own_stickers.use(cfg.data_dir)                       # <data>/stickers: the user's own stickers (own_stickers.py)
         self.desk = desk.load(desk.path_for(cfg.data_dir))   # stickers on the desk (desk.py)
         self.desk_upright = desk.load_upright(desk.path_for(cfg.data_dir))   # ...and an upright phone's
         self.desk_editor = None    # Theme > Desk stickers, while it's open
@@ -370,6 +377,11 @@ class App:
             from . import trash_pages
             trash_pages.recover(self)
         self.rescan(initial=True)
+        if self._after:                         # back after a handed-over game: where the user was, its play time, the eject
+            try:
+                handoff.pick_up(self, self._after)
+            except Exception:  # noqa: BLE001 - the way back must never stop a start
+                log.exception("after the game: not picked up")
         for text in notices:
             self.notify(text, 6)
         if build == "pc" and not headless:   # first start: where are your games? (rom_setup.py, 2026-11-22;
@@ -399,7 +411,7 @@ class App:
         self.renderer.warm_up(self)
         self._boot_step(self.BOOT["Pictures"], "Ready")
         self.opening = None          # the start-up logo becoming the shelf (logo_shelf.py)
-        if not headless and motion.on(cfg, "logo"):
+        if not headless and motion.on(cfg, "logo") and not self._after:
             from . import logo_shelf
             try:
                 self.opening = logo_shelf.start(self)
@@ -411,7 +423,10 @@ class App:
             if build == "pc" and scale.ART != scale.OLD and self.renderer.art.cache_dir is not None:
                 from .pc import label_store
                 self.renderer.art.keeper = label_store.Keeper(self.renderer.art.cache_dir, art.base_h(), self.renderer.art.used_files)
-            self.renderer.art.start_prep(self._prep_order())
+            if self._after:                     # after a game: the shelf first, the preparation a little later
+                self._prep_at = time.monotonic() + handoff.PREP_AFTER
+            else:
+                self.renderer.art.start_prep(self._prep_order())
         self.perf = Perf(cfg.data_dir / "perf.log" if not headless else None)
         if not headless:
             self.perf.watch()            # names the cause of a stalled frame in perf.log (2026-11-22)
@@ -884,8 +899,16 @@ class App:
         """Interface > Cart pictures: redraw every cart with the new choice."""
         save_setting(self.cfg, "cart_art", value)
         art.use_cart_photos(value != "cartshelf")
+        art.set_cart_dirs(self.renderer.cart_dirs())        # (also forgets the blank carts and stand-ins)
         self.renderer.art.clear()
         self.renderer._warmed.clear()
+        if value != "cartshelf":   # Your own pictures: say what was found, like Console pictures
+            from .config import shown_folder
+            found = art.own_shapes(self.cfg.data_dir / "carts")
+            if not found:
+                self.notify(f"No cart pictures in {shown_folder(self.cfg.data_dir, 'carts')}: CartShelf's stay", 4)
+            else:
+                self.notify(f"Own carts: {len(found)} shape{'s' if len(found) != 1 else ''}", 3)
 
     def set_console_art(self, value: str) -> None:
         """Interface > Console pictures: redraw the Systems page with the new choice."""
@@ -898,7 +921,8 @@ class App:
             ids = {s.id for s in self.shelves if s.system is not None}   # consoles only (not All Games, folders)
             found = [p for p in safe_fs.listdir(folder) if p.suffix.lower() == ".png" and p.stem in ids]
             if not found:
-                self.notify("No pictures in system/retroshelf/consoles: CartShelf's stay", 4)  # RENAME-STEP2
+                from .config import shown_folder
+                self.notify(f"No pictures in {shown_folder(self.cfg.data_dir, 'consoles')}: CartShelf's stay", 4)
             else:
                 self.notify(f"Own pictures: {len(found)} of {len(ids)} systems", 3)
 
@@ -910,7 +934,8 @@ class App:
             if cached is not None:
                 self.library = cached
                 self._library_changed(initial)
-                self._start_quiet_scan()
+                if not getattr(self, "_after", None):   # after a game nothing new came in: no rescan on the way back (handoff.py)
+                    self._start_quiet_scan()
                 return
         began = time.monotonic()
         self.library = scan(roms, labels, sources=self.sources, systems=self.scan_systems)
@@ -1702,10 +1727,16 @@ class App:
         self.close_studio()
         self.entry = None
         self._remote_result(f"started {game.path}")
-        self.launch(game)
-        from . import launcher as _launcher
+        self._remote_launch = True
+        try:
+            self.launch(game)
+        finally:
+            self._remote_launch = False
+        from . import handoff, launcher as _launcher
         code = _launcher.LAST_EXIT[0]
-        if self.cfg.dry_run:
+        if self.exit_code == handoff.EXIT:
+            pass                                 # handed to the start loop: it writes "exited <code>" when the game ends
+        elif self.cfg.dry_run:
             self._remote_result("exited dry-run")
         elif code is None:
             self._remote_result("error the game didn't start")
@@ -1841,6 +1872,17 @@ class App:
             self.loading = {"game": game, "start": time.monotonic(), "error": message or None, "wait": not message}
             self.build_shelves()
             return
+        from . import handoff
+        if handoff.mode(self.cfg) == "exit":   # "Close CartShelf while playing" (owner 2026-11-29): the start loop runs it
+            why = handoff.busy(self)
+            if why:
+                log.info("game handoff: CartShelf stays open (%s is running)", why)
+            elif handoff.leave(self, game, cmd, remote=getattr(self, "_remote_launch", False)):
+                self.loading_frame(game)
+                self.present()
+                self.loading = {"game": game, "start": time.monotonic(), "error": None, "wait": True}
+                self.exit_code, self.running = handoff.EXIT, False
+                return
         self.loading_frame(game)   # a still picture while the emulator loads (owner's "B", 2026-11-21)
         self.present()
         pygame.display.quit()
@@ -1848,13 +1890,12 @@ class App:
             self.levels.paused = True
         self.sounds.suspend()
         self.renderer.art.paused = True      # no background work while the game plays
-        # and give the game the memory of the drawn carts: they come back from the raw cache
-        # in a fraction of a millisecond each (2026-11-20)
-        self.renderer.art.clear()
-        self.renderer._warmed.clear()
+        # and give the game the memory of the drawn carts (they come back from the raw cache in a fraction of a millisecond each,
+        # 2026-11-20), the screen's pictures and, on the handheld, everything else that can be drawn again, handed back to the system
+        # (game_memory.py, owner 2026-11-29)
+        from . import game_memory
+        game_memory.free(self, handheld=game_memory.handheld(self.cfg))
         import gc
-        gc.unfreeze()   # what start-up froze (see __init__) can be collected now too
-        gc.collect()
         self.game_running, started, began = True, time.time(), awake.now()
         try:
             ok, message = launcher.run(cmd)
@@ -2049,7 +2090,9 @@ class App:
         """The shelf dots, a menu's value or highlight, or the Cart Editor's paint are moving (motion.py): draw at full
         speed until they are done."""
         menu, t = self.menu, motion.now()
-        return (motion.dots_running(self.renderer.dots_move, self.t)
+        held = getattr(self, "_held", None)
+        return ((held is not None and held.fade_at is not None)        # after a game: the last picture fading (handoff.Hold)
+                or motion.dots_running(self.renderer.dots_move, self.t)
                 or (self.opening is not None and self.opening.running(t))
                 or seal_stamp.running(self) or time_chip.running(self) or star_sticker.running(self) or jump_tab.running(self) or studio_move.running(self) or lamp.moving(self) or self._poster_fading() or wake.running(self) or bin_drop.running(self) or (self.empty_move is not None and self.empty_move.running(t))
                 or (menu is not None and any(m is not None and m.running(t) for m in (menu.roll, menu.glide, menu.step)))
@@ -2769,7 +2812,8 @@ class App:
             from .android import desk_touch
             self.desk_editor = desk_touch.editor(self)
         else:
-            self.desk_editor = desk.Editor(self.desk, posters=self.poster_keys())
+            from . import own_stickers
+            self.desk_editor = desk.Editor(self.desk, posters=self.poster_keys(), own=own_stickers.names())   # (the folder read now: new files show)
 
     def poster_keys(self):
         """The games the Desk Editor's poster picker offers (those with art of their own); None = no posters (the handheld)."""
@@ -3042,6 +3086,9 @@ class App:
     def update(self, dt: float, now: float):
         dt = min(dt, 0.1)  # a game just ran for minutes: don't skip animations
         self.t += dt
+        if self._prep_at is not None and time.monotonic() >= self._prep_at:
+            self._prep_at = None
+            self.renderer.art.start_prep(self._prep_order())
         if self.loading:
             self._loading_tick()
         seal_stamp.tick(self)
@@ -3151,6 +3198,21 @@ class App:
         if lamp.still(self):
             return
         self._renders += 1
+        if self._renders == 1 and self._after:
+            from . import handoff
+            handoff.first_frame(self, self._after)
+        held = getattr(self, "_held", None)
+        if held is not None:                      # after a game: the picture it left stays over this frame until it is ready
+            standins = self.renderer.art.standins
+            try:
+                self._render_live()
+            finally:
+                from . import handoff
+                handoff.over(self, self.renderer.art.standins - standins)
+            return
+        self._render_live()
+
+    def _render_live(self):
         if self._renders == wall_scene.START_FRAMES:   # the start-up wall is drawn: its blurs are kept, no more disk for them
             wall_scene.start_done()
         from . import poster_look
@@ -3261,6 +3323,7 @@ class App:
             report_zip.wait(3.0)                   # a scan's report and zip finish: no half-made RetroShelf-report.zip.part left behind  # RENAME-STEP2
         self.renderer.art.stop(3.0)     # the label threads and the preparation end: no half-written label file stays
         pygame.quit()
+        return self.exit_code           # handoff.EXIT: the start loop runs the game and starts CartShelf again
 
     PC_IDLE_FPS = 5        # PC only (speed fix 2): frames a second once nothing at all has happened for 2 s
 
@@ -3279,7 +3342,8 @@ class App:
         which felt like lag on the device)."""
         # Android, under a finger: full speed, but not `animating` (that draws the carts coarser)
         moving = self.animating or (self.pointer is not None and self.pointer.squeezing()) \
-            or self.fold is not None or self.back is not None and self.back.sliding()
+            or self.fold is not None or self.back is not None and self.back.sliding() \
+            or self.renderer.level_moving(time.monotonic())     # the level card's 0.2 s glide: full speed, then 30 again
         fading = self.shelf_label is not None and self.t - self.shelf_label[1] < anim.LABEL_TOTAL
         from .osd import alpha
         for lv in (self.levels.latest if self.levels else None, self.level_popup):
@@ -3501,6 +3565,9 @@ class App:
                 self._start_quiet_scan()   # new Epic covers arrived (pc/epic_covers.py)
         if pressed:
             self.perf.press(start)
+            if getattr(self, "_held", None) is not None:   # after a game: a press shows the live shelf at once
+                from . import handoff
+                handoff.let_go(self, "a press", time.monotonic())
         if not was_moving and self.animating:
             dt = min(dt, 1 / self.cfg.fps)  # first frame after a pause: move one step, don't jump
         self.update(dt, now)

@@ -77,8 +77,10 @@ class Hiding(Base):
         self.assertEqual(row.label, "Hidden games and systems (1)")
         page = row.action().load()
         self.assertEqual([i.label for i in page.items], ["Game Boy"])
-        page.items[0].change(False)
+        self.a.menu = page
+        page.items[0].action()                                         # A: back at once (owner's pick A, 2026-11-30)
         self.assertIn("gb", self.ids())
+        self.assertEqual(self.a.menu.paragraph, ("Nothing is hidden.",))  # it left the list
         a = self.make_again()
         self.assertIn("gb", [s.id for s in a.shelves])
 
@@ -155,6 +157,30 @@ class Hiding(Base):
         self.assertEqual([i.label for i in page.items][:1], ["Game Boy"])
         self.assertEqual(len(page.items), 3)
         self.assertEqual(menus.hidden_page(self.a, 0).title, "Hidden games and systems")
+
+    def test_a_brings_one_back_and_it_leaves_the_list(self):
+        # owner's pick A, 2026-11-30 (review-hidden-page-before-after.png): no switches (On = hidden read the wrong way round)
+        games = list(self.a.library["snes"])[:2]
+        for g in games:
+            self.a.set_hidden(g, True)
+        self.hide("gb")
+        page = menus.hidden_page(self.a).load()
+        self.assertEqual(page.paragraph, (menus.HIDDEN_SAYS,))
+        self.assertEqual([i.right for i in page.items], ["Bring back"] * 3)
+        self.assertEqual([i.kind for i in page.items], ["action"] * 3)
+        parent = page.parent = menus.library_page(self.a)
+        self.a.menu, page.sel = page, 1
+        self.a.menu_action("a")                                        # the first game
+        self.assertFalse(self.a.state.is_hidden(games[0].key))
+        self.assertIn("Back on its shelves", self.a.toast[0])
+        self.assertEqual([i.label for i in self.a.menu.items], ["Game Boy", games[1].title])
+        self.assertEqual((self.a.menu.sel, self.a.menu.parent), (1, parent))   # the cursor stays, B goes back as before
+        self.a.menu.sel = 0
+        self.a.menu_action("a")                                        # the system
+        self.assertIn("gb", self.ids())
+        self.assertIn("Back on the Systems page: Game Boy", self.a.toast[0])
+        self.a.menu_action("a")
+        self.assertEqual((self.a.menu.items, self.a.menu.paragraph), ([], ("Nothing is hidden.",)))
 
 
 class OnTheHandheld(Hiding):

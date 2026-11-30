@@ -208,7 +208,7 @@ class SpTests(Base):
 
     def test_the_shelves_page_and_the_add_button_setting(self):
         rows = [i.label for i in self.shelves_page().items]
-        self.assertEqual(rows[0], add_system.TITLE)
+        self.assertEqual(rows[0], add_system.MODE_TITLE)              # Systems without games (Y = Add a system)
         self.assertLessEqual(len(rows), 7)
         item = next(i for i in self.shelves_page().items if i.label == "Add button")
         item.load()
@@ -216,7 +216,7 @@ class SpTests(Base):
         item.cycle(1)
         self.assertFalse(self.saved()["add_button"])
         self.assertNotIn("add", self.ids())
-        self.assertEqual(self.shelves_page().items[0].label, add_system.TITLE)        # still reachable
+        self.assertEqual(self.shelves_page().items[0].label, add_system.MODE_TITLE)   # still reachable (its Y)
 
     def test_kiosk(self):
         self.app.kiosk.enabled = self.app.kiosk.can_lock = True

@@ -294,6 +294,7 @@ def boot_script_installed(path: Path = CUSTOM_SH) -> bool:
 
 
 KEYS_CONF = Path("/userdata/system/configs/multimedia_keys.conf")
+KEY_SCRIPTS = ("volume-key.sh", "game-exit-key.sh")   # MENU + volume = brightness; MENU + START during a handed-over game: a normal quit (2026-11-30)
 
 
 def install_boot(app_dir: Path, data_dir: Path) -> str:
@@ -309,7 +310,8 @@ def install_boot(app_dir: Path, data_dir: Path) -> str:
         CUSTOM_SH.write_bytes((src / "custom.sh").read_bytes())
         data_dir = Path(data_dir)
         data_dir.mkdir(parents=True, exist_ok=True)
-        (data_dir / "volume-key.sh").write_bytes((src / "volume-key.sh").read_bytes())
+        for script in KEY_SCRIPTS:      # what multimedia_keys.conf runs from the settings folder
+            (data_dir / script).write_bytes((src / script).read_bytes())
         conf = KEYS_CONF.read_text(encoding="utf-8", errors="ignore") if KEYS_CONF.exists() else ""
         mine = KEYS_CONF.exists() and ("CartShelf" in conf or "RetroShelf" in conf)  # OLD-NAME: files from before the rename (2026-11-28) say RetroShelf
         if not KEYS_CONF.exists() or mine:

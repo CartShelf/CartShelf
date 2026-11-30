@@ -141,6 +141,7 @@ def _write(path: Path, what: dict) -> None:
 
 def _list(items, kind, posters: bool = False) -> list:
     """`posters`: the list is desk.json's posters (each with its size), not its stickers."""
+    from .own_stickers import is_own
     from .poster import MAX, is_poster
     out, seen = [], set()
     for item in items if isinstance(items, list) else []:
@@ -150,7 +151,7 @@ def _list(items, kind, posters: bool = False) -> list:
                      item.get("size", 1.0) if (kind is Upright or posters) else 1.0).clamp()
         except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
             continue
-        ok = is_poster(p.sticker) and len(out) < MAX if posters else p.sticker in STICKERS
+        ok = is_poster(p.sticker) and len(out) < MAX if posters else (p.sticker in STICKERS or is_own(p.sticker))   # (own: own_stickers.py)
         if ok and p.sticker not in seen:   # each sticker (and poster) once
             seen.add(p.sticker)
             out.append(p)
@@ -223,7 +224,7 @@ def save(path: Path, placements: list, upright: list | None = None) -> None:
 class Editor:
     """The desk editor (Theme > Desk stickers)."""
 
-    def __init__(self, placements: list, clock=time.monotonic, field=None, posters=None):
+    def __init__(self, placements: list, clock=time.monotonic, field=None, posters=None, own=()):
         """`posters`: the game keys that have art, for the picker (poster.Source.order); None = no posters here (the handheld,
         an upright phone's places): the sheet has the stickers only."""
         self.clock = clock
@@ -231,6 +232,7 @@ class Editor:
         self.kind = Placement if field is None else Upright
         self.start = START if field is None else (FULL // 2, FULL // 2)
         self.posters = None if field is not None else posters
+        self.own = list(own or ())                 # the user's own stickers (own_stickers.names(), read as the editor opens)
         if self.posters is None:
             placements = stickers_only(placements)
         self.placements = [self.kind(**asdict(p)) for p in placements]
@@ -253,8 +255,8 @@ class Editor:
 
     @property
     def sheet_items(self) -> list:
-        """The sheet's tiles: the five stickers, then "Poster" where posters can go."""
-        return list(STICKERS) + ([POSTER] if self.posters is not None else [])
+        """The sheet's tiles: the five stickers, the user's own (own_stickers.py), then "Poster" where posters can go."""
+        return list(STICKERS) + self.own + ([POSTER] if self.posters is not None else [])
 
     @property
     def pick_items(self) -> list:

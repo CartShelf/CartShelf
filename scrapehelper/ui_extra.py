@@ -357,9 +357,9 @@ def hack_note(stem: str, title: str = "") -> str:
 
 def _arcade(system_id):
     """code -> title for the arcade shelves (cartshelf.arcade_names: no download), else None."""
-    if system_id not in ("fbneo", "mame"):
-        return None
     from cartshelf import arcade_names
+    if system_id not in arcade_names.SYSTEMS:
+        return None
 
     def title(stem):
         t = arcade_names.title(stem)

@@ -27,6 +27,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_windows_demo as demo  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from cartshelf.ffmpeg_get import SIZE as FFMPEG_SIZE  # noqa: E402  (the pinned download's size, for the README)
 
 ROOT = demo.ROOT
 DIST = ROOT / "dist"
@@ -122,8 +124,9 @@ FFMPEG_BUNDLED = """This uses FFmpeg (https://ffmpeg.org), the LGPL build by Btb
 (https://github.com/BtbN/FFmpeg-Builds), unchanged, in the ffmpeg folder: its licence is
 ffmpeg\\LICENSE.txt, its exact version and where its source code is are in ffmpeg\\SOURCE.txt."""
 FFMPEG_FETCHED = """This uses FFmpeg (https://ffmpeg.org). CartShelf doesn't include it: the first time a video
-needs it, CartShelf offers to get FFmpeg-Builds' own LGPL build from GitHub (about 78 MB, checked
-before it is used) into its data folder, with its licence and where its source code is."""
+needs it, CartShelf offers to get FFmpeg-Builds' own LGPL build from GitHub (about @MB@ MB, checked
+before it is used) into its data folder, with its licence and where its source code is.""".replace(
+    "@MB@", str(round(FFMPEG_SIZE / 1e6)))
 
 
 def readme(with_ffmpeg: bool) -> str:

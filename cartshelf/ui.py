@@ -103,7 +103,7 @@ class Renderer:
         from . import scene as scene_module
         scene_module.follow(self.theme)          # the start-up / loading / Cart Editor backdrop shows this scene
         self.w, self.h = cfg.width, cfg.height
-        set_cart_dirs([cfg.data_dir / "carts", PROJECT_ROOT / "assets" / "carts"])
+        set_cart_dirs(self.cart_dirs())
         art_module.REST[0] = lambda media: box_height(media, zoom_factor(self.cfg.games_zoom))
         self.art = ArtCache(theme=self.theme, cache_dir=cfg.data_dir / "cache" / "labels")
         # the two sizes a cart rests at on a shelf (shelf_fx.draw_media): selected, or a dimmed
@@ -130,7 +130,8 @@ class Renderer:
         self._spaced: dict = {}          # shelf names in spaced capitals
         self._caps_cache: dict = {}      # menu text in spaced capitals
         self._studio_cart: dict = {}     # the studio's tilted cart
-        self._level_shown = None         # (kind, value shown, time): the level bar's glide
+        self._level_glide = None         # (kind, from, to, start time): the level card's glide to its newest value
+        self._level_parts: dict = {}     # the level card's fixed parts, and the last whole card (_level_card)
 
     # -- cached pieces ------------------------------------------------------
 
@@ -140,22 +141,24 @@ class Renderer:
         they replaced the AI badges; 2026-11-22: one "CartShelf" set for every build, no _public folder),
         else a console drawn in code."""
         dirs = self.console_dirs()
-        drawn, aliases, programs = dirs[-1:], None, None
+        from .consoles import STAND_IN
+        drawn, aliases, programs = dirs[-1:], dict(STAND_IN), None      # STAND_IN: on every build
         from .profiles import PROFILES
         prof = PROFILES.get(getattr(self.cfg, "profile", "") or "")
-        if prof is not None and prof.build == "pc":
+        pc = prof is not None and prof.build == "pc"
+        if pc:
             # the store launchers' own icons, read from the user's install at start-up (pc/icons.py, never
             # shipped); without one, our Deck-style drawing
             from .pc.custom import page_picture as programs      # the user's own programs there: their icons
             from .pc.icons import folder
             drawn = [folder(self.cfg.data_dir)] + drawn
-            aliases = {"steam": "ports", "epic": "ports", "minecraft": "ports", "riot": "ports"}
+            aliases.update({"steam": "ports", "epic": "ports", "minecraft": "ports", "riot": "ports"})
         from . import folder_look            # custom folders (folders.py): drawn in code, in their colour
         data_dir = self.cfg.data_dir
         cache = ConsoleCache([], dirs[:-1], drawn=drawn, aliases=aliases,
                              special=lambda sid: folder_look.picture(data_dir, sid, base_console_h())
                              or (programs is not None and programs(data_dir, sid, base_console_h()))
-                             or (add_system.picture(sid, base_console_h()) if aliases is None else None))
+                             or (add_system.picture(sid, base_console_h()) if not pc else None))
         cache.colour = self._console_colour
         return cache
 
@@ -173,6 +176,15 @@ class Renderer:
     def console_store(self):
         from .console_store import Store          # the recoloured ones, kept on disk
         return Store(self.cfg.data_dir / "cache" / "consoles")
+
+    def cart_dirs(self) -> list:
+        """Where the blank cart pictures come from, first match wins (Interface > Cart pictures): the user's own photos in
+        <data_dir>/carts with "Your own pictures" (stored "skraper", the default; owner, 2026-11-28: "there is already a skraper
+        setting just name it your own pics"), then the built-in carts; "CartShelf" = the built-in carts only. A game's Skraper
+        photo of its real cart still wins over both (art.CART_PHOTOS)."""
+        from .config import PROJECT_ROOT
+        own = [self.cfg.data_dir / "carts"] if self.cfg.cart_art != "cartshelf" else []
+        return own + [PROJECT_ROOT / "assets" / "carts"]
 
     def console_dirs(self) -> list:
         """Where the Systems page's pictures come from, first match wins (Interface > Console
@@ -894,19 +906,7 @@ class Renderer:
         if a <= 0:
             return
         kind, target = latest[0], max(0, min(100, latest[1]))
-        # glide to the new value rather than jump (levels arrive a few times a second)
-        now = time.monotonic()
-        shown = self._level_shown
-        if shown is None or shown[0] != kind:
-            value = target
-        else:
-            k = min(1.0, (now - shown[2]) * 14)
-            value = shown[1] + (target - shown[1]) * k
-            if abs(target - value) < 0.5:
-                value = target
-        self._level_shown = (kind, value, now)
-        value = int(round(value))
-        card = self._level_card(kind, value)
+        card = self._level_card(kind, self._level_value(kind, target, time.monotonic()))
         card.set_alpha(int(255 * a))
         c.blit(card, ((self.w - card.get_width()) // 2, P(14) + self._status_drop))
 
@@ -979,11 +979,53 @@ class Renderer:
         return pill
 
     LEVEL_NAMES = {"volume": "Volume", "brightness": "Brightness", "warmth": "Night light"}
+    # The glide to each new value takes the same time, whatever the frame rate (SP level plan, step d; owner 2026-11-24:
+    # "the slider animation still stutters on several presses in a row"). It used to close 14x the frame's time of the
+    # gap each frame: uneven when frames are uneven, and a new press mid-way started a slower curve.
+    LEVEL_GLIDE = 0.2
 
-    def _level_card(self, kind: str, value: int) -> pygame.Surface:
+    def _level_value(self, kind: str, target: int, now: float) -> float:
+        """The value the card shows now: on its way from where it was to `target`, LEVEL_GLIDE seconds for each new one."""
+        g = self._level_glide
+        if g is None or g[0] != kind:
+            g = (kind, target, target, now)                       # a new card: at once
+        elif g[2] != target:
+            g = (kind, self._glide_at(g, now), target, now)       # a new value: from where it is now
+        self._level_glide = g
+        return self._glide_at(g, now)
+
+    def _glide_at(self, g, now: float) -> float:
+        u = (now - g[3]) / self.LEVEL_GLIDE
+        return g[2] if u >= 1 else g[1] + (g[2] - g[1]) * ease_out_cubic(max(0.0, u))
+
+    def level_moving(self, now: float) -> bool:
+        """The card's value is still gliding (the app draws at full speed meanwhile)."""
+        g = self._level_glide
+        return g is not None and g[1] != g[2] and now - g[3] < self.LEVEL_GLIDE
+
+    def _level_card(self, kind: str, value: float) -> pygame.Surface:
+        """The card for this value (on its way it isn't whole): the last one again when nothing changed; else its fixed parts
+        (made once per kind) with the blocks and the percentage. The SP built all of it every frame while the card was up."""
+        value = round(max(0.0, min(100.0, float(value))), 1)
+        key = (kind, value, scale.S, scale.ART)
+        last = self._level_parts.get("last")
+        if last is not None and last[0] == key:
+            return last[1]
+        whole = int(round(value))
+        base_key = (kind, kind == "volume" and whole == 0, scale.S, scale.ART)
+        base = self._level_parts.get(base_key)
+        if base is None:
+            base = self._level_parts[base_key] = self._level_base(kind, whole)
+        card = base.copy()
+        self._level_blocks(card, value)
+        self._level_parts["last"] = (key, card)
+        return card
+
+    def _level_base(self, kind: str, value: int) -> pygame.Surface:
         """Owner's choice 2026-11-21 (option C, replacing slot's dark strip): a card centred at
         the top in the menu look: a coloured chip with the icon (blue speaker, yellow sun,
-        orange moon), the level's name, 16 blocks that light up in cream, and the percentage."""
+        orange moon), the level's name, 16 blocks that light up in cream, and the percentage.
+        This is the card without the blocks and the percentage (`value` only says whether the sound is off)."""
         import math
         from . import menu_look as ml
         w, h = 400, 48                          # handheld units: drawn through a Pen (project B)
@@ -1014,13 +1056,25 @@ class Renderer:
         hh = card.get_height()
         name = text(P(16), self.LEVEL_NAMES.get(kind, kind.capitalize()), ml.GREY)
         card.blit(name, (P(48), hh // 2 - name.get_height() // 2))
+        return card
+
+    @staticmethod
+    def _level_blocks(card: pygame.Surface, value: float) -> None:
+        """The 16 blocks and the percentage, on the card's fixed parts. The block the level ends in is lit from the left as far
+        as the level reaches, while the card glides and at rest (owner's pick, 2026-11-30: "Part-lit"; 55 % = 8 blocks and 4/5
+        of the ninth). It used to light whole blocks only, rounded."""
+        from . import menu_look as ml
+        pen, h, hh = Pen(card), 48, card.get_height()
         blocks, bw, gap, x0 = 16, 9, 3, 150
-        lit = round(blocks * max(0, min(100, value)) / 100)
+        reach = blocks * max(0.0, min(100.0, value)) / 100
+        lit = int(reach)
         for j in range(blocks):
             pen.rect(ml.CREAM if j < lit else ml.LINE, (x0 + j * (bw + gap), h // 2 - 9, bw, 18), border_radius=3)
-        pct = text(P(17), f"{value}%", ml.CREAM)
+        part = round(bw * (reach - lit))
+        if lit < blocks and part >= 1:
+            pen.rect(ml.CREAM, (x0 + lit * (bw + gap), h // 2 - 9, part, 18), border_radius=min(3, part // 2))
+        pct = text(P(17), f"{int(round(value))}%", ml.CREAM)
         card.blit(pct, (card.get_width() - P(14) - pct.get_width(), hh // 2 - pct.get_height() // 2))
-        return card
 
     VIDEO_FOOT = 175   # a darker fade under the text at the bottom (0-255 at the very bottom)
     VIDEO_FOOT_TOP = 330   # where that fade starts (just under the shelf)
@@ -1808,9 +1862,25 @@ class Renderer:
                 c.blit(kimg, (box.centerx - kimg.get_width() / 2, box.centery - kimg.get_height() / 2))
                 x += kw + gap
         pointer.keys(boxes, "entry-key")
-        hint = "A type   B delete   Y shift   X space   START done   SELECT cancel"
-        himg = font(P(17)).render(hint, True, (170, 170, 180))
-        c.blit(himg, (rect.centerx - himg.get_width() / 2, rect.bottom - P(30)))
+        if pointer.ACTIVE[0]:
+            self._keyboard_hints(c, rect)
+        else:                       # the handheld: no mouse, the line of words as ever
+            hint = "A type   B delete   Y shift   X space   START done   SELECT cancel"
+            himg = font(P(17)).render(hint, True, (170, 170, 180))
+            c.blit(himg, (rect.centerx - himg.get_width() / 2, rect.bottom - P(30)))
+
+    KEYBOARD_HINTS = (("A", "Type"), ("B", "Delete"), ("Y", "Shift"), ("X", "Space"), ("START", "Done"), ("SELECT", "Cancel"))
+
+    def _keyboard_hints(self, c, rect) -> None:
+        """The on-screen keyboard's bottom line as key hints, each one a button for the mouse (owner's pick A, 2026-11-30, inner-menus
+        review item 32: the line of words couldn't be clicked, so a mouse could cancel only with a right click). Always the controller's
+        badges: a real keyboard has keys of its own here (Enter done, Esc cancel), and "Enter Type" would be wrong."""
+        was = hint_keys.DEVICE[0]
+        hint_keys.DEVICE[0] = "pad"
+        try:
+            self._hints(c, list(self.KEYBOARD_HINTS), mid=rect.bottom - P(21))
+        finally:
+            hint_keys.DEVICE[0] = was
 
     def _job(self, c, p):
         f = font(P(16))

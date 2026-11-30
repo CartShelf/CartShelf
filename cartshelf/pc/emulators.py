@@ -74,9 +74,18 @@ DEFAULT_FIND = {
                 "path:lime3ds.exe"],
     "CITRA": [_EMU + r"\Citra\nightly-mingw\citra-qt.exe", _EMU + r"\Citra\canary-mingw\citra-qt.exe",
               "path:citra-qt.exe"],
+    # arcade (group 2): ES-DE's installer rules (owner's ES-DE es_find_rules_installer.xml, 2026-11-30)
+    "MAME": ["path:mame.exe", r"%ESPATH%\Emulators\mame\mame.exe", r"%ESPATH%\..\Emulators\mame\mame.exe"],
+    "FINALBURN-NEO": ["path:fbneo64.exe", "path:fbneo.exe", r"%ESPATH%\Emulators\fbneo\fbneo64.exe",
+                      r"%ESPATH%\Emulators\fbneo\fbneo.exe", r"%ESPATH%\..\Emulators\fbneo\fbneo64.exe",
+                      r"%ESPATH%\..\Emulators\fbneo\fbneo.exe"],
+    # ScummVM: EmuDeck's folder (checked on the owner's PC, 2026-11-30), then ES-DE's installer rules
+    "SCUMMVM": [_EMU + r"\ScummVM\scummvm.exe", *registry_value_rules(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ScummVM_is1\InstallLocation|scummvm.exe"),
+                "path:scummvm.exe", r"%ESPATH%\Emulators\scummvm\scummvm.exe", r"%ESPATH%\..\Emulators\scummvm\scummvm.exe"],
 }
 
 _RA = r"%EMULATOR_RETROARCH% -L %CORE_RETROARCH%\{}_libretro.dll %ROM%"
+_FBNEO = ("FinalBurn Neo (Standalone)", "%STARTDIR%=%EMUDIR% %EMULATOR_FINALBURN-NEO% %BASENAME%")
 DEFAULT_SYSTEMS = {
     # the newer consoles, standalone emulators (owner, 2026-11-22: "up to Switch")
     "ps2": [("PCSX2 (Standalone)", "%EMULATOR_PCSX2% -batch %ROM%"), ("LRPS2", _RA.format("pcsx2"))],
@@ -96,6 +105,33 @@ DEFAULT_SYSTEMS = {
     # missing-systems group 1 (owner, 2026-11-22): ES-DE's own commands (checked in the owner's ES-DE es_systems.xml)
     "gamegear": [("Genesis Plus GX", _RA.format("genesis_plus_gx")), ("Gearsystem", _RA.format("gearsystem"))],
     "segacd": [("Genesis Plus GX", _RA.format("genesis_plus_gx")), ("PicoDrive", _RA.format("picodrive"))],
+    # arcade (group 2): ES-DE's own core commands (owner's ES-DE es_systems.xml, 2026-11-30); MAME 2003-Plus first for
+    # mame (what handhelds use; the sets must match the core's MAME version), the standalones from emulator_list.py
+    # The standalones start a set by its name (MAME also told where the sets are): ES-DE's commands as they are.
+    "fbneo": [("FinalBurn Neo", _RA.format("fbneo")), _FBNEO],
+    "mame": [("MAME 2003-Plus", _RA.format("mame2003_plus")), ("MAME - Current", _RA.format("mame")),
+             ("FinalBurn Neo", _RA.format("fbneo")),
+             ("MAME (Standalone)", r"%STARTDIR%=%EMUDIR% %EMULATOR_MAME% -rompath %GAMEDIR%\;%ROMPATH%\mame %BASENAME%"),
+             _FBNEO],
+    "atari2600": [("Stella", _RA.format("stella"))],           # (group 2: ES-DE's; Stella / ares standalone from emulator_list)
+    # (ES-DE's A7800 command needs %INJECT%: not yet; its MAME one, the a7800 driver with the game as its cart, as it is)
+    "atari7800": [("ProSystem", _RA.format("prosystem")),
+                  ("MAME (Standalone)", r"%STARTDIR%=%EMUDIR% %EMULATOR_MAME% -rompath %GAMEDIR%\;%ROMPATH%\atari7800 a7800 -cart %ROM%")],
+    # (group 2: ES-DE's cores; Mednafen standalone from emulator_list)
+    # ScummVM (group 4): ES-DE's commands; the standalone gets the game's short name, started in the game's folder
+    "scummvm": [("ScummVM", _RA.format("scummvm")),
+                ("ScummVM (Standalone)", "%STARTDIR%=%GAMEDIR% %EMULATOR_SCUMMVM% %BASENAME%")],
+    "dos": [("DOSBox-Pure", _RA.format("dosbox_pure"))],     # (group 4: ES-DE's; DOSBox Staging / DOSBox-X from emulator_list)
+    "lynx": [("Handy", _RA.format("handy")), ("Beetle Lynx", _RA.format("mednafen_lynx"))],   # (ES-DE's; Mednafen standalone)
+    "wswanc": [("Beetle Cygne", _RA.format("mednafen_wswan"))],     # (ES-DE's; Mednafen / ares / Mesen standalone)
+    "virtualboy": [("Beetle VB", _RA.format("mednafen_vb"))],       # (ES-DE's; Mednafen standalone)
+    "ngpc": [("Beetle NeoPop", _RA.format("mednafen_ngp")), ("RACE", _RA.format("race"))],   # (ES-DE's; Mednafen / ares standalone)
+    "sega32x": [("PicoDrive", _RA.format("picodrive"))],             # (group 2: ES-DE's; ares standalone from emulator_list)
+    "saturn": [("Beetle Saturn", _RA.format("mednafen_saturn")), ("Kronos", _RA.format("kronos")),
+               ("YabaSanshiro", _RA.format("yabasanshiro"))],
+    "neogeo": [("FinalBurn Neo", _RA.format("fbneo")), ("Geolith", _RA.format("geolith")),
+               ("MAME (Standalone)", r"%STARTDIR%=%EMUDIR% %EMULATOR_MAME% -rompath %GAMEDIR%\;%ROMPATH%\neogeo %BASENAME%"),
+               _FBNEO],
     "gb": [("Gambatte", _RA.format("gambatte"))],
     "gbc": [("Gambatte", _RA.format("gambatte"))],
     "gba": [("mGBA", _RA.format("mgba"))],

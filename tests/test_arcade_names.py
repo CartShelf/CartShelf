@@ -76,9 +76,9 @@ class NameTests(unittest.TestCase):
         self.assertFalse(an.hidden("neogeo", "A Real Title"))
         self.assertFalse(an.hidden("sf2", "", extra))
 
-    def test_no_shelf_yet(self):
+    def test_both_arcade_shelves_on_every_build(self):      # (was "no shelf yet" until the shelves came, 2026-11-30)
         for build in ("lite", "pc", "android"):
-            self.assertFalse(set(an.SYSTEMS) & {s.id for s in systems.for_build(build)}, build)
+            self.assertEqual(set(an.SYSTEMS) & {s.id for s in systems.for_build(build)}, set(an.SYSTEMS), build)
 
 
 class TableTests(unittest.TestCase):

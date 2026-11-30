@@ -74,6 +74,20 @@ class CartShapeTests(unittest.TestCase):
         for m in set(art.MEDIA) & {"dvd", "gcdisc", "switchcard"}:   # the PC build's
             self.assertNotEqual(names[m], m.title(), m)                                     # have real names
 
+    def test_the_arcade_board_is_offered(self):
+        # 2026-11-30: offered since the arcade shelves came (fbneo / mame); it waited in NOT_OFFERED before
+        self.assertNotIn("pcb", shapes.NOT_OFFERED)
+        self.assertIn(("pcb", "Arcade board"), shapes.choices())
+        self.assertIn("pcb", [m for m, _ in shapes.choices("lite")])          # the handheld plays them too: on its grid
+        st = self.open_editor("ports")
+        game = st.game
+        st.page = "shape"
+        st.shape_sel = [m for m, _ in st.shape_choices()].index("pcb")
+        self.app.render()
+        st.action("a")
+        self.assertEqual(game.system.media, "pcb")
+        self.app.render()
+
     def test_only_ports_and_pc_shelves_get_the_tile(self):
         self.assertIn("shape", self.open_editor("ports").options())
         self.app.close_studio()
@@ -383,7 +397,7 @@ class CartShapeTests(unittest.TestCase):
         st._set(colour="#112233", finish="clear", label="text", bottom="gba", shuffled=True)
         self.app.close_studio()
         item = next(i for i in menus.cart_colour_menu(self.app, game=game).items if i.label.startswith("Use for all"))
-        item.action()
+        item.action().items[-1].action()                                # (it asks first: yes)
         self.assertEqual(theme.cart_systems["ports"], {"shape": "nes", "colour": "#112233", "finish": "clear"})
         self.assertEqual(theme.cart_games[game.key], {"shape": "snes", "label": "text", "bottom": "gba", "shuffled": True})
         saved = Theme.load(self.data / "theme.json")
@@ -391,7 +405,7 @@ class CartShapeTests(unittest.TestCase):
                          (theme.cart_systems["ports"], theme.cart_games[game.key]))
         theme.cart_games[game.key] = {"colour": "#445566"}              # nothing else of its own: its entry goes
         item = next(i for i in menus.cart_colour_menu(self.app, game=game).items if i.label.startswith("Use for all"))
-        item.action()
+        item.action().items[-1].action()                                # (it asks first: yes)
         self.assertNotIn(game.key, theme.cart_games)
 
     def test_reset_clears_only_the_colours(self):

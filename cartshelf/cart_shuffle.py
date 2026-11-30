@@ -148,8 +148,6 @@ def page(app):
             if state(th):
                 back(app)
                 app.notify("As they were")
-            else:
-                app.notify("Nothing is shuffled")
             again()
         hand = len(by_hand(th))
         out = [Item("Shuffle again" if on else "Shuffle all systems", action=go, help="Each cart gets a known colour of its console."),
@@ -158,10 +156,12 @@ def page(app):
                info("Coloured" if on else "To colour", lambda: f"{n} of {every} games")]
         if stays:
             out.append(info("As they are", lambda: stays))
-        return out + [Item("Back to before", action=undo, help="Every cart as it was before.")]
+        # only once something is shuffled (owner's pick A, 2026-11-30, inner-menus review item 23): before, it only said "Nothing is shuffled"
+        return out + ([Item("Back to before", action=undo, help="Every cart as it was before.")] if on else [])
 
     def again():
         menu.items[:] = rows()
+        menu.sel = min(menu.sel, len(menu.items) - 1)          # (Back to before goes with what it brought back)
         menu.load()
     menu = Menu("Shuffle cart colours", rows(), preview=True)
     return menu

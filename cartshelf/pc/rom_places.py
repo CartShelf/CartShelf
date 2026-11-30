@@ -46,6 +46,21 @@ NAMES = {
     "pcengine": ("pcengine", "pc engine", "turbografx", "turbografx 16", "tg16", "pce"),
     "pcenginecd": ("pcenginecd", "pc engine cd", "turbografx cd", "tg16cd", "pcecd"),
     "c64": ("c64", "commodore 64", "commodore"),
+    # arcade (group 2): FBNeo also takes FB Alpha and the CPS boards (ES-DE / EmuDeck folders), MAME a plain "arcade"
+    "fbneo": ("fbneo", "finalburn neo", "final burn neo", "finalburn", "fba", "finalburn alpha", "fb alpha",
+              "cps", "cps1", "cps2", "cps3"),
+    "mame": ("mame", "arcade", "mame2003", "mame 2003", "mame2003 plus", "mame 2003 plus"),
+    "neogeo": ("neogeo", "neo geo", "snk neo geo", "neo geo aes", "neo geo mvs", "mvs", "aes"),
+    "atari2600": ("atari2600", "atari 2600", "a2600", "2600", "atari vcs", "vcs", "stella"),
+    "atari7800": ("atari7800", "atari 7800", "a7800", "7800", "prosystem"),
+    "saturn": ("saturn", "sega saturn", "yabause", "yabasanshiro", "kronos"),
+    "sega32x": ("sega32x", "sega 32x", "32x", "mega 32x", "genesis 32x", "mega drive 32x"),
+    "scummvm": ("scummvm", "scumm vm", "scumm"),
+    "dos": ("dos", "ms dos", "msdos", "dosbox", "dos games"),
+    "lynx": ("lynx", "atari lynx", "atarilynx"),
+    "virtualboy": ("virtualboy", "virtual boy", "nintendo virtual boy"),
+    "wswanc": ("wswanc", "wswan", "wonderswan", "wonderswan color", "wonderswan colour", "bandai wonderswan", "swancrystal"),
+    "ngpc": ("ngpc", "ngp", "neo geo pocket", "neo geo pocket color", "neo geo pocket colour", "neogeo pocket", "neopop"),
     "xbox": ("xbox", "original xbox", "microsoft xbox", "xemu"),
 }
 # words a folder name may have besides a system's: they say nothing

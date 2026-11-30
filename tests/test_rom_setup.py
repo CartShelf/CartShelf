@@ -217,10 +217,68 @@ class FirstStartTests(unittest.TestCase):
             sub = next(i for i in page.items if i.label == "ROM folder").action()
         self.assertEqual(sub.title, "ROM folder")
         self.assertNotIn("Skip", [i.label for i in sub.items])
-        self.assertEqual(sub.items[0].label, "Now")
+        self.assertEqual(sub.items[0].label, str(app.cfg.roms_dir))           # the folder itself is the row (owner's pick A, 2026-11-30)
         art = next(i for i in page.items if i.label == "Art & trailers").action()
         self.assertIn("Download art: all systems", [i.label for i in art.items])
         self.assertIn("Stream Steam trailers", [i.label for i in art.items])
+
+
+
+class NowPageTests(FirstStartTests):
+    """Games & Library > ROM folder (owner's pick A, 2026-11-30, from inner-menus-2-rom-folder-before-after.png): the folder in use is the
+    row (A = Windows' picker, Y = type it), the games in it a sentence above, "Use the one found" only when that is another folder."""
+
+    def page(self, app, found):
+        return rom_setup.page(app, found=found, first=False).load()
+
+    def ready(self):
+        app = self.app()
+        rom_setup.use_folder(app, self.found)                                # (the first start's answer)
+        app.menu = None
+        return app
+
+    def test_the_folder_is_the_row_and_the_count_a_sentence(self):
+        app = self.ready()
+        with mock.patch.object(rom_setup, "games_in", lambda folder, app=None: "42"):
+            m = self.page(app, [(self.found, 3)])                            # found = the one in use: nothing to offer
+        self.assertEqual([i.label for i in m.items], [str(self.found), "More folders"])
+        self.assertEqual(m.paragraph, ("CartShelf finds 42 games in this folder.",))
+        self.assertEqual((m.sel, m.items[0].right, m.items[0].alt_words), (0, "Change", "Type it"))
+        self.assertFalse(any(i.kind == "info" for i in m.items))             # no lines to pass over (paragraph rule)
+
+    def test_a_with_the_picker_y_types_it(self):
+        app = self.ready()
+        other = rom_folder(Path(self.tmp.name) / "Other", {"snes": ["Delta.sfc"]})
+        app.menu = self.page(app, [])
+        with mock.patch.object(rom_setup, "pick_folder", return_value=None):
+            app.menu_action("a")                                             # cancelled: nothing changes, it says how to type one
+        self.assertEqual(app.cfg.roms_dir, self.found)
+        self.assertIn("Y on the folder types its path", app.toast[0])
+        app.menu = self.page(app, [])
+        with mock.patch.object(rom_setup, "pick_folder", return_value=str(other)):
+            app.menu_action("a")
+        self.assertEqual(self.saved()["roms_dir"], str(other))
+        app.menu = self.page(app, [])
+        with mock.patch.object(app, "open_keyboard", side_effect=lambda title, value, done, secret=False: done(str(self.found))):
+            app.menu_action("y")
+        self.assertEqual(self.saved()["roms_dir"], str(self.found))
+
+    def test_another_folder_found_is_offered(self):
+        app = self.ready()
+        other = rom_folder(Path(self.tmp.name) / "Other", {"snes": ["Delta.sfc"]})
+        m = self.page(app, [(self.found, 3), (other, 1)])
+        self.assertEqual([i.label for i in m.items], [str(self.found), f"Use the one found: {other}", "More folders"])
+        self.press_on(app, m, f"Use the one found: {other}")
+        self.assertEqual(self.saved()["roms_dir"], str(other))
+
+    def press_on(self, app, m, label):
+        app.menu = m
+        self.press(app, label)
+
+    def test_it_draws(self):
+        app = self.ready()
+        app.menu = self.page(app, [])
+        app.render()
 
 
 if __name__ == "__main__":

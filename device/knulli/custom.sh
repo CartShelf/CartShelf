@@ -24,6 +24,7 @@
 #    Don't just delete this file: Knulli would then boot to a black screen until
 #    system.es.atstartup=0 is removed from system/knulli.conf.
 # What happened at each boot is written to system/cartshelf/boot.log (system/retroshelf/ before the rename).
+# It also starts device/knulli/wifi-wake.sh: Wi-Fi switched off and on once when it is stuck after a wake.
 
 # CartShelf can live in two places: installed as a PortMaster port
 # (roms/ports/cartshelf/app) or by tools/install_to_card.py / install_to_sp.py (system/cartshelf/app).
@@ -120,6 +121,12 @@ start)
 	[ "$DATA" = /userdata/system/cartshelf ] && [ ! -e "$DATA/.moved-from-retroshelf" ] && [ -f "$OLD_DATA/disable" ] \
 		&& { es_at_boot; start_es; exit 0; }  # OLD-NAME: turned off before the rename
 	move_settings && log "settings in $DATA"
+	# Wi-Fi back after the handheld wakes up (device/knulli/wifi-wake.sh): it only sleeps between checks, so it never
+	# keeps the handheld awake. Off switch: an empty file wifi-wake.off in the settings folder.
+	if [ -f "$APP/device/knulli/wifi-wake.sh" ]; then
+		/bin/bash "$APP/device/knulli/wifi-wake.sh" run "$DATA" > /dev/null 2>&1 < /dev/null &
+		log "Wi-Fi wake watcher started"
+	fi
 	[ -f "$APP/main.py" ] || fall_back "CartShelf not found"
 	python3 -c "import pygame" 2>/dev/null || fall_back "python3 or pygame missing"
 	(
@@ -145,7 +152,12 @@ start)
 		# ports can't find PortMaster and fail with exit 127.
 		export HOME=/userdata/system LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 XDG_RUNTIME_DIR=/var/run SDL_NOMOUSE=1
 		. /etc/profile.d/dbus.sh 2>/dev/null
-		python3 main.py >> "$DATA/console.log" 2>&1 &
+		# through the start loop when it is there: it runs a game CartShelf handed over and starts CartShelf again (handoff.py)
+		if [ -f "$APP/device/knulli/cartshelf-loop.sh" ]; then
+			/bin/bash "$APP/device/knulli/cartshelf-loop.sh" "$APP" "$DATA" >> "$DATA/console.log" 2>&1 &
+		else
+			python3 main.py >> "$DATA/console.log" 2>&1 &
+		fi
 		RS=$!
 		# CartShelf is up after a few seconds: from now on, skip EmulationStation at boot
 		(

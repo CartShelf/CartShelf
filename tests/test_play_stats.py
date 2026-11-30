@@ -107,7 +107,7 @@ class AppTests(unittest.TestCase):
         self.assertLessEqual(len(page.items), 7)
         shelves = next(i for i in page.items if i.label == "Shelves").action()
         item = next(i for i in shelves.items if i.label == "All Games shelf")
-        self.assertIn("Show empty systems", [i.label for i in shelves.items])
+        self.assertIn("Systems without games", [i.label for i in shelves.items])
         item.load()
         self.assertTrue(item.value)
         item.change(False)

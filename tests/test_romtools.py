@@ -118,7 +118,7 @@ class Group1Tests(unittest.TestCase):
                     (lib / "bios" / name).unlink()
 
     def test_other_systems_still_reported(self):
-        for rel, name in (("X (USA).min", "Pokemon Mini"), ("Y (USA).32x", "Sega 32X"), ("Z (USA).lnx", "Atari Lynx")):
+        for rel, name in (("X (USA).min", "Pokemon Mini"), ("Y (USA).col", "ColecoVision"), ("Z (USA).int", "Intellivision")):
             e = self.scan(rel, role="source")[rel]
             self.assertEqual((e.system, e.other), ("", name))
 

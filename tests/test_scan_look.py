@@ -34,8 +34,8 @@ class ScanLookTests(unittest.TestCase):
 
     def case_centre(self, i, total):
         from cartshelf import scan_look as sl
-        x0 = (720 - (total * sl.CASE_W + (total - 1) * sl.CASE_GAP)) // 2
-        return x0 + i * (sl.CASE_W + sl.CASE_GAP) + sl.CASE_W // 2, sl.SHELF_Y - 30
+        x0, step, case_w, _ = sl.layout(total, 720)          # (more than 20 systems: the narrowed row, owner's "A")
+        return int(x0 + i * step) + case_w // 2, sl.SHELF_Y - 30
 
     def test_read_systems_are_coloured_and_the_rest_are_outlines(self):
         import pygame

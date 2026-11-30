@@ -33,7 +33,7 @@ class NoAiLabelTests(unittest.TestCase):
 
     def test_picture_choices_are_named_cartshelf(self):
         cart = self.item("Cart pictures")
-        self.assertEqual(cart.options, [("skraper", "Skraper photos"), ("cartshelf", "CartShelf")])
+        self.assertEqual(cart.options, [("skraper", "Your own pictures"), ("cartshelf", "CartShelf")])
         console = self.item("Console pictures")
         self.assertEqual(console.options, [("cartshelf", "CartShelf"), ("own", "Your own pictures")])
         for it in (cart, console):

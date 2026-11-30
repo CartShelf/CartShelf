@@ -17,9 +17,20 @@ log = logging.getLogger(__name__)
 _warned: set = set()
 
 
+UNTRUSTED_MOUNT = 448               # Windows: "the path cannot be traversed because it contains an untrusted mount point"
+
+
 def warn(path, exc) -> None:
-    """One warning per folder for unreadable items."""
+    """One warning per folder for unreadable items. A link Windows won't let CartShelf follow (an EmuDeck media folder that is a
+    junction into storage\\downloaded_media; owner's PC 2026-11-28: 60 "damaged card?" warnings) isn't damage: said once a run, as
+    information. Those pictures still come: ES-DE's downloaded_media is read directly (library.EXTRA_MEDIA)."""
     folder = os.path.dirname(str(path)) or str(path)
+    if getattr(exc, "winerror", None) == UNTRUSTED_MOUNT:
+        if "untrusted" not in _warned:
+            _warned.add("untrusted")
+            log.info("links Windows won't follow (untrusted mount point), skipped, e.g. %s; the art they lead to is read from "
+                     "ES-DE's downloaded_media itself", folder)
+        return
     if folder not in _warned:
         _warned.add(folder)
         log.warning("unreadable, skipped (damaged card?): %s: %s", folder, exc)
@@ -102,7 +113,7 @@ class Said(str):
 
 
 NAMES = {"state.json": "favourites and play time", "theme.json": "look and colours", "desk.json": "desk stickers", "folders.json": "custom folders",
-         "config.json": "settings", "accounts.json": "accounts", "pads.json": "controller set-ups", "moonlight.json": "streaming settings", "background.json": "background mode",
+         "config.json": "settings", "accounts.json": "accounts", "pads.json": "controller set-ups", "moonlight.json": "streaming settings", "background.json": "desktop background",
          "custom_shelves.json": "added programs", "rom_folders.json": "game folders", "not_sure.json": "your answers about files",
          "found_emulators.json": "chosen emulators"}
 PRIVATE = ("accounts.json",)

@@ -85,8 +85,8 @@ SYSTEM_SORTS = ("default", "recent", "az", "games", "year")
 SYSTEM_NAMES = {"default": "Standard", "recent": "Recently used", "az": "A-Z", "games": "Most games",
                 "year": "Release year"}
 # first release anywhere (Japan for most); Ports has none and goes last
-RELEASE_YEARS = {"c64": 1982, "nes": 1983, "mastersystem": 1985, "pcengine": 1987, "megadrive": 1988,
-                 "pcenginecd": 1988, "gb": 1989, "snes": 1990, "gamegear": 1990, "segacd": 1991, "psx": 1994, "n64": 1996, "gbc": 1998,
+RELEASE_YEARS = {"atari2600": 1977, "dos": 1981, "c64": 1982, "nes": 1983, "mastersystem": 1985, "atari7800": 1986, "pcengine": 1987, "megadrive": 1988,
+                 "pcenginecd": 1988, "gb": 1989, "lynx": 1989, "snes": 1990, "gamegear": 1990, "neogeo": 1990, "segacd": 1991, "psx": 1994, "saturn": 1994, "sega32x": 1994, "virtualboy": 1995, "n64": 1996, "gbc": 1998, "ngpc": 1999, "wswanc": 1999,
                  "dreamcast": 1998, "gba": 2001, "nds": 2004, "psp": 2004, "pico8": 2015}
 PINNED = ("search", "favorites", "recents", "new", "all")    # always first, in this order (all: All Games)
 

@@ -24,7 +24,7 @@
 ; /DPreview (screenshots of the wizard pages only): different AppId, not uninstallable, installs one file into a
 ; temp folder, no shortcuts. Never for a build that is handed out.
 #ifndef AppVersion
-  #define AppVersion "0.9.2"
+  #define AppVersion "0.9.3"
 #endif
 #ifndef Src
   #define Src "..\dist\CartShelf-PC"

@@ -274,7 +274,7 @@ class AppTests(unittest.TestCase):
         self.app.theme.console_systems = {"n64": {"colour": "#7a3fa6", "finish": "clear"}}
         _, it = self.page(game=self.app.game)
         it["Colour"].change("console")
-        next(i for k, i in it.items() if k.startswith("Use for all")).action()
+        next(i for k, i in it.items() if k.startswith("Use for all")).action().items[-1].action()     # (it asks first: yes)
         self.assertEqual(self.app.theme.cart_systems["n64"], {"colour": "console"})
         self.assertEqual(shells.resolve(self.app.theme, self.app.game), ("#7a3fa6", "clear"))
 

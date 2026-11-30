@@ -42,6 +42,8 @@ class Base(unittest.TestCase):
     def make(self):
         with mock.patch("cartshelf.pc.sources", return_value=[]):
             self.app = App(load_config(str(self.root / "roms"), str(self.root / "data"), dry_run=True, windowed=True, profile=self.profile), headless=True)
+        app = self.app       # (before the folder goes: its label threads end; full suites 2026-11-30, WinError 145 removing data/cache)
+        self.addCleanup(lambda: self.assertTrue(app.renderer.art.stop(10.0)))
         self.th = self.app.theme
 
     def games(self, sid):
@@ -135,7 +137,7 @@ class Colours(Base):
         self.shuffle()
         want = shells.resolve(self.th, g)
         page = menus.cart_colour_menu(self.app, game=g).load()
-        next(i for i in page.items if i.label == "Use for all GBC").action()
+        next(i for i in page.items if i.label == "Use for all GBC carts").action().items[-1].action()      # (it asks first: yes)
         self.assertEqual(set(self.looks("gbc").values()), {want})
 
     def test_the_shape_decides(self):
@@ -227,17 +229,20 @@ class ThePage(Base):
     def test_its_rows(self):
         page = cs.page(self.app).load()
         self.app.menu = page
-        self.assertEqual([i.label for i in page.items], ["Shuffle all systems", "My own colours too", "To colour", "As they are", "Back to before"])
-        self.assertEqual((self.item(page, "To colour").value, self.item(page, "As they are").value), ("32 of 37 games", "SNES, discs"))
-        self.item(page, "Back to before").action()
+        self.assertEqual([i.label for i in page.items], ["Shuffle all systems", "My own colours too", "To colour", "As they are"])   # no Back to
+        self.assertEqual((self.item(page, "To colour").value, self.item(page, "As they are").value), ("32 of 37 games", "SNES, discs"))  # before yet
         self.assertEqual(self.th.cart_shuffle, {})
         self.item(page, "Shuffle all systems").action()
         self.assertEqual([i.label for i in page.items][:3], ["Shuffle again", "My own colours too", "Coloured"])
+        self.assertEqual(page.items[-1].label, "Back to before")                  # there once something is shuffled (owner's pick A, 2026-11-30)
         seed = cs.state(self.th)["seed"]
         self.item(page, "Shuffle again").action()
         self.assertNotEqual(cs.state(self.th)["seed"], seed)
+        page.sel = len(page.items) - 1
         self.item(page, "Back to before").action()
         self.assertEqual(([i.label for i in page.items][0], self.th.cart_shuffle), ("Shuffle all systems", {}))
+        self.assertNotIn("Back to before", [i.label for i in page.items])        # gone again, the cursor on the last row there is
+        self.assertEqual(page.sel, len(page.items) - 1)
         self.app.render()
 
     def test_my_own_colours_too_is_at_once_and_back(self):

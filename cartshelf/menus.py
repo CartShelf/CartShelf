@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from . import __version__, add_system, share_saves, video
-from .config import on_device, save_setting
+from .config import on_device, save_setting, shown_folder
 from .device import boot_enabled, boot_script_installed, set_boot_enabled
 from .systems import BY_ID, SYSTEMS
 
@@ -353,28 +353,54 @@ def hide_item(app, game) -> "Item":
                 help=f"Takes {game.title} off every shelf. Games & Library > Shelves > Hidden games brings it back.")
 
 
+HIDDEN_SAYS = "Off the Systems page and the shelves. A brings one back."
+
+
 def hidden_page(app, start: int = 0) -> Menu:
-    """Hidden systems first, then hidden games: a switch each (on = hidden); switching one off puts it back (owner, 2026-11-25)."""
+    """Hidden systems first, then hidden games (owner, 2026-11-25). A on one brings it back at once and it leaves the list (owner's pick A,
+    2026-11-30, inner-menus review item 26: they were switches, On = hidden, which read the wrong way round)."""
     by_key = {g.key: g for games in app.library.values() for g in games}
     systems = {s.id: s for s in app.systems}
     off = [systems[sid] for sid in sorted(add_system.hidden(app.cfg)) if sid in systems]
     keys = [("system", s) for s in off] + [("game", k) for k in app.state.hidden]
+    menu = Menu(HIDDEN_TITLE, [])
 
-    def row(what):
+    def again(at: int) -> None:
+        """The page without the one brought back, the cursor where it was."""
+        if app.menu is not menu:
+            return
+        page = hidden_page(app, start)
+        page.parent, page.sel = menu.parent, min(at, max(0, len(page.items) - 1))
+        app.menu = page.load()
+
+    def bring_back(what, at):
+        kind, key = what
+        if kind == "system":
+            add_system.set_hidden(app, key, False)
+            app.notify(f"Back on the Systems page: {key.name}", 3)
+        else:
+            g = by_key.get(key)
+            if g is not None:
+                app.set_hidden(g, False)                 # (says so itself)
+            else:
+                app.state.set_hidden(key, False)
+                app.state.save()
+        again(at)
+
+    def row(what, at):
         kind, key = what
         if kind == "system":
             n = len(app.library.get(key.id, []))
-            return Item(key.name, "toggle", get=lambda: key.id in add_system.hidden(app.cfg), set=lambda v: add_system.set_hidden(app, key, bool(v)),
-                        help=f"The whole system, {n} game{'s' if n != 1 else ''}. Off: back on the Systems page.")
+            return Item(key.name, action=lambda: bring_back(what, at), right="Bring back",
+                        help=f"The whole system, {n} game{'s' if n != 1 else ''}: back on the Systems page.")
         g = by_key.get(key)
         title = g.title if g else key.partition(":")[2] or key
-        return Item(title, "toggle", get=lambda: app.state.is_hidden(key),
-                    set=lambda v: app.set_hidden(g, bool(v)) if g else app.state.set_hidden(key, bool(v)),
-                    help="On: hidden from every shelf. Off: back on its shelves.")
-    items = [row(k) for k in keys[start:start + HIDDEN_ROWS]]
+        return Item(title, action=lambda: bring_back(what, at), right="Bring back", help="Back on its shelves.")
+    menu.items = [row(k, i) for i, k in enumerate(keys[start:start + HIDDEN_ROWS])]
     if len(keys) > start + HIDDEN_ROWS:
-        items.append(submenu("More", lambda: hidden_page(app, start + HIDDEN_ROWS), "The rest."))
-    return Menu(HIDDEN_TITLE, items, paragraph=() if items else ("Nothing is hidden.",))
+        menu.items.append(submenu("More", lambda: hidden_page(app, start + HIDDEN_ROWS), "The rest."))
+    menu.paragraph = (HIDDEN_SAYS,) if menu.items else ("Nothing is hidden.",)
+    return menu
 
 
 # -- custom folders (folders.py, owner 2026-11-22; both builds) --------------------------------------------------
@@ -541,9 +567,13 @@ def this_folder(app, shelf) -> Menu:
 # systems in groups of at most 7 (owner, 2026-11-21: no scrolling); only systems with games
 SYSTEM_GROUPS = (
     ("Nintendo", ("nes", "snes", "n64", "gb", "gbc", "gba", "nds")),
-    ("Sega & PC Engine", ("megadrive", "mastersystem", "gamegear", "segacd", "dreamcast", "pcengine",
-                          "pcenginecd")),
-    ("PlayStation & more", ("psx", "psp", "c64", "pico8", "ports")),
+    # missing-systems group 2 (2026-11-30): Sega has its own group (Saturn, then 32X), the PC Engines go beside PlayStation
+    ("Sega", ("megadrive", "mastersystem", "gamegear", "segacd", "sega32x", "saturn", "dreamcast")),
+    ("PlayStation & more", ("psx", "psp", "pcengine", "pcenginecd", "ports")),
+    # missing-systems group 2 (2026-11-30): one group, so the PC's colour page keeps its seven rows
+    ("Arcade & more", ("fbneo", "mame", "neogeo", "ngpc", "atari2600", "atari7800")),
+    # group 4 (owner, 2026-11-30): computers and small handhelds (DOS, Lynx, WonderSwan, Virtual Boy as each lands)
+    ("Computers & handhelds", ("c64", "pico8", "dos", "scummvm", "lynx", "wswanc", "virtualboy")),
 )
 GROUP_MAX = 7
 
@@ -620,7 +650,8 @@ def system_settings(app, sid: str) -> Menu:
         conf_choice(app, "Smooth picture", f"{sid}.smooth", ON_OFF),
         conf_choice(app, "Shader", f"{sid}.shaderset", SHADERS),
         conf_choice(app, "Rewind", f"{sid}.rewind", ON_OFF),
-        conf_choice(app, "Auto save / load", f"{sid}.autosave", ON_OFF),
+        conf_choice(app, "Resume prompt", f"{sid}.autosave", ON_OFF,    # the same name as Game Settings' (owner's pick A, 2026-11-30): it was "Auto save / load"
+                    "Saves when you quit a game; next time asks Resume or Start over. Default: as in Game Settings."),
     ]
     return Menu(BY_ID[sid].name, items)
 
@@ -800,7 +831,7 @@ def back_items(app) -> list:
     if getattr(app, "back", None) is None:
         return []
     from .pc import background
-    return [submenu("Background mode", lambda: background.settings_menu(app),
+    return [submenu(background.TITLE, lambda: background.settings_menu(app),
                     help_text="CartShelf behind your windows, on one display. Off unless you turn it on.")]
 
 
@@ -844,7 +875,11 @@ def wifi_items(app) -> list:
             app.background("Connecting...", lambda: dev.wifi_connect(ssid, dev.conf.get("wifi.key")),
                            refreshed(f"Wi-Fi on: {ssid}"))
         else:
-            app.notify("Choose a network first")
+            # no network chosen yet: the list opens at once (owner's pick A, 2026-11-30, inner-menus review item 25); it only said "Choose a
+            # network first" and the switch stayed Off. This page shows the switch as it really is when the list closes.
+            if app.menu is not None:
+                app.menu.load()
+            app.open_submenu(wifi_networks(app))
     return [
         Item("Wi-Fi", "toggle", get=dev.wifi_enabled, set=set_wifi),
         submenu("Choose network", lambda: wifi_networks(app), "Scan for networks and connect."),
@@ -980,6 +1015,9 @@ def _thumb_row(app) -> bool:
 def look(app) -> Menu:
     cfg, android = app.cfg, android_build(app)
     pref = lambda key, after=None: _pref(cfg, key, after)    # noqa: E731
+    device = "on this device"         # (the touch menu says "on this phone")
+    where = lambda name: (f"{shown_folder(cfg.data_dir, name)} {device}" if android    # noqa: E731
+                          else f"{shown_folder(cfg.data_dir, name)} (see Nicer pictures.txt)")
     return Menu("Look", [
         submenu("Theme", lambda: theme_menu(app),
                 "Colours of the background, the shelf and the menu highlight."),
@@ -991,26 +1029,20 @@ def look(app) -> Menu:
              help="How big the consoles are on the Systems page. X there changes it too."),
         *([Item("Arrows", "toggle", get=lambda: cfg.thumb_arrows, set=pref("thumb_arrows"),
                 help="Left and right buttons at the bottom of an upright screen.")] if _thumb_row(app) else []),
-        Item("Cart pictures", "choice", options=[("skraper", "Skraper photos"), ("cartshelf", "CartShelf")],
+        Item("Cart pictures", "choice",
+             options=[("skraper", "Your own pictures"), ("cartshelf", "CartShelf")],   # (stored "skraper": the old name)
              get=lambda: cfg.cart_art, set=app.set_cart_art,
-             help="Skraper photos: a photo of the real cart when Skraper found one. "
-                  "CartShelf: CartShelf's own carts, drawn in code, for every game, with the label printed on."),
+             help="Your own: a photo of the game's real cart when Skraper found one, else your own blank cart picture "
+                  f"with the game's label on it: one per shape, named like gba.png, in {where('carts')}. "
+                  "CartShelf: its own carts, drawn in code, for every game, with the label printed on."),
         Item("Console pictures", "choice", options=[("cartshelf", "CartShelf"), ("own", "Your own pictures")],
              get=lambda: cfg.console_art, set=app.set_console_art,
-             help="CartShelf: its own drawn consoles. Your own: pictures in system/retroshelf/consoles "  # RENAME-STEP2
-                  "on the card (see Nicer pictures.txt)."),
+             help=f"CartShelf: its own drawn consoles. Your own: pictures in {where('consoles')}."),
         Item("Video snaps", "choice", options=[(m, video.NAMES[m]) for m in video.MODES if m != "behind" or not android],
              get=lambda: app.video_mode() if android else cfg.video_snaps, set=pref("video_snaps"),
              help="Four pictures from a game's clip, on its label, after resting on it for a second." if android else
              "A game's video plays after resting on it for a second: on its label, or behind the shelf."),
     ])
-
-
-def _demo_row(app) -> list:
-    if not pc_build(app):
-        return []
-    from .pc import demo_games
-    return demo_games.switch(app)
 
 
 def library_page(app) -> Menu:
@@ -1046,11 +1078,7 @@ def library_page(app) -> Menu:
     rows += [
         Item("Play stats", action=app.open_stats, help="Your total play time, most played games and systems."),
         submenu("Shelves", lambda: Menu("Shelves", [
-            *([submenu(add_system.TITLE, lambda: add_system.page(app), add_system.HELP)] if add_system.offered(app) else []),
-            Item("Show empty systems", "toggle", get=lambda: cfg.show_empty_systems,
-                 set=pref("show_empty_systems", app.build_shelves),
-                 help="Systems with no games: hidden (off) or shown with 0 games (on)."),
-            *_demo_row(app),
+            add_system.mode_row(app),        # Systems without games (owner's pick A, 2026-11-30): was Add a system, Show empty systems, Demo games
             Item("Add button", "toggle", get=lambda: cfg.add_button, set=pref("add_button", app.build_shelves),
                  help="The + at the end of the Systems page."),
             Item("New Games shelf", "toggle", get=lambda: cfg.new_games_shelf,
@@ -1178,12 +1206,16 @@ def advanced(app) -> Menu:
     if knulli_build(app):
         items.append(conf_choice(app, "Show framerate", "global.showFPS", ON_OFF,
                                  "Frames per second in the corner while a game runs."))
+        from . import game_memory, handoff       # Close CartShelf while playing (owner 2026-11-29; handoff.py): the handheld itself
+        if game_memory.handheld(app.cfg) and on_device():   # (the SP profile on a PC has Sharp scaling there instead)
+            items.append(handoff.setting_item(app))
     if not on_device() and not android_build(app):     # PC window scaling (Android fits the screen itself)
         items.append(Item("Sharp scaling", "toggle", get=lambda: cfg.sharp_scaling,
                           set=pref("sharp_scaling", app.resize_display),
                           help="PC only: enlarge in whole steps without smoothing, like the device screen."))
     if not android_build(app) or kiosk_possible(app):
-        items.append(submenu("Kiosk mode", lambda: Menu("Kiosk mode", app.kiosk.menu_items(app), paragraph=(KIOSK_DARK,) if pc else ()),
+        from .kiosk import PAGE as KIOSK_PAGE
+        items.append(submenu(KIOSK_PAGE, lambda: Menu(KIOSK_PAGE, app.kiosk.menu_items(app), paragraph=(KIOSK_DARK,) if pc else ()),
                              "Hide settings and editing (for kids, a gift, a shared machine); a button combo unlocks."))
     if knulli_build(app):
         items.append(submenu("Start-up", lambda: startup_page(app), STARTUP_HELP))
@@ -1357,6 +1389,7 @@ COLOURS = "Cart & console colours"
 
 # the PC's and Android's own systems, beside SYSTEM_GROUPS
 NEWER_GROUPS = (("Newer Nintendo", ("gc", "wii", "wiiu", "n3ds", "switch")), ("Newer PlayStation & Xbox", ("ps2", "ps3", "xbox")))
+NEWER = "Newer consoles"      # the colour page's one row for both NEWER_GROUPS
 
 
 def system_of(app, sid: str):
@@ -1381,7 +1414,16 @@ def colour_systems(app) -> Menu:
         groups = [(name, [sid for sid in members if sid in ids]) for name, members in SYSTEM_GROUPS + NEWER_GROUPS]
         rest = [sid for sid in ids if not any(sid in members for _, members in groups)]
         groups = [g for g in groups + [("Other systems", rest)] if g[1]]
-        items = [submenu(name, lambda name=name, members=members: Menu(name, rows(members)),
+        newer = [g for g in groups if g[0] in dict(NEWER_GROUPS)]
+        if len(newer) > 1:       # one "Newer consoles" row opens them (owner's pick A, 2026-11-30): the page keeps 7 rows
+            groups = [g for g in groups if g not in newer] + [(NEWER, [sid for _, members in newer for sid in members])]
+
+        def page(name, members):
+            if name == NEWER:
+                return Menu(name, [submenu(n, lambda n=n, m=m: Menu(n, rows(m)), ", ".join(system_of(app, sid).short for sid in m))
+                                   for n, m in newer])
+            return Menu(name, rows(members))
+        items = [submenu(name, lambda name=name, members=members: page(name, members),
                          ", ".join(system_of(app, sid).short for sid in members)) for name, members in groups]
     menu = Menu(COLOURS, top + items, preview=True)
     here = getattr(getattr(app.shelf, "system", None), "id", "") if app.mode == "shelf" else ""
@@ -1551,8 +1593,21 @@ def cart_colour_menu(app, game=None, system_id=None) -> Menu:
             cart_shuffle.picked(th, cart_shuffle.SYSTEM + game.system.id)
             own_colours_off()
             app.notify(f"All {game.system.name} carts updated")
-        items.append(Item(f"Use for all {game.system.short}", action=use_for_system,
-                          help=f"Make this the default for every {game.system.name} cart."))
+        # asks first, on the question page (owner's pick A, 2026-11-30, inner-menus review item 22): it recoloured every cart of the system
+        # at once, with only a toast, and the colours they had can't be brought back
+        all_of = f"Use for all {game.system.short} carts"
+
+        def ask():
+            n = len(app.library.get(game.system.id, []))
+
+            def yes():
+                use_for_system()
+                app.menu = asked[0].parent.load() if asked[0].parent is not None else None     # this page again
+            asked = [ask_first(app, f"Use this colour for all {game.system.short} carts?",
+                               [f"Every {game.system.name} cart gets it ({n} game{'s' if n != 1 else ''}). Carts you coloured yourself keep theirs.",
+                                "The colours they have now can't be brought back."], all_of, yes)]
+            return asked[0]
+        items.append(submenu(all_of, ask, f"Make this the default for every {game.system.name} cart. Asks first."))
         items.append(Item("Reset this cart", action=own_colours_off,
                           help="Back to the system's colours. Its shape and label stay."))
     else:

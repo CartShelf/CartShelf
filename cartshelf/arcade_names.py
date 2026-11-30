@@ -1,4 +1,4 @@
-"""Titles for arcade games, whose files are named by short codes (sf2.zip). Not used by any shelf yet (group 2).
+"""Titles for arcade games, whose files are named by short codes (sf2.zip): the fbneo and mame shelves (library.py).
 
 Owner's picks (2026-11-22): two shelves (fbneo, mame); a title comes from, in this order:
   1. gamelist.xml, unless its name only repeats the code
@@ -14,7 +14,7 @@ import html
 import re
 from pathlib import Path
 
-SYSTEMS = ("fbneo", "mame")
+SYSTEMS = ("fbneo", "mame", "neogeo")
 MAX_BYTES = 32 * 1024 * 1024   # a names list bigger than this isn't one (ES-DE's is 4.5 MB)
 
 # typed by hand: common games Wikidata's property didn't have (2026-11-22)

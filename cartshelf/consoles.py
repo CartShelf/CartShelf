@@ -309,6 +309,15 @@ def render_console(shelf_id: str, height: int | None = None, dirs=()):
     return s
 
 
+# STAND-IN icons: a system without a drawn console of its own shows another one's (assets/consoles_drawn/<that>.png) until
+# the cart session draws its own (2026-11-30): the arcade shelves show the arcade cabinet (tools/draw_arcade.py).
+# no console of their own drawn yet: the generic Deck-style drawing (ports.png) rather than another make's console
+STAND_IN = {"fbneo": "arcade", "mame": "arcade", "neogeo": "arcade", "atari2600": "ports", "atari7800": "ports",
+            "saturn": "ports", "sega32x": "megadrive", "ngpc": "ports",
+            "scummvm": "ports", "dos": "ports", "lynx": "ports", "wswanc": "ports",
+            "virtualboy": "ports"}      # (the 32X sits on a Mega Drive)
+
+
 class ConsoleCache:
     def __init__(self, dirs=(), own=(), badge=None, drawn=(), aliases=None, special=None):
         """dirs: picture folders (the last resort before a drawing); own: the owner's

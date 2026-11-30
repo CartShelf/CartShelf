@@ -192,7 +192,7 @@ class WatcherTests(unittest.TestCase):
             return None if r is None else (r * 100 + 127) // 255
         return osd.LevelWatcher(get_volume or (lambda: self.volume[0]), lambda: None, held=self.held,
                                 backlight=raw, light_percent=pct, which=lambda: self.kind[0],
-                                sleep=self.clock.sleep)
+                                sleep=self.clock.sleep, key_up=Path(self.tmp.name) / "volume-key.up")
 
     def press(self):
         self.held.write_text("")
@@ -269,6 +269,83 @@ class WatcherTests(unittest.TestCase):
         w.step(state)
         self.assertEqual(w.latest[:2], ("volume", 100))
         self.assertAlmostEqual(self.clock.t, w.VOLUME_WAIT)     # waited its most, no longer
+
+    def let_go(self, ns):
+        """volume-key.sh's "release": its up file, written at this time."""
+        up = Path(self.tmp.name) / "volume-key.up"
+        up.write_text("1")
+        os.utime(up, ns=(ns, ns))
+
+    def test_a_late_step_after_an_old_level_ends_on_the_real_value(self):
+        # owner, 2026-11-27: "cant hit 100%". A tap missed before (90 -> 95, never seen) left the card's level old; the
+        # next press stopped at the first different read (95) while its own step to 100 landed after the release: the
+        # card stayed at 95. Now the volume is read again for a moment after the press and its release.
+        w, state = self.watcher(), {"volume": 90}
+        w.VOLUME_EVERY = 0                            # (the reads' spacing is tested below)
+        self.kind[0] = "volume"
+        self.volume[0] = 95                           # the missed tap
+        w.step(state)
+        self.press()
+        w.step(state)
+        self.assertEqual(w.latest[:2], ("volume", 95))
+        self.release()
+        w.step(state)
+        self.volume[0] = 100                          # this press's own step, late
+        w.step(state)
+        self.assertEqual(w.latest[:2], ("volume", 100))
+        state["volume_until"] = 0                     # after the moment: not read any more
+        self.volume[0] = 40
+        w.step(state)
+        self.assertEqual(w.latest[:2], ("volume", 100))
+
+    def test_a_tap_whose_held_file_was_never_seen(self):
+        # volume-key.sh lets volume-button go at once on a tap (2026-11-28): its held file lives ~50 ms, less than a check
+        w, state = self.watcher(), {"volume": 95}
+        w.VOLUME_EVERY = 0
+        self.let_go(1_000_000_000)
+        w.step(state)                                 # (the first look only notes the up file)
+        self.assertIsNone(w.latest)
+        self.volume[0] = 100
+        self.let_go(2_000_000_000)                    # pressed and let go between two checks
+        w.step(state)
+        self.assertEqual(w.latest[:2], ("volume", 100))
+
+    def test_letting_go_shows_a_volume_card_only_when_the_volume_changed(self):
+        w, state = self.watcher(), {"volume": 50}
+        w.VOLUME_EVERY = 0
+        self.let_go(1_000_000_000)
+        w.step(state)
+        self.press()                                  # MENU + volume: brightness
+        w.step(state)
+        self.raw[0] = 230
+        self.let_go(2_000_000_000)
+        w.step(state)
+        self.release()
+        for _ in range(3):
+            w.step(state)
+        self.assertEqual(w.latest[0], "brightness")
+        self.let_go(3_000_000_000)                    # a let-go that changed nothing (an unseen MENU + volume tap)
+        for _ in range(3):
+            w.step(state)
+        self.assertEqual(w.latest[0], "brightness")
+
+    def test_reads_after_a_press_are_few(self):
+        reads = []
+        w, state = self.watcher(lambda: reads.append(1) or 50), {"volume": 50}
+        self.kind[0] = "volume"
+        w.step(state)
+        self.press()
+        w.step(state)
+        self.release()
+        w.step(state)
+        before = len(reads)
+        for _ in range(10):                           # ten quick checks right after: at most one more read
+            w.step(state)
+        self.assertLessEqual(len(reads) - before, 1)
+        fresh, t = self.watcher(), time.monotonic()                # (no card up): checked often only while followed
+        self.assertTrue(fresh.active({"volume_until": t + 0.5}, t))
+        self.assertFalse(fresh.active({"volume_until": t - 0.1}, t))
+        self.assertLessEqual(w.VOLUME_FOLLOW / w.VOLUME_EVERY, 4)  # ~3 reads of ~70 ms after a press, no more
 
     def test_unsure_press_shows_the_volume_of_now_not_of_before_the_wait(self):
         w, state = self.watcher(), {"volume": 50}

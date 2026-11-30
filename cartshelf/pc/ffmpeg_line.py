@@ -2,7 +2,7 @@
 
 The first time a video feature needs ffmpeg on a shelf (a video preview, a Steam trailer) and none is found, a card along the bottom of the
 shelf, over the chosen cart's label (where its video would play), says ffmpeg_get.ASK with two buttons: A "Get it", B "Not now" (and the mouse). While it asks, A and B are its own; everything else
-is the shelf's as ever. "Get it" downloads it (ffmpeg_get.Fetch, a thread) and the same card shows "N of 78 MB" until it is done, then a
+is the shelf's as ever. "Get it" downloads it (ffmpeg_get.Fetch, a thread) and the same card shows "N of M MB" until it is done, then a
 toast says how it went (ffmpeg_get's own sentences); video.ffmpeg() finds the copy at once. "Not now" is remembered (ffmpeg_get.set_choice):
 no videos, nothing else changes, never asked again. Asked at most once a run. Never downloads without the user's Get it.
 """

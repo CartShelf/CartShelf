@@ -164,6 +164,11 @@ def setup(cfg) -> None:
     # ES-DE's art and gamelists as extra label / title sources (read only; library.EXTRA_*)
     library.EXTRA_MEDIA[:] = [media] if safe_fs.is_dir(media) else []
     library.EXTRA_GAMELISTS[:] = [inst.data / "gamelists"] if (inst.data / "gamelists").is_dir() else []
+    # arcade titles: ES-DE's own MAME names list, read live for the user's sets only, never copied (arcade_names.py)
+    es_path = getattr(inst, "es_path", None)
+    mame = Path(es_path) / "resources" / "MAME" if es_path is not None else None
+    library.ARCADE_LISTS[:] = ([mame / "mamenames.xml", mame / "mamebioses.xml", mame / "mamedevices.xml"]
+                               if mame is not None and safe_fs.is_file(mame / "mamenames.xml") else [])
 
 
 def emulator_table(cfg, refresh: bool = False):

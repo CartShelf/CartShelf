@@ -100,8 +100,10 @@ class KioskHookTests(unittest.TestCase):
         self.assertIsNone(self.app.combo_entry)
 
     def test_scraper_keys_moved_to_accounts(self):
-        self.assertIn("Scraper keys", [i.label for i in menus.accounts(self.app).items])
-        self.assertNotIn("Scraper keys", [i.label for i in menus.advanced(self.app).items])
+        from cartshelf import art_menus
+        self.assertIn("ScreenScraper", [i.label for i in menus.accounts(self.app).items])        # the keys are on its page (2026-11-30)
+        self.assertIn("Developer ID", [i.label for i in art_menus.screenscraper(self.app).items])
+        self.assertNotIn("Scraper keys", [i.label for i in menus.advanced(self.app).items + menus.accounts(self.app).items])
 
 
 if __name__ == "__main__":

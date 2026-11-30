@@ -34,6 +34,9 @@ HELD = Path("/var/run/volume-button.held")
 # written by CartShelf's volume-key.sh on every MENU + volume press (uptime, 1/100 s)
 BRIGHTNESS_MARK = Path("/var/run/cartshelf-brightness-key")
 OLD_BRIGHTNESS_MARK = Path("/var/run/retroshelf-brightness-key")   # an older volume-key.sh writes only this one: read when the new one isn't there  # RENAME-STEP2
+# written by CartShelf's volume-key.sh each time one of the four volume keys is let go (2026-11-28). A quick tap's held
+# file lives only ~50 ms now (volume-key.sh lets volume-button go at once), shorter than a check: this one stays.
+KEY_UP = Path("/var/run/cartshelf-volume-key.up")
 # CartShelf's own key file (device.py KEYS_CONF): with it, volume-key.sh marks every brightness press first
 KEYS_CONF = Path("/userdata/system/configs/multimedia_keys.conf")
 MARK_GAP = 0.15  # s: a brightness press's mark and the held file it leads to are this close (measured: a few ms)
@@ -248,13 +251,21 @@ class LevelWatcher:
     FAST = 1 / 30           # s between checks while a key is down or the card is up
     VOLUME_WAIT = 0.4       # s: a volume press is read again until it has changed, at most this long
     VOLUME_STEP = 0.05
+    # After a volume press (and its release) the volume is read again for a moment and a late change is shown (owner,
+    # 2026-11-27: "the volume ... cant hit 100%"). A press read against a level that was already old (a tap missed
+    # before it) stopped at the first different value, one step behind, and nothing read it again: the card stayed
+    # at 95 while the sound was at 100. ~3 reads of ~70 ms each, in this thread only.
+    VOLUME_FOLLOW = 0.8     # s after the last volume press or release
+    VOLUME_EVERY = 0.25     # s between those reads
 
     def __init__(self, get_volume, get_brightness, held: Path = HELD, backlight=read_backlight,
-                 interval: float = 0.1, which=None, light_percent=read_backlight_percent, sleep=time.sleep):
+                 interval: float = 0.1, which=None, light_percent=read_backlight_percent, sleep=time.sleep,
+                 key_up: Path = KEY_UP):
         self.get_volume, self.get_brightness = get_volume, get_brightness
         self.light_percent = light_percent
         self.which = which or which_key
         self.held, self.backlight, self.interval = held, backlight, interval
+        self.key_up = key_up
         self.sleep = sleep
         self.latest = None
         self.paused = False   # while a game runs
@@ -271,10 +282,32 @@ class LevelWatcher:
         self._stop = True
 
     def _held_stamp(self):
+        return self._stamp(self.held)
+
+    @staticmethod
+    def _stamp(path: Path):
         try:
-            return self.held.stat().st_mtime_ns
+            return path.stat().st_mtime_ns
         except OSError:
             return None
+
+    def _let_go(self, state: dict) -> bool:
+        """Was a volume key let go since the last check (volume-key.sh's up file is newer)? Also a quick tap whose held file
+        came and went between two checks. The first look only notes the file."""
+        up = self._stamp(self.key_up)
+        last = state.get("up", up)
+        state["up"] = up
+        return up is not None and up != last
+
+    def _follow_volume(self, state: dict, now: float) -> None:
+        """For VOLUME_FOLLOW after a volume press: read it again now and then, and show a change."""
+        if now >= state.get("volume_until", 0) or now - state.get("volume_read", 0) < self.VOLUME_EVERY:
+            return
+        state["volume_read"] = now
+        value = self.get_volume()
+        if value is not None and value != state.get("volume"):
+            state["volume"] = value
+            self._post("volume", value)
 
     def _post(self, kind: str, value) -> None:
         if value is not None:
@@ -300,9 +333,10 @@ class LevelWatcher:
         return value
 
     def active(self, state: dict, now: float) -> bool:
-        """Check often: a key is down, the bar follows a fade, a press is not told yet, or the card is up."""
+        """Check often: a key is down, the bar follows a fade, a press is not told yet, the volume is followed, or the card is up."""
         latest = self.latest
         return (state.get("stamp") is not None or state.get("kind") is not None or now < state.get("follow_until", 0)
+                or now < state.get("volume_until", 0)
                 or (latest is not None and now - latest[2] < SHOW + FADE))
 
     def step(self, state: dict) -> None:
@@ -338,6 +372,8 @@ class LevelWatcher:
             if value is not None:
                 state["volume"] = value
             self._post("volume", state.get("volume"))
+            state["volume_read"] = now
+            state["volume_until"] = now + self.VOLUME_FOLLOW
 
         stamp = self._held_stamp()
         before = state.get("stamp")
@@ -345,7 +381,10 @@ class LevelWatcher:
         released = before is not None and stamp is None
         holding = stamp is not None and now - state.get("asked", 0) > 0.2
         state["stamp"] = stamp
+        if self._let_go(state) and state.get("kind") != "brightness":
+            state["volume_until"] = now + self.VOLUME_FOLLOW     # (also a tap whose held file was never seen)
         if not (pressed or released or holding):
+            self._follow_volume(state, now)
             return
         # Which key? volume-button is still running while the key is down, with "volup",
         # "voldown", "briup" or "bridown" as its argument (2026-11-19: guessing from the
@@ -384,7 +423,10 @@ class LevelWatcher:
             value = self._volume_after_press(state.get("volume")) if pressed else self.get_volume()
             if value is not None and (pressed or value != state.get("volume")):
                 self._post("volume", value)
-            state["volume"] = value
+            if value is not None:
+                state["volume"] = value
+            state["volume_read"] = time.monotonic()
+            state["volume_until"] = state["volume_read"] + self.VOLUME_FOLLOW
         if released:
             if state.get("kind") == "brightness":
                 state["follow_until"] = now + 0.6    # let the fade finish on the bar

@@ -37,8 +37,15 @@ STICKERS = [{"sticker": "alien", "x": 432, "y": 144, "angle": 0, "peel": False},
 CONFIG = {"start_on": "home", "games_zoom": "large"}
 
 
+MOVED = ".moved-from-retroshelf"   # pc/data_move.MARKER: a folder moved from the name before is never new, whatever is (not) in it  # RENAME-STEP2
+
+
 def is_new(data_dir) -> bool:
+    """Nothing of CartShelf's has been here: none of its settings files, and not a folder the rename's move made (owner's data,
+    2026-11-28: a moved folder whose settings an uninstall had removed got the built-in look written over the rest)."""
     data = Path(data_dir)
+    if (data / MOVED).exists():
+        return False
     return not any((data / name).exists() for name in SETTINGS_FILES)
 
 

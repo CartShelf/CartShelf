@@ -40,8 +40,9 @@ def ffmpeg(fetched: bool = True) -> str | None:
     """ffmpeg on the PATH (Knulli's /usr/bin/ffmpeg), else CARTSHELF_FFMPEG, else an ffmpeg(.exe)
     next to the running program (the Windows demo .exe bundles one, 2026-11-22). The built PC program's
     own one (tools/pc_main.py names it) comes before the PATH's: the one that was tested (2026-11-24).
-    Last, on Windows: the copy fetched on first need into CartShelf PC's data folder (ffmpeg_get.py, 2026-11-28:
-    public downloads don't bundle it)."""
+    Last, in CartShelf PC only (ffmpeg_get.in_use: main.py's PC branch): the copy fetched on first need into its data
+    folder (ffmpeg_get.py, 2026-11-28: public downloads don't bundle it). Never for the handheld / Android profiles,
+    even on a Windows PC (2026-11-29: a dev run found the PC's own fetched copy in %APPDATA%)."""
     env = os.environ.get("CARTSHELF_FFMPEG")
     if env and getattr(sys, "frozen", False) and Path(env).is_file():
         return env
@@ -56,7 +57,8 @@ def ffmpeg(fetched: bool = True) -> str | None:
                 return str(folder / name)
     if fetched and sys.platform == "win32":
         from . import ffmpeg_get
-        return ffmpeg_get.installed()
+        if ffmpeg_get.in_use():
+            return ffmpeg_get.installed()
     return None
 
 

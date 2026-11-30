@@ -50,7 +50,8 @@ class Base(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.data = Path(tmp.name) / "data"
-        env = mock.patch.dict(os.environ, {"CARTSHELF_PC_DATA": str(self.data)})
+        self.appdata = Path(tmp.name) / "appdata"            # never the owner's real %APPDATA% (the old-folder look)
+        env = mock.patch.dict(os.environ, {"CARTSHELF_PC_DATA": str(self.data), "APPDATA": str(self.appdata)})
         env.start()
         self.addCleanup(env.stop)
         ffmpeg_get._ROOT.clear()
@@ -148,6 +149,66 @@ class ChoiceTests(Base):
         self.assertEqual(threading.active_count(), before)
 
 
+class RenameTests(Base):
+    """%APPDATA%/RetroShelf -> %APPDATA%/CartShelf (2026-11-29): new downloads go to CartShelf, an old one is still used."""
+
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ, {"CARTSHELF_PC_DATA": ""})
+        env.start()
+        self.addCleanup(env.stop)
+        self.new, self.old = self.appdata / "CartShelf", self.appdata / "RetroShelf"
+
+    def put_exe(self, home: Path) -> str:
+        exe = home / "ffmpeg" / "bin" / "ffmpeg.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"MZ")
+        return str(exe)
+
+    def test_the_data_folder_follows_the_apps_rule(self):
+        self.assertEqual(ffmpeg_get.data_root(), self.new)              # neither yet: CartShelf
+        self.old.mkdir(parents=True)
+        self.assertEqual(ffmpeg_get.data_root(), self.old)              # CartShelf PC not started since the rename
+        self.new.mkdir()
+        self.assertEqual(ffmpeg_get.data_root(), self.new)              # moved: CartShelf
+
+    def test_a_copy_in_the_old_folder_is_used_and_not_fetched_again(self):
+        self.new.mkdir(parents=True)
+        exe = self.put_exe(self.old)
+        self.assertEqual(ffmpeg_get.installed(), exe)
+        self.assertFalse(ffmpeg_get.should_ask())
+        self.assertEqual(ffmpeg_get.folder(), self.new / "ffmpeg")      # a new download would go to CartShelf
+        ffmpeg_get.use(self.new)                                        # the app's own data folder: the same
+        self.assertEqual(ffmpeg_get.installed(), exe)
+        if sys.platform == "win32":
+            with mock.patch.object(video.shutil, "which", return_value=None),                     mock.patch.dict(os.environ, {"CARTSHELF_FFMPEG": ""}):
+                self.assertEqual(video.ffmpeg(), exe)
+
+    def test_the_new_folders_copy_comes_first(self):
+        self.new.mkdir(parents=True)
+        self.put_exe(self.old)
+        exe = self.put_exe(self.new)
+        self.assertEqual(ffmpeg_get.installed(), exe)
+
+    def test_an_answer_given_before_the_rename_still_counts(self):
+        (self.old / "ffmpeg").mkdir(parents=True)
+        (self.old / "ffmpeg" / "choice.json").write_text('{"choice": "not now"}', encoding="utf-8")
+        self.new.mkdir()
+        self.assertEqual(ffmpeg_get.choice(), "not now")
+        ffmpeg_get.set_choice("yes")                                     # a new answer: saved in CartShelf, and wins
+        self.assertTrue((self.new / "ffmpeg" / "choice.json").is_file())
+        self.assertEqual(ffmpeg_get.choice(), "yes")
+
+    def test_a_download_lands_in_cartshelf(self):
+        self.new.mkdir(parents=True)
+        self.old.mkdir()
+        data = zip_bytes()
+        f = ffmpeg_get.Fetch(url="u", size=len(data), sha256=hashlib.sha256(data).hexdigest(), opener=Served(data))
+        f.run()
+        self.assertEqual(ffmpeg_get.installed(), str(self.new / "ffmpeg" / "bin" / "ffmpeg.exe"))
+        self.assertFalse((self.old / "ffmpeg").exists())
+
+
 class FindTests(Base):
     def install(self):
         exe = self.data / "ffmpeg" / "bin" / "ffmpeg.exe"
@@ -158,12 +219,27 @@ class FindTests(Base):
     @unittest.skipUnless(sys.platform == "win32", "Windows only")
     def test_found_last_after_todays_search(self):
         exe = self.install()
+        ffmpeg_get.use(self.data)                              # CartShelf PC (main.py's PC branch)
         with mock.patch.object(video.shutil, "which", return_value=None), \
                 mock.patch.dict(os.environ, {"CARTSHELF_FFMPEG": ""}):
             self.assertEqual(video.ffmpeg(), exe)
             self.assertIsNone(video.ffmpeg(fetched=False))
         with mock.patch.object(video.shutil, "which", return_value=r"C:\tools\ffmpeg.exe"):
             self.assertEqual(video.ffmpeg(), r"C:\tools\ffmpeg.exe")             # today's search first
+
+    def test_never_for_the_handheld_or_android(self):
+        """Only CartShelf PC calls use(): other profiles never look in %APPDATA% (where the PC's own copy can be)."""
+        self.install()
+        (self.appdata / "CartShelf" / "ffmpeg" / "bin").mkdir(parents=True)
+        (self.appdata / "CartShelf" / "ffmpeg" / "bin" / "ffmpeg.exe").write_bytes(b"MZ")
+        (self.appdata / "RetroShelf" / "ffmpeg" / "bin").mkdir(parents=True)
+        (self.appdata / "RetroShelf" / "ffmpeg" / "bin" / "ffmpeg.exe").write_bytes(b"MZ")
+        self.assertFalse(ffmpeg_get.in_use())
+        with mock.patch.object(video.shutil, "which", return_value=None), \
+                mock.patch.dict(os.environ, {"CARTSHELF_FFMPEG": "", "CARTSHELF_PROFILE": "android"}), \
+                mock.patch.object(video.sys, "platform", "win32"), \
+                mock.patch.object(ffmpeg_get, "installed", side_effect=AssertionError("looked in %APPDATA%")):
+            self.assertIsNone(video.ffmpeg())
 
     def test_the_helper_looks_there_last(self):
         from scrapehelper import formatter
@@ -192,6 +268,7 @@ class PackagingTests(unittest.TestCase):
             self.assertNotIn("@FFMPEG", text)
         import make_scrape_helper as msh
         self.assertIn("doesn't include it", msh.FFMPEG_FETCHED)
+        self.assertIn(f"about {round(ffmpeg_get.SIZE / 1e6)} MB", msh.FFMPEG_FETCHED)   # follows the pin
 
     def test_assemble_adds_ffmpeg_only_when_asked(self):
         import make_pc

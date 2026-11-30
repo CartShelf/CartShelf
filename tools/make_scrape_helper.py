@@ -38,6 +38,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 
 import make_windows_demo as demo  # noqa: E402  (venv, run, secrets)
+from cartshelf.ffmpeg_get import SIZE as FFMPEG_SIZE  # noqa: E402  (the pinned download's size, for the README)
 
 BUILD = ROOT / "dist" / "helper-build"
 OUT = ROOT / "dist" / "ScrapeHelper"
@@ -77,9 +78,9 @@ text is (the licenses folder@FFMPEG_FOLDER@).
 
 FFMPEG_FETCHED = """
 FFmpeg (https://ffmpeg.org) fits videos. This program doesn't include it: the first time a video
-needs it, the helper offers to get FFmpeg-Builds' own LGPL build from GitHub (about 78 MB, checked
+needs it, the helper offers to get FFmpeg-Builds' own LGPL build from GitHub (about @MB@ MB, checked
 before it is used) into CartShelf's data folder, with its licence and where its source code is.
-"""
+""".replace("@MB@", str(round(FFMPEG_SIZE / 1e6)))
 
 FFMPEG_NOTE = """
 This program includes ffmpeg (https://ffmpeg.org), LGPL build by BtbN

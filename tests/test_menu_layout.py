@@ -21,7 +21,7 @@ from cartshelf.systems import BY_ID, SYSTEMS  # noqa: E402
 # every setting / button / line of the menu before the change (walked 2026-11-21, a PC dry run, a
 # game selected); per-system pages as "<system>|label". "Controller N" lines became one "Controllers".
 OLD = {
-    "24-hour clock", "<system>|Aspect ratio", "<system>|Auto save / load", "<system>|Brightness",
+    "24-hour clock", "<system>|Aspect ratio", "<system>|Resume prompt", "<system>|Brightness",
     "<system>|Colour", "<system>|Emulator", "<system>|Finish", "<system>|Hue", "<system>|Integer scaling",
     "<system>|Reset", "<system>|Rewind", "<system>|Richness", "<system>|Shader", "<system>|Smooth picture",
     "Animations", "Aspect ratio", "Resume prompt", "Background", "Bar colour", "Bar hue",
@@ -32,19 +32,24 @@ OLD = {
     "Highlight colour", "Hue", "IP address", "Integer scaling", "Interface sounds", "Knulli", "Network",
     "Night light", "Password", "Preset", "Quit CartShelf", "Replace all art", "Rescan games",
     "Reset this cart", "Reset to Classic", "CartShelf", "Rewind", "Richness", "Run diagnostics",
-    "Run settings self-test", "Background", "ScreenScraper password", "ScreenScraper user", "Set up controller",
+    "Run settings self-test", "Background", "User", "Set up controller",
     "Shader", "Sharp scaling", "Shelf", "Shelf brightness", "Shelf colour", "Shelf name", "Shelf richness",
-    "Show empty systems", "Show framerate", "Sign out", "Smooth picture", "Start on",
-    "Storage", "Systems size", "Test ScreenScraper sign-in", "TheGamesDB key", "Use for all <system>",
-    "Username", "Video snaps", "Volume", "Wall colour", "Wall richness", "Wi-Fi", "Controllers",
+    "Systems without games", "Show framerate", "Sign out", "Smooth picture", "Start on",
+    "Storage", "Systems size", "Test sign-in", "TheGamesDB key", "Use for all <system>",
+    "Username (for games)", "Video snaps", "Volume", "Wall colour", "Wall richness", "Wi-Fi", "Controllers",
 }
 # (2026-11-22: Game Settings' "Auto save / load" is the "Resume prompt" switch now, the same global.autosave key)
+# (2026-11-30, owner's pick A: a system's own "Auto save / load" is "Resume prompt" too, Default = as in Game Settings)
+# (2026-11-30, owner's pick A: the handheld's RetroAchievements rows say what they are for: "Username (for games)" ...)
+# (2026-11-30, owner's pick A: "Show empty systems" is "Systems without games", Shelves' one row with Add a system and Demo games)
+# (2026-11-30, owner's pick A: ScreenScraper's page holds the sign-in and the keys; "ScreenScraper user" / "Test ScreenScraper sign-in" are
+#  "User" / "Test sign-in" there, its "Password" is one of the old "Password" rows)
 # handheld-only (owner, 2026-11-21: hidden on the PC build)
 HANDHELD_ONLY = {
-    "<system>|Aspect ratio", "<system>|Auto save / load", "<system>|Emulator", "<system>|Integer scaling",
+    "<system>|Aspect ratio", "<system>|Resume prompt", "<system>|Emulator", "<system>|Integer scaling",
     "<system>|Rewind", "<system>|Shader", "<system>|Smooth picture", "Aspect ratio", "Resume prompt",
     "Integer scaling", "Rewind", "Shader", "Smooth picture", "Show framerate", "Volume",
-    "Wi-Fi", "Choose network>", "Network", "Enable", "Username", "Password", "Hardcore mode",
+    "Wi-Fi", "Choose network>", "Network", "Enable", "Username (for games)", "Password", "Password (for games)", "Hardcore mode",
 }
 
 
@@ -119,7 +124,8 @@ class LayoutTests(unittest.TestCase):
         app = self.app("pc")
         got = self.leaves(app)
         self.assertEqual(OLD - HANDHELD_ONLY - got, set())
-        self.assertEqual(got & HANDHELD_ONLY, set())
+        self.assertEqual(got & HANDHELD_ONLY - {"Password"}, set())      # (the PC's ScreenScraper page has a "Password" of its own, 2026-11-30)
+        self.assertEqual({m.title for m, i in menus.walk_items(app) if i.label == "Password"}, {"ScreenScraper"})   # and only there
         tiles = [i.label for i in menus.main_menu(app).items]
         self.assertNotIn("Game Settings", tiles)
         self.assertEqual([i.label for i in menus.display_sound(app).items],

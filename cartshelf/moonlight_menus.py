@@ -330,8 +330,11 @@ def page(app) -> Menu:
     ref: list = []
     items = [_host_item(app, ref)]
     menu = Menu("Moonlight", items)
-    items.append(Item("Pair with PC", "action", help=PAIR_HELP, action=lambda: _pair(app, menu)))
-    items.append(Item("Test connection", "action", help=TEST_HELP, action=lambda: _test(app, menu)))
+    # dim and passed over until the PC's address is in (owner's pick A, 2026-11-30, inner-menus review item 10): they looked ready and only
+    # said "Enter the PC's address first" when pressed. The card under the rows lists the steps.
+    no_host = lambda: not (getattr(menu, "ml_status", None) or {}).get("host")    # noqa: E731 - read with the card (page open, each action)
+    items.append(Item("Pair with PC", "action", help=PAIR_HELP, action=lambda: _pair(app, menu), off=no_host))
+    items.append(Item("Test connection", "action", help=TEST_HELP, action=lambda: _test(app, menu), off=no_host))
     items.append(_quality_item(app, ref))
     items.append(_bitrate_item(app, ref))
     def remove():

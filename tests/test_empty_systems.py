@@ -56,11 +56,11 @@ class EmptySystemsTests(unittest.TestCase):
     def test_the_setting_shows_them_all_and_is_saved(self):
         from cartshelf import menus
         a = self.app()
-        item = menus.find_item(a, "Show empty systems")
-        item.set(True)
+        item = menus.find_item(a, "Systems without games")       # (was the switch Show empty systems: owner's pick A, 2026-11-30)
+        item.set("all")
         self.assertIn("snes", self.ids(a))
         self.assertTrue(load_config(str(self.roms), str(self.data), dry_run=True).show_empty_systems)
-        item.set(False)
+        item.set("hidden")
         self.assertNotIn("snes", self.ids(a))
 
     def test_a_system_appears_once_it_has_games(self):
@@ -78,20 +78,20 @@ class EmptySystemsTests(unittest.TestCase):
     def test_hiding_the_system_in_view_falls_back_to_the_first_visible(self):
         from cartshelf import menus
         a = self.app()
-        item = menus.find_item(a, "Show empty systems")
-        item.set(True)
+        item = menus.find_item(a, "Systems without games")       # (was the switch Show empty systems: owner's pick A, 2026-11-30)
+        item.set("all")
         a.mode = "home"
         a.home_i = self.ids(a).index("snes")
         a.home_cam = float(a.home_i)
-        item.set(False)                               # snes (in view) disappears
+        item.set("hidden")                               # snes (in view) disappears
         self.assertEqual(a.home_i, 0)
         self.assertEqual(a.shelves[a.home_i].id, self.ids(a)[0])
         a.render()                                    # and the page draws
         # the same on an open shelf: back to the Systems page, first system
-        item.set(True)
+        item.set("all")
         a.mode = "home"
         a.enter_shelf(self.ids(a).index("snes"))
-        item.set(False)
+        item.set("hidden")
         self.assertEqual((a.mode, a.home_i), ("home", 0))
         a.render()
 

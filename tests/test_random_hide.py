@@ -170,11 +170,9 @@ class AppTests(unittest.TestCase):
         row = next(i for i in shelves.items if i.label.startswith("Hidden games"))
         self.assertEqual(row.label, "Hidden games and systems (1)")
         listing = row.action()
-        switch = listing.items[0]
-        self.assertEqual(switch.label, hidden_game.title)
-        switch.load()
-        self.assertTrue(switch.value)
-        switch.change(False)
+        row = listing.items[0]
+        self.assertEqual((row.label, row.right), (hidden_game.title, "Bring back"))
+        row.action()                                                                  # A brings it back (owner's pick A, 2026-11-30)
         self.assertIn(hidden_game.key, [g.key for s in self.app.shelves for g in s.games])
         self.assertIn(hidden_game.key, self.app.state.favorites)                     # its data stayed
 

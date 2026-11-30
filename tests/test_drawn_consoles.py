@@ -86,9 +86,12 @@ class DrawnConsoleTests(unittest.TestCase):
         self.assertEqual(cache.drawn, [PROJECT_ROOT / "assets" / "consoles_drawn"])   # one set, every build
         self.assertIsNone(cache.badge)                                # the AI badges are gone
         self.assertEqual(cache.dirs, [])
+        from cartshelf.consoles import STAND_IN
         from cartshelf.systems import SYSTEMS
-        for s in SYSTEMS:                                             # every system has a drawn icon
-            self.assertTrue((PROJECT_ROOT / "assets" / "consoles_drawn" / f"{s.id}.png").is_file(), s.id)
+        for s in SYSTEMS:                     # every system has a drawn icon (its own, or a stand-in's until its own is drawn)
+            name = STAND_IN.get(s.id, s.id)
+            self.assertTrue((PROJECT_ROOT / "assets" / "consoles_drawn" / f"{name}.png").is_file(), s.id)
+            self.assertEqual(cache.aliases.get(s.id, s.id), name, s.id)
 
     def test_own_pictures_still_work_through_the_renderer(self):
         from cartshelf.app import App

@@ -547,7 +547,7 @@ class Pages(Base):
 
     def test_found_ones_and_systems_without(self):
         self.have("DOLPHIN", "MESEN", "SIMPLE64")
-        self.assertEqual(self.open(), ["Dolphin   GC, WII", "Mesen   9 systems", "simple64   found only", "Nintendo 64", "Choose a program ...", "Look again"])
+        self.assertEqual(self.open(), ["Dolphin   GC, WII", "Mesen   10 systems", "simple64   found only", "Nintendo 64", "Choose a program ...", "Look again"])
         self.press("Dolphin")
         self.assertEqual([i.label for i in self.app.menu.items], ["Program", "Starts", "Choose another program ..."])
         self.assertEqual(self.app.menu.items[0].value, str(self.spots["DOLPHIN"][0]))

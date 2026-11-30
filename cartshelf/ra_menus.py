@@ -36,6 +36,9 @@ log = logging.getLogger(__name__)
 KEY_HELP = "Your own key: retroachievements.org > Settings > Keys. Shows your progress; never your password."
 TEST_HELP = "Checks the user name and Web API key over Wi-Fi."
 UPDATE_HELP = "Downloads your latest progress (otherwise every 15 minutes while CartShelf runs)."
+# the handheld page's row names (owner's pick A, 2026-11-30); the PC / Android page has one sign-in and keeps "Web API key" / "Test sign-in"
+HANDHELD_USER, HANDHELD_PASSWORD = "Username (for games)", "Password (for games)"
+HANDHELD_KEY, HANDHELD_TEST = "Web API key (progress here)", "Test the key"
 
 
 def accounts_path(app) -> Path:
@@ -323,6 +326,7 @@ def _games(app) -> list:
 
 def _refresh(app, menu: Menu) -> None:
     menu.ra_status = status_info(app)
+    menu.ra_status["test"] = HANDHELD_TEST if on_knulli(app) else "Test sign-in"      # the card names the page's own test row
 
 
 def _test(app, menu: Menu) -> None:
@@ -406,17 +410,23 @@ def page(app) -> Menu:
     if not on_knulli(app):
         items = [_user_item(app, ref)]
     else:
+        # the handheld has two sign-ins on this page; each row says what it is for (owner's pick A, 2026-11-30, inner-menus review item 9):
+        # the user name + password let the games earn achievements, the Web API key shows the progress here
         items = [
             conf_choice(app, "Enable", "global.retroachievements", ON_OFF[1:],
                         "Free account at retroachievements.org.", unset="0"),
-            conf_text(app, "Username", "global.retroachievements.username"),
-            conf_text(app, "Password", "global.retroachievements.password", secret=True),
+            conf_text(app, HANDHELD_USER, "global.retroachievements.username"),
+            conf_text(app, HANDHELD_PASSWORD, "global.retroachievements.password", secret=True),
             conf_choice(app, "Hardcore mode", "global.retroachievements.hardcore", ON_OFF[1:],
                         "No save states or rewind; earns hardcore points.", unset="0"),
         ]
-    items.append(_key_item(app, ref))
+    key = _key_item(app, ref)
+    items.append(key)
     menu = Menu("RetroAchievements", items)
-    items.append(Item("Test sign-in", "action", help=TEST_HELP, action=lambda: _test(app, menu)))
+    test = Item("Test sign-in", "action", help=TEST_HELP, action=lambda: _test(app, menu))
+    if on_knulli(app):
+        key.label, test.label = HANDHELD_KEY, HANDHELD_TEST
+    items.append(test)
     items.append(Item("Update achievements", "action", help=UPDATE_HELP, action=lambda: _update(app, menu)))
     ref.append(menu)
     menu.ra_page = True

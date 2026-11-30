@@ -87,16 +87,19 @@ class Base(unittest.TestCase):
         return app
 
     def item(self, menu, label):
-        return next(i for i in menu.items if i.label == label)
+        """The row by its name; the handheld's page names its key and test rows by what they are for (2026-11-30)."""
+        names = {label, {"Web API key": ra_menus.HANDHELD_KEY, "Test sign-in": ra_menus.HANDHELD_TEST}.get(label, label)}
+        return next(i for i in menu.items if i.label in names)
 
 
 class Page(Base):
     def test_handheld_page_rows(self):
         menu = ra_menus.page(self.app()).load()
         self.assertEqual([i.label for i in menu.items],
-                         ["Enable", "Username", "Password", "Hardcore mode", "Web API key", "Test sign-in",
-                          "Update achievements"])
+                         ["Enable", "Username (for games)", "Password (for games)", "Hardcore mode", "Web API key (progress here)",
+                          "Test the key", "Update achievements"])           # each sign-in says what it is for (owner's pick A, 2026-11-30)
         self.assertLessEqual(len(menu.items), 7)                 # START menu rule: nothing scrolls
+        self.assertEqual(menu.ra_status["test"], "Test the key")         # the card under the rows names it so too
 
     def test_pc_page_never_touches_emulator_settings(self):
         app = self.app("pc")

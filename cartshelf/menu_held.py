@@ -70,8 +70,9 @@ COMBOS = (
 )
 # (the volume keys alone, "Volume, without MENU", were a last row until the owner, 2026-11-28: "can the combos card not have the volume hint
 # anymore. This way the controller can be more vertically centered")
-# Left out on purpose: Knulli's MENU + L1 (dpad-toggle) also opens CartShelf's Search, and MENU + R1 (knulli-softreset)
-# is written "BTN_TR+BTN_TL2+" in Knulli's file: not confirmed to work. Games' own hotkeys are RetroArch's, not here.
+# Left out on purpose: Knulli's MENU + L1 (dpad-toggle) also opens CartShelf's Search, and Knulli's knulli-softreset is a MENU +
+# START DOUBLE press ("BTN_TR+BTN_TL2+" in its file: on this pad START is BTN_TR, SP operator 2026-11-30; not MENU + R1), which ends a
+# running game (CartShelf then comes back as after a normal quit: game-exit-key.sh). Games' own hotkeys are RetroArch's, not here.
 
 
 def offered(app) -> bool:
