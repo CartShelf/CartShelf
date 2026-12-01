@@ -123,6 +123,10 @@ The first public version is **0.9 beta**, for Windows and the Knulli handheld.
 - **Android, for patrons:** the Patreon page comes later
 - **Questions and bug reports:** [GitHub Issues](https://github.com/CartShelf/CartShelf/issues)
 
+## How CartShelf is made
+
+Every line of CartShelf's code was written by Claude, Anthropic's AI. That includes the code that draws the carts, consoles and menus, the tests, and the build and release tools. A person guides it: they decide what CartShelf should do, how it should look and feel, and they test it on real devices. They did no programming and take no technical credit.
+
 # Using RetroShelf
 
 ## Try it on a PC
