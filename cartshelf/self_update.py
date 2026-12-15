@@ -1,7 +1,7 @@
 """CartShelf updates itself over Wi-Fi on the handheld (owner, 2026-12-01: "is there anyway we can update cartshelf wirelessly";
 picks: the rows in System Information, no new page; "A to restart into it").
 
-Only when the user presses A, never by itself:
+From the System Information row (A), or from the pop-up of the quiet check at every start (update_check.py, owner, 2026-12-15):
   1. check:    GitHub's latest CartShelf release (REPO), its tag against __version__;
   2. download: cartshelf.zip and cartshelf.zip.sha256 (tools/make_port.py's release copy) into <data>/update/, the zip as .part
                until its SHA-256 matches; enough free space first; a wrong file is thrown away and nothing changes;
@@ -413,6 +413,9 @@ def after_start(app) -> None:
     if not (knulli_build(app) and on_device()) or app.cfg.dry_run:
         return
     data = app.cfg.data_dir
+    if not getattr(app, "_after", None):   # (back after a game: already shown, or closed, on the start before it)
+        from . import whats_new
+        whats_new.start(app, data)         # before mark_ok: the trial note / ok marks say which version ran before
     mark_ok(data)
     note = notes(data)                     # before anything slower: the note and its log line come first
     if note:
@@ -420,6 +423,11 @@ def after_start(app) -> None:
     log.info("update: CartShelf %s started fine%s", __version__, " after a fall-back (note shown)" if note else "")
     if getattr(app, "_after", None):        # back after a handed-over game: the start before the game did the rest (owner 2026-12-03)
         return
+    try:
+        from . import update_check
+        update_check.after_start(app)       # waits for Wi-Fi on a thread, one look at the latest release, a pop-up only if newer
+    except Exception as exc:  # noqa: BLE001 - never in the way of the start itself
+        log.warning("update check not started: %s", exc)
     try:
         refresh_scripts()
     except Exception as exc:  # noqa: BLE001 - never in the way of the start itself

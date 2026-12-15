@@ -15,8 +15,9 @@
 # Fail-safe (there must never be a black screen):
 #  - turned off, CartShelf missing, or Python/pygame missing: the setting is put back
 #    and EmulationStation is started here
-#  - whenever CartShelf closes (Exit to EmulationStation, or a crash),
-#    EmulationStation is started again
+#  - Exit to EmulationStation in CartShelf: EmulationStation is started
+#  - a crash: CartShelf starts again; still failing, a recovery screen (any button: CartShelf
+#    again, a held button: EmulationStation this time only; nothing for a minute: CartShelf again)
 #
 # Turning it off:
 #  - in CartShelf: START > System > Advanced > Start-up > Start at power-on
@@ -145,6 +146,81 @@ show_fail() {
 	sleep "${CARTSHELF_FAIL_WAIT:-12}"
 }
 # <<< update guard
+
+# $1: a screen CartShelf drew ahead (fail-$1.bgrx) onto the framebuffer; false when it is missing or not the framebuffer's size
+show_screen() {
+	local f="$DATA/fail-$1.bgrx" fb=${CARTSHELF_FB_SYS:-/sys/class/graphics/fb0} w h bpp
+	[ -s "$f" ] || return 1
+	w=$(cut -d, -f1 "$fb/virtual_size" 2>/dev/null); h=$(cut -d, -f2 "$fb/virtual_size" 2>/dev/null)
+	bpp=$(cat "$fb/bits_per_pixel" 2>/dev/null)
+	[ -n "$w" ] && [ -n "$h" ] && [ -n "$bpp" ] || return 1
+	[ "$(wc -c < "$f")" = "$((w * h * bpp / 8))" ] || return 1
+	cat "$f" > "${CARTSHELF_FB:-/dev/fb0}" 2>/dev/null
+}
+
+# The buttons on a recovery screen, read straight from /dev/input (owner 2026-12-15: CartShelf again, never EmulationStation by
+# itself; his pick: a recovery screen). Python without site or CartShelf (-I -S), no pygame: works when CartShelf itself is what
+# breaks. Prints "again" (a button pressed and let go), "es" (one held HOLD s) or "timeout" (none in WAIT s). Volume, power and
+# MENU (BTN_TL2: brightness) don't count. argv: WAIT HOLD INPUT_DIR
+RECOVER_KEYS='import os, select, struct, sys, time
+wait, hold, d = float(sys.argv[1]), float(sys.argv[2]), sys.argv[3]
+skip = {114, 115, 116, 312}
+fds = []
+for n in sorted(os.listdir(d)):
+    if n.startswith("event"):
+        try:
+            fds.append(os.open(os.path.join(d, n), os.O_RDONLY | os.O_NONBLOCK))
+        except OSError:
+            pass
+if not fds:
+    sys.exit(3)
+fmt = "llHHi"
+size = struct.calcsize(fmt)
+end = time.monotonic() + wait
+down, held = None, set()
+while True:
+    now = time.monotonic()
+    if down is not None and now - down >= hold:
+        print("es")
+        break
+    left = (down + hold - now) if down is not None else (end - now)
+    if down is None and left <= 0:
+        print("timeout")
+        break
+    for fd in select.select(fds, [], [], max(0.0, left))[0]:
+        try:
+            data = os.read(fd, size * 64)
+        except OSError:
+            continue
+        for i in range(0, len(data) - size + 1, size):
+            typ, code, val = struct.unpack_from(fmt, data, i)[2:]
+            if typ != 1 or code in skip:
+                continue
+            if val == 1 and code not in held:
+                held.add(code)
+                down = time.monotonic() if down is None else down
+            elif val == 0 and code in held:
+                held.discard(code)
+                if not held and down is not None:
+                    print("again")
+                    sys.exit(0)'
+
+# $1 recover|badstart: CartShelf's recovery screen, then what the buttons chose: again | es | none (no screen to show: as before)
+recover_choice() {
+	local t0 a left
+	show_screen "$1" || { echo none; return 0; }
+	t0=$(date +%s)
+	a=$(python3 -I -S -c "$RECOVER_KEYS" "${CARTSHELF_RECOVER_WAIT:-60}" "${CARTSHELF_RECOVER_HOLD:-3}" \
+		"${CARTSHELF_INPUT:-/dev/input}" 2>/dev/null)
+	case "$a" in
+	again|es|timeout) ;;
+	*)  # no Python or no buttons to read: the screen stays up for the minute, then CartShelf again
+		left=$(( ${CARTSHELF_RECOVER_WAIT:-60} - ($(date +%s) - t0) ))
+		[ "$left" -gt 0 ] && sleep "$left"
+		a=timeout ;;
+	esac
+	echo "$a"
+}
 
 pick_app
 OLD_DATA=$U/system/retroshelf  # OLD-NAME: the settings folder before the rename
@@ -337,6 +413,196 @@ sys.exit(1)
 ' "$DATA" "$wait" 2>/dev/null || { log "shutdown: the card flush didn't work (plain sync only)"; sync; }
 }
 
+# A game runs that CartShelf didn't start, or one it handed over (any process with a game path, not CartShelf's own and not its
+# preview's ffmpeg). Its own start loop's game counts: CartShelf comes back after it, as after a game it started.
+PROC=${CARTSHELF_PROC:-/proc}
+game_running() {   # one grep over every command line (no fork per process: it runs beside the game), then only the matches
+	local f a
+	for f in $(grep -l -a -s -F "/userdata/roms/" "$PROC"/[0-9]*/cmdline 2>/dev/null); do
+		a=$(tr '\0' ' ' < "$f" 2>/dev/null) || continue
+		case "$a" in
+			*[Cc]art[Ss]helf*|*[Rr]etro[Ss]helf*|*custom.sh*|*ffmpeg*) continue ;;  # OLD-NAME: RetroShelf too
+			*/userdata/roms/*) return 0 ;;
+		esac
+	done
+	return 1
+}
+
+# After CartShelf was stopped: wait while a game runs (at most GAME_WAIT_S, then CartShelf anyway: never a black screen for
+# good) or while $T/cartshelf.hold exists (a runner's way to keep the handheld free of CartShelf AND EmulationStation; RAM only).
+GAME_WAIT_S=${CARTSHELF_GAME_WAIT_S:-14400}
+wait_free() {
+	local waited=0
+	while [ -e "$T/cartshelf.hold" ] || { game_running && [ "$waited" -lt "$GAME_WAIT_S" ]; }; do
+		sleep "${CARTSHELF_FREE_POLL:-5}"
+		waited=$((waited + ${CARTSHELF_FREE_POLL:-5}))
+	done
+}
+
+cartshelf_held() {   # another CartShelf holds its lock (one small python3 -S, no CartShelf import)
+	python3 -S -c 'import fcntl, sys
+f = open(sys.argv[1], "a")
+try:
+    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(0)
+sys.exit(1)' "$DATA/cartshelf.lock" 2>/dev/null
+}
+
+CRASH_MAX=${CARTSHELF_CRASH_MAX:-3}
+CRASH_S=${CARTSHELF_CRASH_S:-600}
+crashes=0
+first_crash=
+crash_again() {   # true while the crashes since the first of this run of them are at most CRASH_MAX within CRASH_S
+	local now
+	now=$(cut -d. -f1 /proc/uptime 2>/dev/null || date +%s)
+	if [ -z "$first_crash" ] || [ $((now - first_crash)) -gt "$CRASH_S" ]; then
+		first_crash=$now
+		crashes=0
+	fi
+	crashes=$((crashes + 1))
+	[ "$crashes" -le "$CRASH_MAX" ]
+}
+
+# CartShelf itself, again and again (boot's "start", in the background, and "takeover"): the update swap, the start loop, a restart
+# after a stop or a crash; EmulationStation only when CartShelf is left on purpose (Exit to EmulationStation) or keeps failing.
+run_cartshelf() {
+	if [ "$(setting)" = "0" ]; then
+		log "starting CartShelf (EmulationStation is off at power-on)"
+		pidof emulationstation >/dev/null 2>&1 && stop_es       # (started some other way: never left behind CartShelf)
+	else
+		# Knulli's menu was started by its own boot script: let it finish, then stop it
+		for _ in $(seq 1 30); do
+			pidof emulationstation >/dev/null 2>&1 && break
+			sleep 1
+		done
+		sleep 1
+		log "starting CartShelf (stopping ${ES:-EmulationStation})"
+		stop_es
+	fi
+	# keep the log small: Knulli's game launcher writes a lot of debug output into it
+	if [ -f "$DATA/console.log" ] && [ "$(wc -c < "$DATA/console.log")" -gt 1048576 ]; then
+		mv -f "$DATA/console.log" "$DATA/console.log.1"
+	fi
+	cd "$APP" || fall_back "CartShelf folder unreadable"
+	# Started from boot, CartShelf (and the games it starts) would get HOME=/ and no
+	# language settings; EmulationStation's games get these. With HOME=/ PortMaster
+	# ports can't find PortMaster and fail with exit 127 (UFO 50, 2026-11-19).
+	export HOME=/userdata/system LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 XDG_RUNTIME_DIR=/var/run SDL_NOMOUSE=1
+	export CARTSHELF_SWAP=1                 # CartShelf ends with 76 to be started again after it staged an update
+	. /etc/profile.d/dbus.sh 2>/dev/null
+	first=1
+	while :; do
+		swap_update
+		cd "$APP" || fall_back "CartShelf folder unreadable"
+		mark_start
+		# through the start loop when it is there: it runs a game CartShelf handed over and starts CartShelf again (handoff.py)
+		if [ -f "$APP/device/knulli/cartshelf-loop.sh" ]; then
+			/bin/bash "$APP/device/knulli/cartshelf-loop.sh" "$APP" "$DATA" >> "$DATA/console.log" 2>&1 &
+		else
+			python3 main.py >> "$DATA/console.log" 2>&1 &
+		fi
+		RS=$!
+		if [ "$first" = 1 ]; then
+			first=0
+			# CartShelf is up after a few seconds: from now on, skip EmulationStation at boot
+			(
+				sleep 8
+				if kill -0 "$RS" 2>/dev/null && [ "$(setting)" != "0" ]; then
+					"$KB/knulli-settings-set" system.es.atstartup 0 \
+						&& log "CartShelf runs: EmulationStation won't start at power-on any more"
+				fi
+			) &
+			# 2026-11-19: once, EmulationStation was back on screen while CartShelf ran, and a
+			# second CartShelf got started from Ports. For the first minute, stop it again
+			# if it reappears.
+			(
+				for _ in $(seq 1 60); do
+					kill -0 "$RS" 2>/dev/null || exit 0
+					if pidof emulationstation >/dev/null 2>&1; then
+						log "EmulationStation came back while CartShelf runs: stopping it again"
+						stop_es
+					fi
+					sleep 1
+				done
+			) &
+		fi
+		wait "$RS"
+		code=$?
+		if [ "$code" = 76 ]; then
+			log "CartShelf restarts into the update it staged"
+			continue
+		fi
+		if [ "$code" = 77 ]; then         # another CartShelf holds the lock (started by hand): this loop waits for it, then runs it again
+			log "another CartShelf runs: this one starts once it has ended"
+			while cartshelf_held; do sleep "${CARTSHELF_FREE_POLL:-5}"; done
+			continue
+		fi
+		# powering off / restarting from CartShelf (Knulli's own flag files): the
+		# shutdown stops CartShelf, don't bring EmulationStation up in its place
+		if [ -e "$T/shutdown.please" ] || [ -e "$T/restart.please" ]; then
+			log "CartShelf closed for power off / restart"
+			# still on a minute later: the shutdown didn't happen, never leave a black screen
+			sleep "${CARTSHELF_FLAG_WAIT:-60}"
+			rm -f "$T/shutdown.please" "$T/restart.please"
+			log "still on a minute after power off / restart: starting CartShelf again"
+			continue
+		fi
+		# an update that ended with an error before its start-up screen: the previous version, once
+		if [ "$code" != 0 ] && ! started_ok && roll_back "$code"; then
+			log "starting the previous CartShelf again"
+			continue
+		fi
+		# stopped on purpose (kill: a test, an install): back once no game runs, never EmulationStation behind it (owner 2026-12-10)
+		if [ "$code" = 137 ] || [ "$code" = 143 ]; then
+			log "CartShelf was stopped (exit $code): it starts again once no game runs"
+			wait_free
+			continue
+		fi
+		# a crash after its start-up screen: started again, up to CRASH_MAX times in CRASH_S, a little later each time
+		if [ "$code" != 0 ] && started_ok && crash_again; then
+			log "CartShelf ended with an error (exit $code): starting it again ($crashes of ${CRASH_MAX})"
+			sleep $((crashes * ${CARTSHELF_CRASH_PAUSE:-3}))
+			continue
+		fi
+		# still failing (or it never reached its start-up screen, the previous version tried too): the recovery screen, never
+		# EmulationStation by itself (owner 2026-12-15). Any button or a minute: CartShelf again; a held button: EmulationStation.
+		if [ "$code" != 0 ]; then
+			kind=recover
+			started_ok || kind=badstart
+			choice=$(recover_choice "$kind")
+			case "$choice" in
+			again|timeout)
+				log "CartShelf ended with an error (exit $code): recovery screen, $choice: starting it again"
+				crashes=$CRASH_MAX            # failing again soon: straight back to the recovery screen
+				first_crash=$(date +%s)
+				continue ;;
+			es)
+				log "CartShelf ended with an error (exit $code): recovery screen, a held button: EmulationStation this time"
+				start_es
+				return 0 ;;
+			esac
+			# none: no recovery screen to show (a CartShelf from before them): as before
+		fi
+		break
+	done
+	log "CartShelf closed (exit $code): starting EmulationStation"
+	if [ "$code" != 0 ]; then
+		es_at_boot   # it crashed and there was no recovery screen: don't rely on it at the next power-on
+		started_ok || show_fail update      # it never got as far as its start-up screen: the note, then EmulationStation
+	fi
+	start_es
+}
+
+# Knulli's battery saver as found at boot, into boot.log (2026-12-10: SP 4's extendedmode kept going back to suspend). Changes nothing:
+# CartShelf itself sets it at every start (cartshelf/knulli_saver.py: dim off; sleep kept on, the owner's rule of 2026-12-01, unless
+# System > Advanced > Never sleep, cfg.sleep_never, is on), so a second writer here would only fight it.
+log_battery_saver() {
+	log "battery saver at boot: mode=$("$KB/knulli-settings-get" system.batterysaver.mode 2>/dev/null)" \
+		"extendedmode=$("$KB/knulli-settings-get" system.batterysaver.extendedmode 2>/dev/null)" \
+		"lid=$("$KB/knulli-settings-get" system.lid 2>/dev/null)"
+}
+
 case "$1" in
 start)
 	ra_guard
@@ -344,6 +610,7 @@ start)
 	[ -f "$DATA/disable" ] && { es_at_boot; start_es; exit 0; }
 	[ "$DATA" = "$U/system/cartshelf" ] && [ ! -e "$DATA/.moved-from-retroshelf" ] && [ -f "$OLD_DATA/disable" ] \
 		&& { es_at_boot; start_es; exit 0; }  # OLD-NAME: turned off before the rename
+	log_battery_saver
 	move_settings && log "settings in $DATA"
 	# Wi-Fi back after the handheld wakes up (device/knulli/wifi-wake.sh): it only sleeps between checks, so it never
 	# keeps the handheld awake. Off switch: an empty file wifi-wake.off in the settings folder.
@@ -357,97 +624,21 @@ start)
 		show_fail knulli                        # the note CartShelf drew ahead: a Knulli update changed Python / pygame
 		fall_back "python3 or pygame missing"
 	fi
-	(
-		if [ "$(setting)" = "0" ]; then
-			log "starting CartShelf (EmulationStation is off at power-on)"
-		else
-			# Knulli's menu was started by its own boot script: let it finish, then stop it
-			for _ in $(seq 1 30); do
-				pidof emulationstation >/dev/null 2>&1 && break
-				sleep 1
-			done
-			sleep 1
-			log "starting CartShelf (stopping ${ES:-EmulationStation})"
-			stop_es
-		fi
-		# keep the log small: Knulli's game launcher writes a lot of debug output into it
-		if [ -f "$DATA/console.log" ] && [ "$(wc -c < "$DATA/console.log")" -gt 1048576 ]; then
-			mv -f "$DATA/console.log" "$DATA/console.log.1"
-		fi
-		cd "$APP" || fall_back "CartShelf folder unreadable"
-		# Started from boot, CartShelf (and the games it starts) would get HOME=/ and no
-		# language settings; EmulationStation's games get these. With HOME=/ PortMaster
-		# ports can't find PortMaster and fail with exit 127 (UFO 50, 2026-11-19).
-		export HOME=/userdata/system LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 XDG_RUNTIME_DIR=/var/run SDL_NOMOUSE=1
-		export CARTSHELF_SWAP=1                 # CartShelf ends with 76 to be started again after it staged an update
-		. /etc/profile.d/dbus.sh 2>/dev/null
-		first=1
-		while :; do
-			swap_update
-			cd "$APP" || fall_back "CartShelf folder unreadable"
-			mark_start
-			# through the start loop when it is there: it runs a game CartShelf handed over and starts CartShelf again (handoff.py)
-			if [ -f "$APP/device/knulli/cartshelf-loop.sh" ]; then
-				/bin/bash "$APP/device/knulli/cartshelf-loop.sh" "$APP" "$DATA" >> "$DATA/console.log" 2>&1 &
-			else
-				python3 main.py >> "$DATA/console.log" 2>&1 &
-			fi
-			RS=$!
-			if [ "$first" = 1 ]; then
-				first=0
-				# CartShelf is up after a few seconds: from now on, skip EmulationStation at boot
-				(
-					sleep 8
-					if kill -0 "$RS" 2>/dev/null && [ "$(setting)" != "0" ]; then
-						"$KB/knulli-settings-set" system.es.atstartup 0 \
-							&& log "CartShelf runs: EmulationStation won't start at power-on any more"
-					fi
-				) &
-				# 2026-11-19: once, EmulationStation was back on screen while CartShelf ran, and a
-				# second CartShelf got started from Ports. For the first minute, stop it again
-				# if it reappears.
-				(
-					for _ in $(seq 1 60); do
-						kill -0 "$RS" 2>/dev/null || exit 0
-						if pidof emulationstation >/dev/null 2>&1; then
-							log "EmulationStation came back while CartShelf runs: stopping it again"
-							stop_es
-						fi
-						sleep 1
-					done
-				) &
-			fi
-			wait "$RS"
-			code=$?
-			if [ "$code" = 76 ]; then
-				log "CartShelf restarts into the update it staged"
-				continue
-			fi
-			# powering off / restarting from CartShelf (Knulli's own flag files): the
-			# shutdown stops CartShelf, don't bring EmulationStation up in its place
-			if [ -e "$T/shutdown.please" ] || [ -e "$T/restart.please" ]; then
-				log "CartShelf closed for power off / restart"
-				# still on a minute later: the shutdown didn't happen, never leave a black screen
-				sleep "${CARTSHELF_FLAG_WAIT:-60}"
-				rm -f "$T/shutdown.please" "$T/restart.please"
-				log "still on a minute after power off / restart: starting EmulationStation"
-				start_es
-				exit 0
-			fi
-			# an update that ended with an error before its start-up screen: the previous version, once
-			if [ "$code" != 0 ] && ! started_ok && roll_back "$code"; then
-				log "starting the previous CartShelf again"
-				continue
-			fi
-			break
-		done
-		log "CartShelf closed (exit $code): starting EmulationStation"
-		if [ "$code" != 0 ]; then
-			es_at_boot   # it crashed: don't rely on it at the next power-on
-			started_ok || show_fail update      # it never got as far as its start-up screen: the note, then EmulationStation
-		fi
-		start_es
-	) &
+	( run_cartshelf ) &
+	;;
+takeover)
+	# CartShelf.sh was started from EmulationStation's Ports menu (owner 2026-12-10: "emu station should not run ever behind
+	# cartshelf"; SP 1: ES 73 MB + the emulatorlauncher running CartShelf.sh 24 MB stayed resident under CartShelf and a big port).
+	# CartShelf.sh started this detached (setsid) and ended, so its emulatorlauncher ends too; EmulationStation is stopped and
+	# CartShelf runs here as after a boot (EmulationStation stays off at power-on from now on as well).
+	[ -f "$DATA/disable" ] && exit 0
+	log "CartShelf was started from EmulationStation: it takes over (EmulationStation stops)"
+	sleep "${CARTSHELF_TAKEOVER_WAIT:-1}"
+	stop_es
+	if [ "$(setting)" != "0" ]; then
+		"$KB/knulli-settings-set" system.es.atstartup 0 && log "EmulationStation won't start at power-on any more"
+	fi
+	run_cartshelf
 	;;
 stop)
 	save_volume

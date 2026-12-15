@@ -236,7 +236,7 @@ while :; do
 		continue
 	fi
 	# (76: CartShelf ends to restart into an update it staged; the start script does that, it isn't a failed return)
-	if [ "$after" = 1 ] && [ "$code" != 0 ] && [ "$code" != 75 ] && [ "$code" != 76 ] && [ $(( $(secs "$(up)") - $(secs "$began") )) -lt "$COME_BACK_S" ]; then
+	if [ "$after" = 1 ] && [ "$code" != 0 ] && [ "$code" != 75 ] && [ "$code" != 76 ] && [ "$code" != 137 ] && [ "$code" != 143 ] && [ $(( $(secs "$(up)") - $(secs "$began") )) -lt "$COME_BACK_S" ]; then
 		# CartShelf didn't come back after a game: never a black screen. The old way from now on, once more without the record.
 		log "CartShelf didn't start again after a game (exit $code): games stay inside it from now on; starting it the old way"
 		# written, not touched: a plain touch on the SP's /userdata gives mtime 0 (2026-12-02), and main.py -nt it would always be true

@@ -152,6 +152,23 @@ move_settings() {
 mkdir -p "$DATA"
 move_settings
 
+# Started from EmulationStation's Ports menu while CartShelf starts at power-on (owner 2026-12-10: "emu station should not run ever
+# behind cartshelf"): EmulationStation (~73 MB) and the emulatorlauncher running this script (~24 MB) would stay resident under
+# CartShelf and every game. Instead the boot script takes over, detached (custom.sh takeover: it stops EmulationStation and runs
+# CartShelf as after a boot), and this script ends at once. Not when CartShelf is turned off at power-on (the disable file: the
+# user chose EmulationStation) or the boot script isn't CartShelf's (or is too old to take over): then as before, under it.
+CS=${CARTSHELF_CUSTOM_SH:-/userdata/system/custom.sh}
+if [ -z "$CARTSHELF_NO_TAKEOVER" ] && pidof emulationstation >/dev/null 2>&1 && [ ! -f "$DATA/disable" ] \
+	&& [ -f "$CS" ] && grep -q "^takeover)" "$CS" 2>/dev/null; then
+	if command -v setsid >/dev/null 2>&1; then
+		setsid /bin/bash "$CS" takeover < /dev/null > /dev/null 2>&1 &
+	else
+		nohup /bin/bash "$CS" takeover < /dev/null > /dev/null 2>&1 &
+	fi
+	echo "$(date '+%F %T') started from EmulationStation: the boot script takes over (EmulationStation stops)" >> "$DATA/boot.log"
+	exit 0
+fi
+
 if ! python3 -c "import pygame" 2>/dev/null; then
 	echo "$(date '+%F %T') python3 or pygame is missing on this Knulli build" >> "$DATA/error.log"
 	exit 1
@@ -175,6 +192,7 @@ while :; do
 	fi
 	code=$?
 	[ "$code" = 76 ] && continue                       # restart into the update it just staged
+	[ "$code" = 77 ] && exit 0                         # another CartShelf runs already (that one stays)
 	if [ "$code" != 0 ] && ! started_ok && roll_back "$code"; then
 		continue                                       # the update didn't start: the previous version, once
 	fi

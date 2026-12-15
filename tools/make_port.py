@@ -10,7 +10,7 @@ installs as:
     roms/ports/CartShelf Diagnostics.sh      the device check (also in START > System Information)
     roms/ports/cartshelf/                    port.json, README.md, gameinfo.xml, screenshot.png
     roms/ports/cartshelf/app/                CartShelf itself
-Settings, cart colours and the art cache stay in system/retroshelf/, so updating or  [RENAME-STEP2]
+Settings, cart colours and the art cache stay in system/cartshelf/, so updating or
 reinstalling the port never touches them. Start at power-on is switched on from
 CartShelf's own menu (System > Advanced > Start-up > Start at power-on), which sets the boot script up.
 
@@ -106,7 +106,7 @@ pictures. Both are switched in START > Look (Cart pictures, Console pictures).
 
 ## Update
 The same with a newer zip. Settings, cart colours and cached art are kept
-(they live in `system/retroshelf/`).
+(they live in `system/cartshelf/`).
 
 ## Requirements
 Knulli (or Batocera) with Python 3 and pygame, which Knulli includes. Games are started
@@ -150,6 +150,7 @@ def screenshot(data_dir: Path, out: Path) -> bool:
 def add(z: zipfile.ZipFile, src: Path, arc: str) -> None:
     info = zipfile.ZipInfo.from_file(src, arc)
     mode = 0o755 if src.suffix == ".sh" or src.name == "main.py" else 0o644
+    info.create_system = 3                       # unix, also when built on Windows: unzip on the handheld keeps the modes
     info.external_attr = (0o100000 | mode) << 16
     info.compress_type = zipfile.ZIP_DEFLATED
     with open(src, "rb") as f:

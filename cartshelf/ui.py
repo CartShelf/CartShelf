@@ -979,6 +979,9 @@ class Renderer:
                 touch_entry.draw(c, app)
             else:
                 self._keyboard(c, app)
+        if getattr(app, "whats_new", None) is not None:
+            from . import whats_new
+            whats_new.draw(c, app)                 # the "New in X" card after an update (it waits while a menu is open)
         if app.toast:
             self._toast(c, app)
         shown = [lv for lv in (app.levels.latest if getattr(app, "levels", None) else None,
