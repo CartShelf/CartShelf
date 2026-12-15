@@ -15,8 +15,9 @@
 # Fail-safe (there must never be a black screen):
 #  - turned off, CartShelf missing, or Python/pygame missing: the setting is put back
 #    and EmulationStation is started here
-#  - whenever CartShelf closes (Exit to EmulationStation, or a crash),
-#    EmulationStation is started again
+#  - Exit to EmulationStation in CartShelf: EmulationStation is started
+#  - a crash: CartShelf starts again; still failing, a recovery screen (any button: CartShelf
+#    again, a held button: EmulationStation this time only; nothing for a minute: CartShelf again)
 #
 # Turning it off:
 #  - in CartShelf: START > System > Advanced > Start-up > Start at power-on
@@ -145,6 +146,81 @@ show_fail() {
 	sleep "${CARTSHELF_FAIL_WAIT:-12}"
 }
 # <<< update guard
+
+# $1: a screen CartShelf drew ahead (fail-$1.bgrx) onto the framebuffer; false when it is missing or not the framebuffer's size
+show_screen() {
+	local f="$DATA/fail-$1.bgrx" fb=${CARTSHELF_FB_SYS:-/sys/class/graphics/fb0} w h bpp
+	[ -s "$f" ] || return 1
+	w=$(cut -d, -f1 "$fb/virtual_size" 2>/dev/null); h=$(cut -d, -f2 "$fb/virtual_size" 2>/dev/null)
+	bpp=$(cat "$fb/bits_per_pixel" 2>/dev/null)
+	[ -n "$w" ] && [ -n "$h" ] && [ -n "$bpp" ] || return 1
+	[ "$(wc -c < "$f")" = "$((w * h * bpp / 8))" ] || return 1
+	cat "$f" > "${CARTSHELF_FB:-/dev/fb0}" 2>/dev/null
+}
+
+# The buttons on a recovery screen, read straight from /dev/input (owner 2026-12-15: CartShelf again, never EmulationStation by
+# itself; his pick: a recovery screen). Python without site or CartShelf (-I -S), no pygame: works when CartShelf itself is what
+# breaks. Prints "again" (a button pressed and let go), "es" (one held HOLD s) or "timeout" (none in WAIT s). Volume, power and
+# MENU (BTN_TL2: brightness) don't count. argv: WAIT HOLD INPUT_DIR
+RECOVER_KEYS='import os, select, struct, sys, time
+wait, hold, d = float(sys.argv[1]), float(sys.argv[2]), sys.argv[3]
+skip = {114, 115, 116, 312}
+fds = []
+for n in sorted(os.listdir(d)):
+    if n.startswith("event"):
+        try:
+            fds.append(os.open(os.path.join(d, n), os.O_RDONLY | os.O_NONBLOCK))
+        except OSError:
+            pass
+if not fds:
+    sys.exit(3)
+fmt = "llHHi"
+size = struct.calcsize(fmt)
+end = time.monotonic() + wait
+down, held = None, set()
+while True:
+    now = time.monotonic()
+    if down is not None and now - down >= hold:
+        print("es")
+        break
+    left = (down + hold - now) if down is not None else (end - now)
+    if down is None and left <= 0:
+        print("timeout")
+        break
+    for fd in select.select(fds, [], [], max(0.0, left))[0]:
+        try:
+            data = os.read(fd, size * 64)
+        except OSError:
+            continue
+        for i in range(0, len(data) - size + 1, size):
+            typ, code, val = struct.unpack_from(fmt, data, i)[2:]
+            if typ != 1 or code in skip:
+                continue
+            if val == 1 and code not in held:
+                held.add(code)
+                down = time.monotonic() if down is None else down
+            elif val == 0 and code in held:
+                held.discard(code)
+                if not held and down is not None:
+                    print("again")
+                    sys.exit(0)'
+
+# $1 recover|badstart: CartShelf's recovery screen, then what the buttons chose: again | es | none (no screen to show: as before)
+recover_choice() {
+	local t0 a left
+	show_screen "$1" || { echo none; return 0; }
+	t0=$(date +%s)
+	a=$(python3 -I -S -c "$RECOVER_KEYS" "${CARTSHELF_RECOVER_WAIT:-60}" "${CARTSHELF_RECOVER_HOLD:-3}" \
+		"${CARTSHELF_INPUT:-/dev/input}" 2>/dev/null)
+	case "$a" in
+	again|es|timeout) ;;
+	*)  # no Python or no buttons to read: the screen stays up for the minute, then CartShelf again
+		left=$(( ${CARTSHELF_RECOVER_WAIT:-60} - ($(date +%s) - t0) ))
+		[ "$left" -gt 0 ] && sleep "$left"
+		a=timeout ;;
+	esac
+	echo "$a"
+}
 
 pick_app
 OLD_DATA=$U/system/retroshelf  # OLD-NAME: the settings folder before the rename
@@ -482,9 +558,8 @@ run_cartshelf() {
 			# still on a minute later: the shutdown didn't happen, never leave a black screen
 			sleep "${CARTSHELF_FLAG_WAIT:-60}"
 			rm -f "$T/shutdown.please" "$T/restart.please"
-			log "still on a minute after power off / restart: starting EmulationStation"
-			start_es
-			exit 0
+			log "still on a minute after power off / restart: starting CartShelf again"
+			continue
 		fi
 		# an update that ended with an error before its start-up screen: the previous version, once
 		if [ "$code" != 0 ] && ! started_ok && roll_back "$code"; then
@@ -497,17 +572,36 @@ run_cartshelf() {
 			wait_free
 			continue
 		fi
-		# a crash after its start-up screen: started again, up to CRASH_MAX times in CRASH_S; then EmulationStation (never a black screen)
+		# a crash after its start-up screen: started again, up to CRASH_MAX times in CRASH_S, a little later each time
 		if [ "$code" != 0 ] && started_ok && crash_again; then
 			log "CartShelf ended with an error (exit $code): starting it again ($crashes of ${CRASH_MAX})"
-			sleep 2
+			sleep $((crashes * ${CARTSHELF_CRASH_PAUSE:-3}))
 			continue
+		fi
+		# still failing (or it never reached its start-up screen, the previous version tried too): the recovery screen, never
+		# EmulationStation by itself (owner 2026-12-15). Any button or a minute: CartShelf again; a held button: EmulationStation.
+		if [ "$code" != 0 ]; then
+			kind=recover
+			started_ok || kind=badstart
+			choice=$(recover_choice "$kind")
+			case "$choice" in
+			again|timeout)
+				log "CartShelf ended with an error (exit $code): recovery screen, $choice: starting it again"
+				crashes=$CRASH_MAX            # failing again soon: straight back to the recovery screen
+				first_crash=$(date +%s)
+				continue ;;
+			es)
+				log "CartShelf ended with an error (exit $code): recovery screen, a held button: EmulationStation this time"
+				start_es
+				return 0 ;;
+			esac
+			# none: no recovery screen to show (a CartShelf from before them): as before
 		fi
 		break
 	done
 	log "CartShelf closed (exit $code): starting EmulationStation"
 	if [ "$code" != 0 ]; then
-		es_at_boot   # it crashed: don't rely on it at the next power-on
+		es_at_boot   # it crashed and there was no recovery screen: don't rely on it at the next power-on
 		started_ok || show_fail update      # it never got as far as its start-up screen: the note, then EmulationStation
 	fi
 	start_es

@@ -403,6 +403,7 @@ class App:
         self.combo_entry = None      # kiosk.ComboEntry while the user picks unlock buttons
         self.page = None             # a full-screen page (Info, Play stats, Backup & restore): App.open_page
         self.resume_prompt = None    # (game, resume.ResumePrompt) while "Resume / Start over" is asked
+        self.whats_new = None        # whats_new.Card: the "New in X" card after an update, until it closes
         from . import switcher as switcher_mod     # quick switcher (its own session; owner: hold START 0.5 s)
         self.start_hold = switcher_mod.StartHold()
         self.switcher = None         # a switcher.Switcher while the recent-games carousel is open
@@ -1372,6 +1373,10 @@ class App:
         self.opening = None                          # a press is on the page at once
         if motion.dots_running(self.renderer.dots_move, self.t):
             self.renderer.dots_move = None           # a press skips to the new dot
+        if self.whats_new is not None:
+            from . import whats_new
+            if whats_new.action(self, a):        # the "New in X" card after an update takes the press while it shows
+                return
         if self.filter_pick is not None:
             self._filter_action(a)
             return
@@ -1808,6 +1813,10 @@ class App:
         if choice is None:
             return
         self.resume_prompt = None
+        from . import update_check
+        if game == update_check.MARK:            # the start-up update check's pop-up sits in this place (update_check.py)
+            update_check.answer(self, choice)
+            return
         if choice == "cancel":
             return
         self._resume = (game.key, choice, prompt)
@@ -3406,6 +3415,9 @@ class App:
         if getattr(self, "port_store", None) is not None:
             from . import port_store_ui
             port_store_ui.tick(self)
+        if getattr(self, "_update_check", None) is not None:
+            from . import update_check
+            update_check.tick(self)               # the start-up update check: its pop-up, the download, the restart
         if self.menu is not None and getattr(self.menu, "ra_page", False):
             from . import ra_menus
             ra_menus.poll(self, self.menu)

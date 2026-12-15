@@ -1,0 +1,86 @@
+{
+  "_about": "Made by tools/release_notes.py sync from the GitHub releases' 'Notable changes' lists: edit the release notes, not this file. Newest version first; inside a version, most important first. rank 1 = notable, 3 = smaller (shown only after a one-version update).",
+  "0.9.10": [
+    {
+      "icon": "",
+      "head": "Update check",
+      "line": "CartShelf looks for updates when it starts and asks first.",
+      "where": "",
+      "rank": 1
+    },
+    {
+      "icon": "",
+      "head": "Recovery screen",
+      "line": "If CartShelf keeps closing, press a button to start it again.",
+      "where": "",
+      "rank": 1
+    },
+    {
+      "icon": "",
+      "head": "What's new",
+      "line": "After an update, CartShelf shows what changed.",
+      "where": "",
+      "rank": 1
+    }
+  ],
+  "0.9.9": [
+    {
+      "icon": "network",
+      "head": "File sharing",
+      "line": "Copy games from your PC over Wi-Fi.",
+      "where": "Controls & Wi-Fi > File sharing",
+      "rank": 1
+    },
+    {
+      "icon": "game",
+      "head": "Port updates",
+      "line": "With a store key, ports update and roll back.",
+      "where": "This game > Update",
+      "rank": 1
+    },
+    {
+      "icon": "network",
+      "head": "Sharing timer",
+      "line": "File sharing can turn itself off after a while.",
+      "where": "Controls & Wi-Fi > File sharing",
+      "rank": 1
+    },
+    {
+      "icon": "info",
+      "head": "Updates ask first",
+      "line": "Press A on \"Download update\" to get it.",
+      "where": "System > System Information",
+      "rank": 3
+    },
+    {
+      "icon": "game",
+      "head": "Game files help",
+      "line": "A port missing its game files says what to copy.",
+      "where": "This game",
+      "rank": 3
+    }
+  ],
+  "0.9.5": [
+    {
+      "icon": "info",
+      "head": "Wi-Fi updates",
+      "line": "CartShelf can update itself over Wi-Fi.",
+      "where": "System > System Information",
+      "rank": 1
+    },
+    {
+      "icon": "controllers",
+      "head": "In-game menu",
+      "line": "Change settings or quit without leaving the game.",
+      "where": "Press MENU in a game",
+      "rank": 1
+    },
+    {
+      "icon": "",
+      "head": "Saves battery",
+      "line": "A still menu slows down to stay cool and last longer.",
+      "where": "",
+      "rank": 1
+    }
+  ]
+}

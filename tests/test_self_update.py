@@ -396,8 +396,8 @@ class FailScreens(Tmp):
         roms = self.data.parent / "roms"
         (roms / "ports" / "cartshelf").mkdir(parents=True)
         first = fail_screen.prepare(self.data, roms, geometry=(720, 480, 960))
-        self.assertEqual(len(first), 4)
-        for kind in ("update", "knulli"):
+        self.assertEqual(len(first), 6)                                     # 4 screens (2 recovery screens, 2026-12-15) + 2 READMEs
+        for kind in ("update", "knulli", "recover", "badstart"):
             self.assertEqual((self.data / f"fail-{kind}.bgrx").stat().st_size, 2_764_800)
         text = (roms / "ports" / "cartshelf" / fail_screen.README).read_bytes()
         self.assertIn(b"\r\n", text)
@@ -414,7 +414,7 @@ class FailScreens(Tmp):
         src.write_text("x")
         geo = (72, 48, 96)
         with mock.patch.object(fail_screen, "SOURCES", (src,)):
-            self.assertEqual(len(fail_screen.prepare(self.data, geometry=geo)), 3)
+            self.assertEqual(len(fail_screen.prepare(self.data, geometry=geo)), 5)
             self.assertTrue((self.data / fail_screen.STAMP).is_file())
             with mock.patch.object(fail_screen, "draw", side_effect=AssertionError("drawn again")):
                 self.assertEqual(fail_screen.prepare(self.data, geometry=geo), [])            # the next start: one small read

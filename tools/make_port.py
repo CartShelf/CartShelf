@@ -150,6 +150,7 @@ def screenshot(data_dir: Path, out: Path) -> bool:
 def add(z: zipfile.ZipFile, src: Path, arc: str) -> None:
     info = zipfile.ZipInfo.from_file(src, arc)
     mode = 0o755 if src.suffix == ".sh" or src.name == "main.py" else 0o644
+    info.create_system = 3                       # unix, also when built on Windows: unzip on the handheld keeps the modes
     info.external_attr = (0o100000 | mode) << 16
     info.compress_type = zipfile.ZIP_DEFLATED
     with open(src, "rb") as f:
