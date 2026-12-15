@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SignPath artifact configuration "setup" (a copy kept here for review; the one that counts is set at SignPath).
+     Input: the workflow's "setup-unsigned" artifact, made from the already signed programs and uninstaller. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="CartShelf-PC-Setup-*.exe" product-name="CartShelf">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

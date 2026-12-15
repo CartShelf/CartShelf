@@ -1,21 +1,37 @@
-# DRAFT, never run. Builds the (unsigned, beta) Windows and handheld files from this repository on a GitHub-hosted machine.
+# DRAFT, never run. Builds the Windows and handheld files from this repository on a GitHub-hosted machine.
 # No FFmpeg goes in: the program fetches it on first need, after the user says yes (docs/FFMPEG.md).
 # Started by hand only. Every outside input is pinned; a FILL_IN value makes the build stop.
-name: Build (unsigned)
+# sign: false (default) = the unsigned beta files, as before. sign: true = only once SignPath Foundation has accepted the
+# project (docs/CODE_SIGNING.md): CartShelf.exe, ScrapeHelper.exe and the uninstaller are signed in one request, the zips
+# and the setup are made from the signed files, the setup is signed in a second request, then the SHA-256 list.
+# Each request waits until an approver accepts it at SignPath by hand. Settings: secret SIGNPATH_API_TOKEN (a SignPath CI
+# user's token) and variable SIGNPATH_ORGANIZATION_ID; the artifact configurations at SignPath are copies of .signpath/.
+name: Build
 on:
   workflow_dispatch:
+    inputs:
+      sign:
+        description: "Sign the Windows files at SignPath (only after SignPath Foundation accepted the project)"
+        type: boolean
+        default: false
 permissions:
   contents: read
+  actions: read     # the SignPath action reads this run's details and downloads its artifacts
 env:
   # 3.11.9: the newest 3.11 with a Windows build for setup-python (its manifest, read 2026-11-28); the wheels above are cp311
   PYTHON_VERSION: "3.11.9"
   # Inno Setup 6.7.4 (newest 6.x; 7.1.1 exists, not tried with our script). The maker publishes no sha256: this is GitHub's digest of the asset
   INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
   INNO_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
+  # SignPath: names set when the project is created there (copies of the configurations in .signpath/)
+  SIGNPATH_PROJECT: cartshelf
+  SIGNPATH_POLICY: release-signing
+  SIGNPATH_CONFIG_PROGRAMS: programs
+  SIGNPATH_CONFIG_SETUP: setup
 jobs:
   build:
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 240   # with sign: two signing requests, each waiting up to an hour for the approver
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -26,7 +42,12 @@ jobs:
           for v in "$INNO_URL" "$INNO_SHA256"; do
             case "$v" in *FILL_IN*) echo "pin the downloads first"; exit 1;; esac
           done
+          if [ "${{ inputs.sign }}" = "true" ] && { [ -z "${{ vars.SIGNPATH_ORGANIZATION_ID }}" ] || [ "$HAS_TOKEN" != "yes" ]; }; then
+            echo "sign: SIGNPATH_ORGANIZATION_ID (variable) and SIGNPATH_API_TOKEN (secret) must be set first"; exit 1
+          fi
           if grep -l FILL_IN tools/requirements-build.txt; then echo "fill these in first"; exit 1; fi
+        env:
+          HAS_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' && 'yes' || 'no' }}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -61,27 +82,124 @@ jobs:
         run: dist/demo-build/venv-3.11.9/Scripts/python.exe tools/make_pc.py
       - name: Scrape Helper
         run: dist/demo-build/venv-3.11.9/Scripts/python.exe tools/make_scrape_helper.py --ref HEAD --no-ffmpeg   # FFmpeg is never bundled (docs/FFMPEG.md)
-      - name: Installer
+      - name: Inno Setup and the installer's pictures
         shell: pwsh
         run: |
           Invoke-WebRequest -Uri $env:INNO_URL -OutFile inno.exe
           if ((Get-FileHash inno.exe -Algorithm SHA256).Hash -ne $env:INNO_SHA256) { throw "Inno Setup: wrong sha256" }
           Start-Process .\inno.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/DIR=$pwd\inno" -Wait
           dist/demo-build/venv-3.11.9/Scripts/python.exe tools/make_installer_art.py
-          & "$pwd\inno\ISCC.exe" installer\CartShelf-PC.iss
+          $v = (Select-String -Path cartshelf/__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
+          if (-not $v) { throw "no version in cartshelf/__init__.py" }
+          "APP_VERSION=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      # ---- signing, part 1: the programs and the uninstaller ----
+      - name: "Sign: the uninstaller for this setup (first compile leaves it unsigned in dist/uninst)"
+        if: inputs.sign
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/uninst | Out-Null
+          & "$pwd\inno\ISCC.exe" "/DAppVersion=$env:APP_VERSION" "/DUninstDir=$pwd\dist\uninst" installer\CartShelf-PC.iss
+          # this compile may stop once the uninstaller is written: what counts is that it is there
+          $u = @(Get-ChildItem dist/uninst/uninst-*.e32)
+          if ($u.Count -ne 1) { throw "expected one uninst-*.e32 in dist/uninst, found $($u.Count)" }
+          Rename-Item $u[0].FullName ($u[0].Name + ".exe")   # SignPath signs PE files by extension; .e32 isn't one
+          Remove-Item -Recurse -Force dist/installer -ErrorAction SilentlyContinue
+          $global:LASTEXITCODE = 0   # ISCC's own exit code from that first compile doesn't count
+      - name: "Sign: hand the programs to GitHub for SignPath"
+        if: inputs.sign
+        id: up-programs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: programs-unsigned
+          path: |
+            dist/CartShelf-PC/
+            dist/ScrapeHelper/
+            dist/uninst/
+          if-no-files-found: error
+      - name: "Sign: SignPath signs CartShelf.exe, ScrapeHelper.exe and the uninstaller (approved by hand there)"
+        if: inputs.sign
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          artifact-configuration-slug: ${{ env.SIGNPATH_CONFIG_PROGRAMS }}
+          github-artifact-id: ${{ steps.up-programs.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: dist/signed-programs
+      - name: "Sign: the signed programs in place, checked, zips made again"
+        if: inputs.sign
+        shell: pwsh
+        run: |
+          foreach ($d in "CartShelf-PC", "ScrapeHelper", "uninst") {
+            if (-not (Test-Path "dist/signed-programs/$d")) { throw "SignPath's result has no $d" }
+            Remove-Item -Recurse -Force "dist/$d"
+            Move-Item "dist/signed-programs/$d" "dist/$d"
+          }
+          $u = @(Get-ChildItem dist/uninst/uninst-*.e32.exe)
+          if ($u.Count -ne 1) { throw "SignPath's result: expected one uninstaller, found $($u.Count)" }
+          foreach ($f in "dist/CartShelf-PC/CartShelf.exe", "dist/ScrapeHelper/ScrapeHelper.exe", $u[0].FullName) {
+            $s = Get-AuthenticodeSignature $f
+            if ($s.Status -ne "Valid") { throw "$f is not validly signed: $($s.Status)" }
+            "$f signed by: $($s.SignerCertificate.Subject)"
+          }
+          Rename-Item $u[0].FullName ($u[0].Name -replace '\.exe$', '')   # back to the name Inno looks for
+          dist/demo-build/venv-3.11.9/Scripts/python.exe tools/signed_zips.py
+          if ($LASTEXITCODE) { throw "zips" }
+      # ---- the setup (signed uninstaller inside when sign is on) ----
+      - name: Installer
+        shell: pwsh
+        run: |
+          $extra = @()
+          if ("${{ inputs.sign }}" -eq "true") { $extra = @("/DUninstDir=$pwd\dist\uninst") }
+          & "$pwd\inno\ISCC.exe" "/DAppVersion=$env:APP_VERSION" @extra installer\CartShelf-PC.iss
           if ($LASTEXITCODE) { throw "installer" }
+      # ---- signing, part 2: the setup ----
+      - name: "Sign: hand the setup to GitHub for SignPath"
+        if: inputs.sign
+        id: up-setup
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: setup-unsigned
+          path: dist/installer/*.exe
+          if-no-files-found: error
+      - name: "Sign: SignPath signs the setup (approved by hand there)"
+        if: inputs.sign
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          artifact-configuration-slug: ${{ env.SIGNPATH_CONFIG_SETUP }}
+          github-artifact-id: ${{ steps.up-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: dist/signed-setup
+      - name: "Sign: the signed setup in place, checked"
+        if: inputs.sign
+        shell: pwsh
+        run: |
+          $name = "CartShelf-PC-Setup-$env:APP_VERSION.exe"
+          if (-not (Test-Path "dist/signed-setup/$name")) { throw "SignPath's result has no $name" }
+          Move-Item -Force "dist/signed-setup/$name" "dist/installer/$name"
+          $s = Get-AuthenticodeSignature "dist/installer/$name"
+          if ($s.Status -ne "Valid") { throw "the setup is not validly signed: $($s.Status)" }
+          "setup signed by: $($s.SignerCertificate.Subject)"
       - name: Release files under fixed names, with their .sha256 (refuses a zip with ffmpeg in it)
         run: dist/demo-build/venv-3.11.9/Scripts/python.exe tools/release_files.py
       - name: Handheld zip (no data folder = no screenshot)
         run: dist/demo-build/venv-3.11.9/Scripts/python.exe tools/make_port.py
-      - name: SHA-256 list (of these unsigned files; after signing it has to be made again)
+      - name: SHA-256 list (made last, of the files as they are released)
         shell: pwsh
         run: |
           $f = @(Get-Item dist/CartShelf-PC.zip, dist/ScrapeHelper.zip, dist/cartshelf.zip) + @(Get-ChildItem dist/installer/*.exe)
           ($f | ForEach-Object { (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower() + "  " + $_.Name }) -join "`n" | Set-Content -NoNewline -Encoding ascii dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: cartshelf-unsigned
+          name: ${{ inputs.sign && 'cartshelf-signed' || 'cartshelf-unsigned' }}
           path: |
             dist/CartShelf-PC.zip
             dist/ScrapeHelper.zip
@@ -90,7 +208,3 @@ jobs:
             dist/release/*
             dist/SHA256SUMS.txt
           if-no-files-found: error
-      # Signing (Windows files only; a job of its own later): the two exes first, then the setup made from them, then the SHA-256 list again.
-      # Only after SignPath has accepted the project; every request is approved there by hand.
-      # - uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
-      #   with: api-token, organization-id, project-slug, signing-policy-slug, github-artifact-id, wait-for-completion

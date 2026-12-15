@@ -43,6 +43,12 @@
 #ifndef HelperDir
   #define HelperDir "..\dist\ScrapeHelper"
 #endif
+; /DUninstDir=<folder> (the signed release build only, .github/workflows/build-windows.yml): the uninstaller is signed
+; outside Inno (SignPath). The first compile leaves an unsigned uninst-*.e32 in that folder; once it is signed there, the
+; next compile puts that signed uninstaller into the setup. Without UninstDir nothing changes (unsigned, as before).
+#ifdef UninstDir
+  #define SignedUninst
+#endif
 #if DirExists(HelperDir) || defined(Preview)
   #define WithHelper
 #endif
@@ -66,6 +72,10 @@ AppId={{9C1D7A42-3B5E-4F0A-8D61-7E2F4B9A1C30}
 #endif
 AppName={#AppName}
 AppVersion={#AppVersion}
+#ifdef SignedUninst
+SignedUninstaller=yes
+SignedUninstallerDir={#UninstDir}
+#endif
 AppPublisher=CartShelf
 #if !defined(Preview) && !defined(TestAppData)
 DefaultDirName={localappdata}\Programs\{#AppName}

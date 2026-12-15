@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SignPath artifact configuration "programs" (a copy kept here for review; the one that counts is set at SignPath).
+     Input: the workflow's "programs-unsigned" artifact. Signs only our own programs; the Python, pygame-ce and SDL files
+     beside them are others' work and stay as they are (docs/CODE_SIGNING.md). -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="CartShelf-PC/CartShelf.exe" product-name="CartShelf" original-filename="CartShelf.exe">
+      <authenticode-sign/>
+    </pe-file>
+    <pe-file path="ScrapeHelper/ScrapeHelper.exe" product-name="CartShelf" original-filename="ScrapeHelper.exe">
+      <authenticode-sign/>
+    </pe-file>
+    <!-- Inno Setup's uninstaller (uninst-*.e32), renamed to .exe by the workflow for signing and named back after -->
+    <pe-file path="uninst/uninst-*.e32.exe">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

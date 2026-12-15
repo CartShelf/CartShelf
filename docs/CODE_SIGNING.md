@@ -24,12 +24,18 @@ The line below may be shown only once SignPath has accepted the project:
 > Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org)
 
 - **What would be signed:** `CartShelf.exe`, `ScrapeHelper.exe` and the setup program (with its uninstaller), built from this repository by its GitHub Actions
-  workflow. The programs are signed first, then the setup is made from them and signed, then the checksums are made.
+  workflow ([build-windows.yml](../.github/workflows/build-windows.yml), on GitHub's own machines). The programs and the uninstaller are signed
+  first, then the zips and the setup are made from them and the setup is signed, then the checksums are made. What SignPath may sign is listed
+  in [.signpath/](../.signpath/artifact-configurations/): only those files, by name, and only with the product name CartShelf.
 - **Not signed as ours:** ready-made open-source parts by others (Python, pygame-ce, SDL), included unchanged: [CREDITS.md](../CREDITS.md). FFmpeg is not included ([FFMPEG.md](FFMPEG.md)).
 - **The handheld zip** is Python and shell files for Knulli, so a Windows signature doesn't fit it. It stays with the SHA-256 list.
 - Windows will name **SignPath Foundation** as the publisher. Product name (CartShelf) and version are the same in every file of a release.
 - **Each release is approved by hand** before it is signed.
-- **Roles:** Authors / committers [TO FILL: link] · Reviewers [TO FILL] (every change from outside the team is reviewed) · Approvers [TO FILL]
+- **Roles:**
+  - Committers and reviewers: the project's owner, [MagicHorse-ui](https://github.com/MagicHorse-ui). CartShelf is programmed by Claude
+    (Anthropic's AI) under the owner's direction; every change is committed by the owner's account.
+  - Changes from anyone else come as pull requests and are reviewed by the owner before they are merged.
+  - Approvers: [MagicHorse-ui](https://github.com/MagicHorse-ui). Nothing is signed without an approver's OK at SignPath.
 - Everyone uses two-step sign-in, at GitHub and at SignPath.
 
 ## Privacy and removing it
