@@ -249,9 +249,23 @@ def _chevron(c, x, y, col, size=None, d=1):
 
 # -- the main menu: tiles ------------------------------------------------------------------
 
+TILE_EDGE, NARROW_GAP_X = 16, 10   # a canvas too narrow for the grid (640 wide, RG35XX SP): this much room at each side
+_TILE_FIT = [TILE_W, GAP_X]       # the tile width and gap in use (units): narrower on a narrow canvas (tile_rect sets it)
+
+
+def _fit(width: int) -> tuple:
+    """(tile width, gap) in units for a canvas `width` pixels wide: the usual 152 / 14 when they fit (the SP's 720, the PC),
+    else tiles shrunk so the four columns keep TILE_EDGE at each side (640 -> 144 / 10)."""
+    units = width / scale.S
+    if COLS * TILE_W + (COLS - 1) * GAP_X <= units - 2 * TILE_EDGE:
+        return TILE_W, GAP_X
+    return int((units - 2 * TILE_EDGE - (COLS - 1) * NARROW_GAP_X) // COLS), NARROW_GAP_X
+
+
 def tile_rect(i: int, top_row: int, width: int = 720) -> pygame.Rect:
-    """`width`: the canvas width; the grid is centred (852 on the PC build, 2026-11-22)."""
-    tw, th, gx, gy = Px(TILE_W), Px(TILE_H), Px(GAP_X), Px(GAP_Y)
+    """`width`: the canvas width; the grid is centred (852 on the PC build, 2026-11-22), narrower tiles below 720 (_fit)."""
+    _TILE_FIT[:] = _fit(width)
+    tw, th, gx, gy = Px(_TILE_FIT[0]), Px(TILE_H), Px(_TILE_FIT[1]), Px(GAP_Y)
     x0 = (width - (COLS * tw + (COLS - 1) * gx)) // 2
     row, col = divmod(i, COLS)
     return pygame.Rect(x0 + col * (tw + gx), Px(TILE_TOP) + (row - top_row) * (th + gy), tw, th)
@@ -262,7 +276,7 @@ def _tile(item, i: int, chosen: bool, plate: bool = True) -> pygame.Surface:
     on = item.value if item.kind == "toggle" else None
 
     def make():
-        tw, th = Px(TILE_W), Px(TILE_H)
+        tw, th = Px(_TILE_FIT[0]), Px(TILE_H)
         s = pygame.Surface((tw, th), pygame.SRCALPHA)
         if plate:
             pygame.draw.rect(s, CREAM if chosen else TILE, s.get_rect(), border_radius=Px(14))
@@ -282,7 +296,7 @@ def _tile(item, i: int, chosen: bool, plate: bool = True) -> pygame.Surface:
             pygame.draw.rect(s, colour(i) if on else (70, 72, 84), r, border_radius=Px(9))
             s.blit(t, (r.x + Px(7), r.centery - t.get_height() // 2))
         return fast(s)
-    return _keep(("tile", item.label, i, chosen, on, scale.S, plate), make)
+    return _keep(("tile", item.label, i, chosen, on, scale.S, plate) + ((_TILE_FIT[0],) if _TILE_FIT[0] != TILE_W else ()), make)
 
 
 def warm_glide(menu) -> None:
@@ -317,7 +331,7 @@ def _tile_glide(c, menu, m) -> None:
         return
     (col, row), _ = motion.glide_to(m, COLS, CREAM, CREAM, t)
     r = tile_rect(menu.top * COLS, menu.top, w)
-    r.x += round(col * (r.w + Px(GAP_X)))
+    r.x += round(col * (r.w + Px(_TILE_FIT[1])))
     r.y += round((row - menu.top) * (r.h + Px(GAP_Y)))
     pygame.draw.rect(c, CREAM, r, border_radius=Px(14))
     clip = c.get_clip()

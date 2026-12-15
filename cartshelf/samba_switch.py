@@ -54,6 +54,15 @@ def address(app) -> str:
     return f"\\\\{ip}\\share" if ip[:1].isdigit() else ""
 
 
+def drop_address(app) -> str:
+    """Where friends drop games (drop_sort.py): its own share when samba_drop set it up, else the folder in "share"."""
+    from . import drop_sort, samba_drop
+    ip = app.device.ip_address()
+    ip = ip if ip[:1].isdigit() else "<this device's IP>"
+    own = samba_drop.ready() or (not running(app) and samba_drop.worked_before(app.cfg.data_dir))
+    return f"\\\\{ip}\\{samba_drop.SHARE}" if own else f"\\\\{ip}\\share\\{drop_sort.FOLDER}"
+
+
 def label(want: str) -> str:
     return dict(OPTIONS).get(want, want)
 
@@ -148,6 +157,9 @@ def turn(app, want) -> bool:
                     dev.run(COMMAND, "disable", NAME, timeout=WAIT)
             elif want != "never":
                 _start_timer(app, int(want))
+            if running(app):                         # the drop folder as a share of its own (samba_drop.py)
+                from . import drop_sort, samba_drop
+                samba_drop.apply(app.cfg.data_dir, drop_sort.folder_for(app.cfg))
     finally:
         _keep(app, before)
     if want == "off":
@@ -158,10 +170,9 @@ def turn(app, want) -> bool:
 def help_line(app) -> str:
     m = mode(app)
     if m == "off":
-        return "Open this device's files from a PC on the same Wi-Fi. Off until you turn it on; it asks how long."
-    where = address(app) or "\\\\<this device's IP>\\share"
+        return "Copy games from a PC or phone into Drop games here. Only on Wi-Fi you trust, never public Wi-Fi."
     when = "on until you turn it off" if m == "never" else f"on {until(app)}"
-    return f"{where}, user {USER}, password {PASSWORD}, {when}. Anyone on this Wi-Fi can reach your files."
+    return f"Drop games in {drop_address(app)}, user {USER}, password {PASSWORD}, {when}. Never on public Wi-Fi."
 
 
 def _refresh(app) -> None:
@@ -183,7 +194,7 @@ def change(app, want: str) -> None:
         elif want == "off":
             app.notify("File sharing is off", 6)
         else:
-            app.notify(f"File sharing is on: {address(app) or 'see Network'}" + ("" if want == "never" else f", {until(app)}"), 6)
+            app.notify(f"File sharing is on: {drop_address(app)}" + ("" if want == "never" else f", {until(app)}"), 6)
     app.background("Turning file sharing off..." if want == "off" else "Turning file sharing on...", lambda: turn(app, want), done)
 
 
@@ -205,9 +216,8 @@ def items(app) -> list:
 # -- the question (CartShelf's own look: menu_look.draw_question) -----------------------------------------------------------
 
 def lines(app) -> list:
-    where = address(app) or "\\\\<this device's IP>\\share"
-    return ["Anyone on this Wi-Fi can open, change or delete your games and saves. Only use it at home.",
-            f"On a PC: {where}, user {USER}, password {PASSWORD}."]
+    return [f"Drop games in {drop_address(app)} ({USER} / {PASSWORD}) from a PC or phone: they sort themselves.",
+            "Only on Wi-Fi you trust, never public Wi-Fi: anyone on it can reach your files."]
 
 
 def _how_long_help(want: str) -> str:
@@ -232,7 +242,7 @@ def ask(app) -> None:
     page = Menu("Turn on file sharing?", [
         Item("Cancel", action=cancel, help="Nothing happens."),
         Item("Turn off after", "choice", options=list(OPTIONS), set=pick, value="30", help=_how_long_help("30")),
-        Item("Turn on", action=go, help="Anyone on this Wi-Fi can reach your files.")],
+        Item("Turn on", action=go, help="Only on Wi-Fi you trust: anyone on it can reach your files.")],
         paragraph=tuple(lines(app)), question=motion.now() or 1e-9)
     if parent is not None:
         parent.load()                                # the row says Off until it is on (Cancel leaves it so)

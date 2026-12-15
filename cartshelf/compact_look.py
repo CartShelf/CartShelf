@@ -32,8 +32,10 @@ BUTTONS_HOME = (("Search", "l"), ("Sort", "r"), ("Menu", "start"))
 
 
 def is_compact(w: int, h: int) -> bool:
-    """Narrower than 3:2. Exactly 3:2 (the SP's 720x480) and anything wider keep the normal layout."""
-    return w * 2 < h * 3
+    """Narrower than 3:2. Exactly 3:2 (the SP's 720x480) and anything wider keep the normal layout, and so does every
+    d-pad handheld (profiles.NORMAL_LAYOUT: the RG35XX SP's 640x480, owner's pick A 2026-12-15)."""
+    from .profiles import NORMAL_LAYOUT
+    return w * 2 < h * 3 and not NORMAL_LAYOUT[0]
 
 
 def _items(r, app):

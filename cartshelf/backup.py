@@ -79,6 +79,7 @@ LEFT_OUT = {
     "folder_help.json": "which folders were opened to emulators on this device",
     "android_out.json": "what was open when the app was left",
     "index.json": "cache/shells/index.json: which kept cart shells were used when (shell_store.py); a cache, made again",
+    "whats_new.json": "whats_new.py: the release notes shipped inside the app, not a settings file",
     "set-aside.json": "update/set-aside.json: CartShelf versions that didn't start on this handheld (self_update.py); about this card's install, not the user's",
     "place.json": "handoff/place.json: where the user was while a game runs; read once when CartShelf comes back (handoff.py)",
     # a copy, or made again by itself

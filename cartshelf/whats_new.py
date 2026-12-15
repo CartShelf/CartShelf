@@ -91,17 +91,34 @@ def before(data_dir, version: str = __version__) -> str | None:
 
 def slides_between(old: str, new: str, notes=None) -> list:
     """The slides for an update from `old` to `new`. One version with notes: all its slides, in order. Several (owner, 2026-12-15: "cap it
-    at 6 slides, but choose the most important ones from all the versions"): the MAX_SLIDES most important by rank (a tie: the newer
-    version, then its own order), small ones (rank 3) only when nothing bigger came; shown newest version first, each in its order."""
+    at 6 slides, but choose the most important ones from all the versions"): the MAX_SLIDES most important by rank (a tie: the
+    place in its release's list, then the newer version), small ones (rank 3) only when nothing bigger came; shown newest version first,
+    each in its order, slides about the same thing side by side (_together)."""
     notes = NOTES if notes is None else notes
     lo, hi = version_key(old), version_key(new)
     versions = [v for v in sorted(notes, key=version_key, reverse=True) if lo < version_key(v) <= hi and notes[v]]
     if len(versions) <= 1:
-        return [s for v in versions for s in notes[v]][:MAX_SLIDES]
+        return _together([s for v in versions for s in notes[v]][:MAX_SLIDES])
     every = [(s.rank, n, k, s) for n, v in enumerate(versions) for k, s in enumerate(notes[v])]
     bigger = [e for e in every if e[0] < 3]
     chosen = sorted(bigger or every, key=lambda e: (e[0], e[2], e[1]))[:MAX_SLIDES]    # rank, place in its list, newest
-    return [e[3] for e in sorted(chosen, key=lambda e: (e[1], e[2]))]
+    return _together([e[3] for e in sorted(chosen, key=lambda e: (e[1], e[2]))])
+
+
+def topic(s: Slide) -> str:
+    """What a slide is about: where it is found ("Controls & Wi-Fi > File sharing"), else its headline."""
+    return (s.where or s.head).strip().lower()
+
+
+def _together(slides: list) -> list:
+    """Slides about the same thing side by side, at the place of the first of them (owner, 2026-12-15, from 0.9.5 to 0.9.10:
+    File sharing, something else, then Sharing timer: "there was an update in between the two updates"). Otherwise the order
+    stays: newest version first, most important first."""
+    out: list = []
+    for s in slides:
+        same = [i for i, o in enumerate(out) if topic(o) == topic(s)]
+        out.insert(same[-1] + 1 if same else len(out), s)
+    return out
 
 
 def mark_seen(data_dir, version: str = __version__) -> None:

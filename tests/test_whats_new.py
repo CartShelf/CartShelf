@@ -109,10 +109,10 @@ class EveryStart(unittest.TestCase):
 
     def test_each_start(self):
         new = ["Update check", "Recovery screen", "What's new"]
-        page = new + ["File sharing", "Port updates", "Sharing timer"]   # v0.9.9's page also holds 0.9.6's and 0.9.7's (no pages of their own)
-        first = ["Update check", "Recovery screen", "File sharing", "Port updates", "Wi-Fi updates", "In-game menu"]
+        page = new + ["File sharing", "Sharing timer"]   # v0.9.9's page also holds 0.9.7's (no page of its own)
+        first = ["Update check", "Recovery screen", "File sharing", "Sharing timer", "Wi-Fi updates", "In-game menu"]
         expect = {
-            "0.8.0": first,                                             # 9 notable since: the 6 first-in-their-list, newest first
+            "0.8.0": first,                                             # 8 notable since: the 6 first-in-their-list, newest first
             "0.9.4": first,
             "0.9.5": page,                                              # the first public version
             "0.9.6": page,
@@ -126,6 +126,14 @@ class EveryStart(unittest.TestCase):
         for old, heads in expect.items():
             with self.subTest(old=old):
                 self.assertEqual(self.heads(old), heads)
+
+    def test_to_0_9_11(self):
+        mine = [s.head for s in whats_new.NOTES["0.9.11"]][:whats_new.MAX_SLIDES]
+        self.assertEqual(self.heads("0.9.10", "0.9.11"), mine)                  # one version: its smaller changes too
+        older = self.heads("0.9.9", "0.9.11")
+        self.assertEqual(older[0], mine[0])                                      # several: the big ones only, newest first
+        self.assertIn("Recovery screen", older)
+        self.assertNotIn("Video previews", older)
 
     def test_every_gap_shows_something_and_fits_the_cap(self):
         versions = sorted(whats_new.NOTES, key=whats_new.version_key)
@@ -142,10 +150,48 @@ class EveryStart(unittest.TestCase):
             d.mkdir()
             (d / "ok-0.9.5").write_text("ok\n")                  # 0.9.5 ran before, no seen file (pre-0.9.10)
             got = whats_new.pending(tmp, "0.9.10")
-            self.assertEqual([s.head for s in got], ["Update check", "Recovery screen", "What's new", "File sharing", "Port updates", "Sharing timer"])
+            self.assertEqual([s.head for s in got], ["Update check", "Recovery screen", "What's new", "File sharing", "Sharing timer"])
             self.assertEqual(whats_new.before(tmp, "0.9.10"), "0.9.5")
             (d / "ok-0.9.6").write_text("ok\n")                  # then updated to 0.9.6 once: the newest older mark wins
             self.assertEqual(whats_new.before(tmp, "0.9.10"), "0.9.6")
+
+
+class SideBySide(unittest.TestCase):
+    """owner, 2026-12-15, updated from 0.9.5 to 0.9.10: File sharing, something else, Sharing timer ("there was an update in between
+    the two updates"). Slides about the same thing now sit side by side."""
+
+    SHIPPED_0_9_10 = {      # the 0.9.10 zip's list, with another slide between the two
+        "0.9.10": (Slide("", "Update check", "x", rank=1), Slide("", "Recovery screen", "x", rank=1), Slide("", "What's new", "x", rank=1)),
+        "0.9.9": (Slide("network", "File sharing", "x", "Controls & Wi-Fi > File sharing", rank=1),
+                  Slide("game", "Something else", "x", "This game", rank=1),
+                  Slide("network", "Sharing timer", "x", "Controls & Wi-Fi > File sharing", rank=1),
+                  Slide("info", "Updates ask first", "x", "System > System Information", rank=3)),
+        "0.9.5": (Slide("info", "Wi-Fi updates", "x", "System > System Information", rank=1),
+                  Slide("controllers", "In-game menu", "x", "Press MENU in a game", rank=1), Slide("", "Saves battery", "x", rank=1)),
+    }
+
+    def test_from_0_9_5(self):
+        got = [s.head for s in whats_new.slides_between("0.9.5", "0.9.10", self.SHIPPED_0_9_10)]
+        self.assertEqual(got, ["Update check", "Recovery screen", "What's new", "File sharing", "Sharing timer", "Something else"])
+
+    def test_one_version_too(self):
+        got = [s.head for s in whats_new.slides_between("0.9.8", "0.9.9", self.SHIPPED_0_9_10)]
+        self.assertEqual(got, ["File sharing", "Sharing timer", "Something else", "Updates ask first"])
+
+    def test_same_topic_across_versions(self):
+        notes = {"2.0": (Slide("", "Update check", "a", rank=1), Slide("", "Other", "b", rank=1)),
+                 "1.9": (Slide("", "Else", "c", rank=1), Slide("", "Update check", "d", rank=1))}
+        self.assertEqual([s.line for s in whats_new.slides_between("1.0", "2.0", notes)], ["a", "d", "b", "c"])
+
+    def test_real_notes_never_split_a_topic(self):
+        versions = sorted(whats_new.NOTES, key=whats_new.version_key)
+        for new in versions:
+            for old in ["0.0.1", "0.9.5", "0.9.8", *versions]:
+                got = [whats_new.topic(s) for s in whats_new.slides_between(old, new)]
+                for t in set(got):
+                    at = [i for i, x in enumerate(got) if x == t]
+                    with self.subTest(old=old, new=new, topic=t):
+                        self.assertEqual(at, list(range(at[0], at[0] + len(at))))
 
 
 class Buttons(unittest.TestCase):
@@ -284,7 +330,7 @@ class ReleaseNotes(unittest.TestCase):
 
 ## Notable changes
 - **File sharing**: Copy games from your PC over Wi-Fi. *Controls & Wi-Fi > File sharing*
-- **Port updates** - With a store key, ports update and roll back. _This game > Update_
+- **In-game menu** - Change settings without leaving the game. _This game > Update_
 * **No where**: Just a line.
 
 ### Smaller changes
@@ -303,7 +349,7 @@ class ReleaseNotes(unittest.TestCase):
     def test_parse(self):
         got = self.rn.parse(self.BODY)
         self.assertEqual([(i["head"], i["rank"]) for i in got],
-                         [("File sharing", 1), ("Port updates", 1), ("No where", 1), ("Updates ask first", 3)])
+                         [("File sharing", 1), ("In-game menu", 1), ("No where", 1), ("Updates ask first", 3)])
         self.assertEqual(got[0]["where"], "Controls & Wi-Fi > File sharing")
         self.assertEqual(got[0]["icon"], "network")
         self.assertEqual(got[1]["where"], "This game > Update")
@@ -332,4 +378,4 @@ class ReleaseNotes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "w.json").write_text(json.dumps(built))
             self.assertEqual([s.head for s in whats_new.load(Path(tmp, "w.json"))["0.9.7"]],
-                             ["File sharing", "Port updates", "No where", "Updates ask first"])
+                             ["File sharing", "In-game menu", "No where", "Updates ask first"])

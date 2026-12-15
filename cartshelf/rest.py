@@ -23,6 +23,7 @@ What it does, on the handheld build only (the PC and Android keep their own idle
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import threading
 import time
 
@@ -35,6 +36,8 @@ POLL_S = 0.008       # a still screen looks for a press this often (see wait_for
 POLL_REST_S = 0.02   # ... and while resting
 FOREIGN_EVERY = 5.0  # seconds between looks for a game CartShelf didn't start (device only)
 GAME_PATHS = ("/userdata/roms/",)    # a process with one of these in its command line is a game (emulatorlauncher -rom, a port's .sh)
+OWN_APP = str(Path(__file__).resolve().parent.parent) + os.sep   # CartShelf's own folder: a Port install lives under roms/ports/,
+# and its helpers (device/knulli/wifi-wake.sh ...) are no game (RG35XX SP test 2026-12-15: "a game outside CartShelf" after every start)
 
 _WAKE = [None]       # (no longer posted: kept so drop_wakes stays harmless)
 _WOKEN = threading.Event()   # wake() sets it; wait_for_event ends on it
@@ -81,7 +84,7 @@ def wait_for_event(seconds: float, poll: float = POLL_S, clock=time.monotonic, s
         sleep(min(poll, left))
 
 
-def foreign_game(proc: str = "/proc", me: int | None = None, paths=GAME_PATHS):
+def foreign_game(proc: str = "/proc", me: int | None = None, paths=GAME_PATHS, own: str = OWN_APP):
     """The command line (shortened) of a running game that isn't CartShelf's own (not this process, not its children, e.g. the
     video snap's ffmpeg reading a clip under /userdata/roms), or None. ~one small read per process; never raises."""
     me = os.getpid() if me is None else me
@@ -96,7 +99,7 @@ def foreign_game(proc: str = "/proc", me: int | None = None, paths=GAME_PATHS):
                 argv = f.read(4096).replace(b"\0", b" ").decode("utf-8", "replace")
         except OSError:
             continue
-        if not any(p in argv for p in paths):
+        if not any(p in argv for p in paths) or (own and own in argv):
             continue
         ppid = _ppid(proc, int(d))
         if ppid is None or ppid == me or int(d) in ours:

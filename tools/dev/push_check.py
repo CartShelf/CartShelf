@@ -107,7 +107,7 @@ PRIVATE_WORDS = REPO / "tools" / "dev" / "private_words.txt"
 # --public: the only image folders allowed (2026-11-22: Firefly art removed; one build, "CartShelf" wording only,
 # so consoles_drawn is the public set and the old consoles_drawn_public folder is retired, refused here).
 # Spec-made pictures must also redraw exactly from their spec under --public (see check()).
-PUBLIC_IMAGE_OK = re.compile(r"^(assets/carts|assets/consoles_drawn|assets/demo_labels|docs/screenshots|docs/tour)/")
+PUBLIC_IMAGE_OK = re.compile(r"^(assets/carts|assets/consoles_drawn|assets/demo_labels|docs/screenshots|docs/tour)/|^assets/stickers/gumbo\.png$")
 # README / Pages tour GIFs (CartShelf's own screen recordings) are the only GIFs allowed, and only directly in
 # these folders; anywhere else a .gif is media and fails. A tour GIF may be up to DOC_GIF_BIG (a whole-screen
 # scrolling clip doesn't fit 1 MB without visible loss); everything else keeps the 1 MB limit.

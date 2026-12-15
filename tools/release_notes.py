@@ -3,7 +3,7 @@ looking for the important notable changes for what's new"). Every CartShelf rele
 
     ## Notable changes
     - **File sharing**: Copy games from your PC over Wi-Fi. *Controls & Wi-Fi > File sharing*
-    - **Port updates**: With a store key, ports update and roll back. *This game > Update*
+    - **In-game menu**: Change settings or quit without leaving the game. *Press MENU in a game*
 
     ### Smaller changes
     - **Updates ask first**: Press A on "Download update" to get it. *System > System Information*
@@ -115,7 +115,7 @@ def main(argv=None) -> int:
     if a.draft:
         bodies[_version(a.draft[0])] = Path(a.draft[1]).read_text(encoding="utf-8")
     notes = build(bodies)
-    Path(a.out).write_text(json.dumps(notes, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    Path(a.out).write_text(json.dumps(notes, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     missing = sorted((v for v in bodies if v not in notes), key=_key)
     print(f"wrote {a.out}: {len(notes) - 1} versions with notes" + (f"; no 'Notable changes' list on: {', '.join(missing)}" if missing else ""))
     return 0

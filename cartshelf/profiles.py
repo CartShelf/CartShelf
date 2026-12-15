@@ -90,6 +90,61 @@ def units_for(screen_w: int, screen_h: int) -> tuple:
     return "wide", (units_w, UNITS_H)
 
 
+NORMAL_LAYOUT = [False]   # a d-pad handheld: the normal shelf at any shape, never the touch "compact" look (load_config sets it)
+HANDHELD_SCREEN = (720, 480)   # the RG SP; another screen is read at start-up (screen_size / handheld_screen)
+NARROWEST = (4, 3)        # a handheld narrower than 4:3 (a square RG Cube): 4:3 units, centred with bars
+
+
+def handheld_units(screen_w: int, screen_h: int) -> tuple:
+    """((units_w, units_h), draw_scale) for a Knulli handheld's screen (owner 2026-12-15: "CartShelf should be easily
+    dynamic for any screen size"). The normal shelf, 480 units tall, as wide as the screen's shape (RG SP 720x480 ->
+    720x480 at 1, exactly as before; RG35XX SP / RG40XX 640x480 -> 640x480 at 1; a 1024x768 screen -> 640x480 at 1.6).
+    Narrower than 4:3: 4:3 units (present() centres them with bars). Taller than 480 = drawn larger (scale.py)."""
+    w, h = max(1, int(screen_w)), max(1, int(screen_h))
+    if w * NARROWEST[1] < h * NARROWEST[0]:
+        units_w = UNITS_H * NARROWEST[0] // NARROWEST[1]
+        k = w / units_w
+    else:
+        units_w = int(round(w * UNITS_H / h))
+        k = h / UNITS_H
+    return (units_w, UNITS_H), (1.0 if k <= 1 else round(k, 3))
+
+
+def handheld_screen(fb: str = "/sys/class/graphics/fb0", sdl: bool = True) -> tuple | None:
+    """The handheld's screen size, read once at start-up: CARTSHELF_SCREEN=WxH (testing), else SDL's own desktop size
+    (what the full-screen window will be; `sdl` False or a dummy video driver skips it), else the framebuffer's mode
+    ("U:640x480p-60"). None = not known: the RG SP's 720x480 is used."""
+    found = _size(os.environ.get("CARTSHELF_SCREEN", ""))
+    if found:
+        return found
+    if sdl and os.environ.get("SDL_VIDEODRIVER", "") != "dummy":
+        try:
+            import pygame
+            pygame.display.init()
+            sizes = pygame.display.get_desktop_sizes()
+            if sizes and _size(f"{sizes[0][0]}x{sizes[0][1]}"):
+                return tuple(sizes[0])
+        except Exception:   # no display yet / old pygame: the framebuffer below
+            pass
+    try:
+        for line in Path(fb, "modes").read_text().split():
+            mode = line.split(":")[-1]
+            found = _size(mode.split("p")[0].split("i")[0])
+            if found:
+                return found
+    except OSError:
+        pass
+    return None
+
+
+def _size(text: str) -> tuple | None:
+    try:
+        w, h = (int(v) for v in text.lower().strip().split("x"))
+    except ValueError:
+        return None
+    return (w, h) if 160 <= w <= 8192 and 120 <= h <= 8192 else None
+
+
 def pick(device: bool, name: str | None = None) -> Profile:
     """The profile to run with. `device` = config.on_device(); `name` beats it when given."""
     name = name or os.environ.get("CARTSHELF_PROFILE")

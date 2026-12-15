@@ -31,6 +31,19 @@ import time
 from pathlib import Path
 
 HELD = Path("/var/run/volume-button.held")
+OLD_KNULLI_HELD = Path("/var/run/volume-button-state.flag")   # Knulli Gladiator II's volume-button (RG35XX SP, 2026-12-15)
+VOLUME_BUTTON = Path("/usr/bin/volume-button")
+
+
+def knulli_held(script: Path = VOLUME_BUTTON) -> Path:
+    """The file Knulli's volume-button keeps while a volume key is held: volume-button.held (Scarab, the RG SP), or
+    volume-button-state.flag on older Knulli (Gladiator II): read from the script itself, so a new name is one line."""
+    try:
+        if OLD_KNULLI_HELD.name in script.read_text(errors="replace"):
+            return OLD_KNULLI_HELD
+    except OSError:
+        pass
+    return HELD
 # written by CartShelf's volume-key.sh on every MENU + volume press (uptime, 1/100 s)
 BRIGHTNESS_MARK = Path("/var/run/cartshelf-brightness-key")
 OLD_BRIGHTNESS_MARK = Path("/var/run/retroshelf-brightness-key")   # an older volume-key.sh writes only this one: read when the new one isn't there  # OLD-NAME
@@ -258,13 +271,13 @@ class LevelWatcher:
     VOLUME_FOLLOW = 0.8     # s after the last volume press or release
     VOLUME_EVERY = 0.25     # s between those reads
 
-    def __init__(self, get_volume, get_brightness, held: Path = HELD, backlight=read_backlight,
+    def __init__(self, get_volume, get_brightness, held: Path | None = None, backlight=read_backlight,
                  interval: float = 0.1, which=None, light_percent=read_backlight_percent, sleep=time.sleep,
                  key_up: Path = KEY_UP):
         self.get_volume, self.get_brightness = get_volume, get_brightness
         self.light_percent = light_percent
         self.which = which or which_key
-        self.held, self.backlight, self.interval = held, backlight, interval
+        self.held, self.backlight, self.interval = (held or knulli_held()), backlight, interval
         self.key_up = key_up
         self.sleep = sleep
         self.latest = None

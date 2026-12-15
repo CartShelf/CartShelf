@@ -251,6 +251,10 @@ move_settings() {
 LOG="$DATA/boot.log"
 ES=$(ls /etc/init.d/S*emulationstation* 2>/dev/null | head -n 1)
 KB=${CARTSHELF_KNULLI_BIN:-/usr/bin}        # Knulli's settings tools (tests: fakes)
+KSG=$KB/knulli-settings-get                 # older Knulli (Gladiator II, RG35XX SP 2026-12-15) has only the batocera-* names
+KSS=$KB/knulli-settings-set
+[ -x "$KSG" ] || [ ! -x "$KB/batocera-settings-get" ] || KSG=$KB/batocera-settings-get
+[ -x "$KSS" ] || [ ! -x "$KB/batocera-settings-set" ] || KSS=$KB/batocera-settings-set
 T=${CARTSHELF_TMP:-/tmp}
 
 log() {
@@ -258,13 +262,13 @@ log() {
 }
 
 setting() {
-	"$KB/knulli-settings-get" system.es.atstartup 2>/dev/null
+	"$KSG" system.es.atstartup 2>/dev/null
 }
 
 # EmulationStation starts at boot again (Knulli's default)
 es_at_boot() {
 	if [ "$(setting)" = "0" ]; then
-		"$KB/knulli-settings-set" system.es.atstartup 1 && log "EmulationStation will start at power-on again"
+		"$KSS" system.es.atstartup 1 && log "EmulationStation will start at power-on again"
 	fi
 }
 
@@ -305,8 +309,8 @@ ra_guard() {
 	[ -f "$fw" ] || return 0
 	if /bin/sh "$fw" ensure; then
 		log "RetroArch's network commands: only from the handheld (firewall rule)"
-	elif [ "$(/usr/bin/knulli-settings-get global.retroarch.network_cmd_enable 2>/dev/null)" = "true" ]; then
-		/usr/bin/knulli-settings-set global.retroarch.network_cmd_enable false \
+	elif [ "$("$KSG" global.retroarch.network_cmd_enable 2>/dev/null)" = "true" ]; then
+		"$KSS" global.retroarch.network_cmd_enable false \
 			&& log "no firewall rule: RetroArch's network commands turned off"
 	fi
 }
@@ -323,6 +327,7 @@ ra_guard() {
 # had it (owner keeps it muted for the cat: failing quiet beats failing loud). A stored value: left alone. Either way the reading
 # is used up, so an old one is never taken at a later boot.
 KA=${CARTSHELF_KNULLI_AUDIO:-knulli-audio}
+[ -n "$CARTSHELF_KNULLI_AUDIO" ] || command -v knulli-audio > /dev/null 2>&1 || KA=batocera-audio   # older Knulli (Gladiator II)
 SAVED_VOLUME="$DATA/volume.shutdown"
 volume_now() {   # the live volume 0-100 from the sound system, or nothing; a few tries (it can answer nothing for a moment)
 	local v try
@@ -350,7 +355,7 @@ save_volume() {
 restore_volume() {
 	local stored v=""
 	local why="as it was at shutdown"
-	stored=$("$KB/knulli-settings-get" audio.volume 2>/dev/null)
+	stored=$("$KSG" audio.volume 2>/dev/null)
 	if [ -f "$SAVED_VOLUME" ]; then
 		read -r v < "$SAVED_VOLUME" 2>/dev/null
 		rm -f "$SAVED_VOLUME"                      # one boot only
@@ -363,7 +368,7 @@ restore_volume() {
 		v=0
 		why="not read at shutdown, so quiet"
 	fi
-	"$KB/knulli-settings-set" audio.volume "$v" && "$KA" setSystemVolume "$v" > /dev/null 2>&1
+	"$KSS" audio.volume "$v" && "$KA" setSystemVolume "$v" > /dev/null 2>&1
 	log "audio.volume was saved blank at the last shutdown: set to $v, $why (it would have started at 80)"
 }
 
@@ -509,7 +514,7 @@ run_cartshelf() {
 			(
 				sleep 8
 				if kill -0 "$RS" 2>/dev/null && [ "$(setting)" != "0" ]; then
-					"$KB/knulli-settings-set" system.es.atstartup 0 \
+					"$KSS" system.es.atstartup 0 \
 						&& log "CartShelf runs: EmulationStation won't start at power-on any more"
 				fi
 			) &
@@ -598,9 +603,9 @@ run_cartshelf() {
 # CartShelf itself sets it at every start (cartshelf/knulli_saver.py: dim off; sleep kept on, the owner's rule of 2026-12-01, unless
 # System > Advanced > Never sleep, cfg.sleep_never, is on), so a second writer here would only fight it.
 log_battery_saver() {
-	log "battery saver at boot: mode=$("$KB/knulli-settings-get" system.batterysaver.mode 2>/dev/null)" \
-		"extendedmode=$("$KB/knulli-settings-get" system.batterysaver.extendedmode 2>/dev/null)" \
-		"lid=$("$KB/knulli-settings-get" system.lid 2>/dev/null)"
+	log "battery saver at boot: mode=$("$KSG" system.batterysaver.mode 2>/dev/null)" \
+		"extendedmode=$("$KSG" system.batterysaver.extendedmode 2>/dev/null)" \
+		"lid=$("$KSG" system.lid 2>/dev/null)"
 }
 
 case "$1" in
@@ -636,7 +641,7 @@ takeover)
 	sleep "${CARTSHELF_TAKEOVER_WAIT:-1}"
 	stop_es
 	if [ "$(setting)" != "0" ]; then
-		"$KB/knulli-settings-set" system.es.atstartup 0 && log "EmulationStation won't start at power-on any more"
+		"$KSS" system.es.atstartup 0 && log "EmulationStation won't start at power-on any more"
 	fi
 	run_cartshelf
 	;;
