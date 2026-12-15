@@ -1,0 +1,365 @@
+{
+ "name": "Adventure-game monitor: a scene, a verb bar, a cross-hair (drawn in code, owner OK 2026-12-01; generic, no names or logos)",
+ "media": "console-scummvm",
+ "size_mm": [
+  240.0,
+  166.0
+ ],
+ "px_per_mm": 2,
+ "colour": "#cfc8b2",
+ "style": "moulded",
+ "shape": "rect",
+ "mode": "rect",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.9,
+  "dark": 0.7,
+  "darker": 0.45,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.5,
+  "bevel_dark": 0.75
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 0
+  },
+  "tr": {
+   "type": "round",
+   "r": 0
+  },
+  "bl": {
+   "type": "round",
+   "r": 0
+  },
+  "br": {
+   "type": "round",
+   "r": 0
+  }
+ },
+ "side_steps": [],
+ "grips": [],
+ "panels": [],
+ "recess": {
+  "rect": [],
+  "r": 1,
+  "depth": 0.375
+ },
+ "label": {
+  "rect": [
+   60.0,
+   20.0,
+   120.0,
+   88.0
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    52.0,
+    12.0,
+    136.0,
+    104.0
+   ],
+   "r": 10,
+   "colour": "#2a2a2c",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    60.0,
+    20.0,
+    120.0,
+    88.0
+   ],
+   "r": 8,
+   "colour": "#16181a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    64.0,
+    24.0,
+    112.0,
+    38.0
+   ],
+   "r": 5,
+   "colour": "#2c4a8c",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    64.0,
+    52.0,
+    112.0,
+    14.0
+   ],
+   "r": 2,
+   "colour": "#3d7a3c",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    136.0,
+    34.0,
+    14.0,
+    22.0
+   ],
+   "r": 2,
+   "colour": "#8a5a32",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    80.0,
+    30.0,
+    10.0,
+    10.0
+   ],
+   "r": 5,
+   "colour": "#f0e08a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    66.0,
+    72.0,
+    24.0,
+    10.0
+   ],
+   "r": 1.5,
+   "colour": "#5a5f6a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    94.0,
+    72.0,
+    24.0,
+    10.0
+   ],
+   "r": 1.5,
+   "colour": "#5a5f6a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    122.0,
+    72.0,
+    24.0,
+    10.0
+   ],
+   "r": 1.5,
+   "colour": "#5a5f6a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    150.0,
+    72.0,
+    24.0,
+    10.0
+   ],
+   "r": 1.5,
+   "colour": "#5a5f6a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    66.0,
+    86.0,
+    24.0,
+    10.0
+   ],
+   "r": 1.5,
+   "colour": "#5a5f6a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    94.0,
+    86.0,
+    24.0,
+    10.0
+   ],
+   "r": 1.5,
+   "colour": "#5a5f6a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    122.0,
+    86.0,
+    24.0,
+    10.0
+   ],
+   "r": 1.5,
+   "colour": "#5a5f6a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    150.0,
+    86.0,
+    24.0,
+    10.0
+   ],
+   "r": 1.5,
+   "colour": "#5a5f6a",
+   "depth": 0
+  },
+  {
+   "type": "line",
+   "x0": 112.0,
+   "y0": 42.0,
+   "x1": 124.0,
+   "y1": 42.0,
+   "width": 1.4
+  },
+  {
+   "type": "line",
+   "x0": 118.0,
+   "y0": 36.0,
+   "x1": 118.0,
+   "y1": 48.0,
+   "width": 1.4
+  },
+  {
+   "type": "window",
+   "rect": [
+    158.0,
+    118.0,
+    6.0,
+    6.0
+   ],
+   "r": 3,
+   "colour": "#3ccf5a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    56.0,
+    152.0,
+    128.0,
+    8.0
+   ],
+   "r": 2,
+   "colour": "#b5ad96",
+   "depth": 0
+  }
+ ],
+ "body_points": [
+  [
+   46.0,
+   0.0
+  ],
+  [
+   194.0,
+   0.0
+  ],
+  [
+   200.0,
+   6.0
+  ],
+  [
+   200.0,
+   124.0
+  ],
+  [
+   194.0,
+   130.0
+  ],
+  [
+   144.0,
+   130.0
+  ],
+  [
+   144.0,
+   146.0
+  ],
+  [
+   192.0,
+   146.0
+  ],
+  [
+   195.0,
+   149.0
+  ],
+  [
+   195.0,
+   163.0
+  ],
+  [
+   192.0,
+   166.0
+  ],
+  [
+   48.0,
+   166.0
+  ],
+  [
+   45.0,
+   163.0
+  ],
+  [
+   45.0,
+   149.0
+  ],
+  [
+   48.0,
+   146.0
+  ],
+  [
+   96.0,
+   146.0
+  ],
+  [
+   96.0,
+   130.0
+  ],
+  [
+   46.0,
+   130.0
+  ],
+  [
+   40.0,
+   124.0
+  ],
+  [
+   40.0,
+   6.0
+  ]
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 120.0,
+   "y": 124.0,
+   "size": 7.0,
+   "colour": "#6e6855",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ]
+}

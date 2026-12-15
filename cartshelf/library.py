@@ -22,7 +22,10 @@ Where a game's label art comes from, best first (`Game.label_kind`):
   "logoart" shapes/<system>/<id>/logo.png (or Steam's logo.png): the transparent logo; with a hero, CartShelf draws
            the logo over the hero ("compose", label_fit.compose) for shapes no picture fits. Neither is a label alone.
   "logo"   not a picture: shapes/<system>/<id>/logo.json, where the logo is on the main picture (label_fit.LogoBox)
-<id> = the ROM name, or for a link game (Steam, Epic, programs) the key after "<shelf>:" with characters Windows can't
+  "shapecart" cartphotos/<system>/<id>/shape-<media>.png|.jpg: a photo of the real cart for the `media` shape, the whole
+           cart when the game is shown as that shape (owner, 2026-12-07: Ocarina of Time (PC) as a real N64 cart;
+           art.shape_cart). Not a label, and not one of the extra Deck carts in that folder.
+<id> =the ROM name, or for a link game (Steam, Epic, programs) the key after "<shelf>:" with characters Windows can't
 use in names as "_" (_BAD; the Scrape Helper's covers.preview_rel).
 """
 from __future__ import annotations
@@ -30,8 +33,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from .record import record   # (not dataclasses: no exec() at import, 4b)
 from pathlib import Path
 
 from . import arcade_names, safe_fs
@@ -41,6 +43,7 @@ log = logging.getLogger(__name__)
 
 PICTURE_KINDS = ("label", "cart", "art", "shape", "square", "alt", "icon")   # kinds that can be a label on their own
 SHAPE_NAMES = {"hero": "hero", "logo": "logoart", "square": "square"}  # shapes/ file name -> kind (else "shape")
+SHAPE_CART, SHAPE_CART_PREFIX = "shapecart", "shape-"   # cartphotos/<system>/<id>/shape-<media>.png (see the docstring)
 _BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')   # the Scrape Helper's covers._BAD (same as pc.video_path)
 
 SKIP_DIRS = {"images", "videos", "manuals", "media", "downloaded_images",
@@ -57,7 +60,7 @@ OWN_VIDEO_EXTS = (".mkv", ".webm", ".avi", ".mp4")   # our own videos/: the Scra
 _TAGS = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]")
 
 
-@dataclass
+@record
 class Game:
     system: System
     path: Path
@@ -74,13 +77,30 @@ class Game:
     # handheld's library.json format stay as they are; library_cache keeps it as an extra key when there is one.
     sort_name = ""
 
+    # Written out (not record's generic one): made thousands of times at every start, and this is as fast as dataclasses' was
+    # (4b). tests/test_record.py checks it against the fields above.
+    def __init__(self, system, path, title, label, key, label_kind="label", choices=(), year=None, video=None):
+        self.system = system
+        self.path = path
+        self.title = title
+        self.label = label
+        self.key = key
+        self.label_kind = label_kind
+        self.choices = choices
+        self.year = year
+        self.video = video
 
-@dataclass
+
+@record
 class LinkGame(Game):
     """A game started by opening a link instead of a ROM (PC build: Steam, Epic, Minecraft;
     2026-11-22). A subclass, so Game's fields (and library_cache's file format) stay as they are
     on the handheld. `path` = the install folder; launcher.plan opens `uri`."""
     uri: str = ""
+
+    def __init__(self, system, path, title, label, key, label_kind="label", choices=(), year=None, video=None, uri=""):
+        Game.__init__(self, system, path, title, label, key, label_kind, choices, year, video)
+        self.uri = uri
 
 
 CART_TAGS = ("cartridge",)
@@ -227,6 +247,7 @@ class Listing:
 def _gamelist(folder: Path, listing: Listing | None = None, file: Path | None = None) -> dict:
     """Map normalised ROM path -> (name, image, cart photo, hidden, year, video, sort name); paths / year may be None, sort name "".
     `file`: a gamelist kept elsewhere (ES-DE's), read leniently like ES-DE does."""
+    import xml.etree.ElementTree as ET   # here, not at the top: a start from the saved library reads no gamelist (lean imports, 2026-12-05: ~23 ms on the SP)
     path = (listing or Listing()).file(file or folder / "gamelist.xml")
     if path is None:
         return {}
@@ -260,6 +281,7 @@ def _gamelist(folder: Path, listing: Listing | None = None, file: Path | None = 
 
 def _lenient(path: Path):
     """ES-DE's gamelists: <alternativeEmulator> and <gameList> both at the top, so one wrapper root."""
+    import xml.etree.ElementTree as ET   # (see _gamelist)
     text = path.read_text(encoding="utf-8", errors="replace")
     text = re.sub(r"<\?xml[^>]*\?>", "", text)
     text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
@@ -371,6 +393,9 @@ def _game(system, folder, labels_dir, prefix, path, skip, meta, listing, arcade=
     def folder_pictures(sub):
         return listing.pictures(labels_dir.parent / sub / system.id / stem)
     extra = folder_pictures("cartphotos")
+    # ... except shape-<media>.png: the real cart for another shape (2026-12-07), never a Deck cart
+    shape_carts = [p for p in extra if p.stem.casefold().startswith(SHAPE_CART_PREFIX)]
+    extra = [p for p in extra if p not in shape_carts]
     # alternative label art (SteamGridDB, cut to the label's shape on the PC): altart/<system>/<stem>/*
     # (2026-11-21, owner: "for all systems I want to download alt art")
     alt = folder_pictures("altart")
@@ -382,7 +407,8 @@ def _game(system, folder, labels_dir, prefix, path, skip, meta, listing, arcade=
              ("cart", downloaded("cartphotos")), *(("cart", p) for p in extra),
              ("cart", skraped("cartphotos")),
              ("cart", listing.file(cart) if cart else None), ("art", downloaded("boxart")),
-             ("art", listing.file(image) if image else None), *shaped[:-1], *(("alt", p) for p in alt), shaped[-1]]
+             ("art", listing.file(image) if image else None), *shaped[:-1], *(("alt", p) for p in alt), shaped[-1],
+             *((SHAPE_CART, p) for p in shape_carts)]
     # video snaps (2026-11-22): CartShelf's own folder, Skraper's default "videos/<rom>-video.mp4",
     # its media folder, then gamelist.xml's <video>
     clip = (listing.first(labels_dir.parent / "videos" / system.id, stem, OWN_VIDEO_EXTS)

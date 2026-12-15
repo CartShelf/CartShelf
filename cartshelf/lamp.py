@@ -8,7 +8,7 @@ Timing and state are screensaver.py's; this only draws instead of its veil. Whic
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from .record import field, record   # (not dataclasses: no exec() at import, 4b)
 
 import pygame
 
@@ -27,7 +27,7 @@ COVERS = ("menu", "entry", "wizard", "page", "studio", "search", "scanning", "sw
           "loading", "kiosk_screen", "combo_entry", "filter_pick", "job", "toast")
 
 
-@dataclass
+@record
 class Lamp:
     start: float = 0.0
     woke: float | None = None          # when the light started coming back

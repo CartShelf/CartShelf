@@ -7,7 +7,7 @@ Only after CartShelf's own start-up picture (App.splash): not with the owner's s
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from .record import record   # (not dataclasses: motion.Timed is a record, 4b)
 
 import pygame
 
@@ -24,7 +24,7 @@ WORDS = 0.30                           # "CartShelf" and the step's name have go
 EDGE, HOP = 0.09, 12                   # the first / last case's place, as a part of the width; how high a case hops
 
 
-@dataclass
+@record
 class Opening(motion.Timed):
     level: str = "full"
     lite: bool = False

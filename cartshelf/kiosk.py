@@ -1,4 +1,4 @@
-"""Kiosk mode (owner spec 2026-11-22): a locked-down CartShelf for gifts, kids and shared machines.
+"""Kiosk mode (owner spec 2026-11-22): a locked-down CartShelf for gift SPs, kids and shared machines.
 
 OFF by default everywhere. When ON (and not unlocked) the menus show only: play, Favorites / Recents,
 brightness / volume, battery (header icon, never a menu), sleep / power off. Hidden: Settings (system,

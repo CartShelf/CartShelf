@@ -1,0 +1,289 @@
+{
+ "name": "DOS-era desktop: a beige monitor with a prompt on a flat case, two floppy slots (drawn in code, owner OK 2026-12-01; generic, no names or logos)",
+ "media": "console-dos",
+ "size_mm": [
+  240.0,
+  200.0
+ ],
+ "px_per_mm": 2,
+ "colour": "#cfc8b2",
+ "style": "moulded",
+ "shape": "rect",
+ "mode": "rect",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.9,
+  "dark": 0.7,
+  "darker": 0.45,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.5,
+  "bevel_dark": 0.75
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 0
+  },
+  "tr": {
+   "type": "round",
+   "r": 0
+  },
+  "bl": {
+   "type": "round",
+   "r": 0
+  },
+  "br": {
+   "type": "round",
+   "r": 0
+  }
+ },
+ "side_steps": [],
+ "grips": [],
+ "panels": [],
+ "recess": {
+  "rect": [],
+  "r": 1,
+  "depth": 0.375
+ },
+ "label": {
+  "rect": [
+   60.0,
+   20.0,
+   120.0,
+   88.0
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    52.0,
+    12.0,
+    136.0,
+    104.0
+   ],
+   "r": 10,
+   "colour": "#2a2a2c",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    60.0,
+    20.0,
+    120.0,
+    88.0
+   ],
+   "r": 8,
+   "colour": "#16181a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    70.0,
+    32.0,
+    40.0,
+    5.0
+   ],
+   "r": 1,
+   "colour": "#58c87a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    70.0,
+    44.0,
+    26.0,
+    5.0
+   ],
+   "r": 1,
+   "colour": "#58c87a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    98.0,
+    44.0,
+    6.0,
+    5.0
+   ],
+   "r": 0,
+   "colour": "#9ef0b4",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    14.0,
+    150.0,
+    212.0,
+    42.0
+   ],
+   "r": 3,
+   "colour": "#b5ad96",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    30.0,
+    160.0,
+    64.0,
+    7.0
+   ],
+   "r": 1.5,
+   "colour": "#3a3832",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    30.0,
+    174.0,
+    64.0,
+    7.0
+   ],
+   "r": 1.5,
+   "colour": "#3a3832",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    196.0,
+    166.0,
+    18.0,
+    12.0
+   ],
+   "r": 2,
+   "colour": "#9c957f",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    178.0,
+    170.0,
+    5.0,
+    5.0
+   ],
+   "r": 2.5,
+   "colour": "#3ccf5a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    158.0,
+    118.0,
+    6.0,
+    6.0
+   ],
+   "r": 3,
+   "colour": "#3ccf5a",
+   "depth": 0
+  }
+ ],
+ "body_points": [
+  [
+   46.0,
+   0.0
+  ],
+  [
+   194.0,
+   0.0
+  ],
+  [
+   200.0,
+   6.0
+  ],
+  [
+   200.0,
+   124.0
+  ],
+  [
+   194.0,
+   130.0
+  ],
+  [
+   140.0,
+   130.0
+  ],
+  [
+   140.0,
+   140.0
+  ],
+  [
+   227.0,
+   140.0
+  ],
+  [
+   230.0,
+   143.0
+  ],
+  [
+   230.0,
+   197.0
+  ],
+  [
+   227.0,
+   200.0
+  ],
+  [
+   13.0,
+   200.0
+  ],
+  [
+   10.0,
+   197.0
+  ],
+  [
+   10.0,
+   143.0
+  ],
+  [
+   13.0,
+   140.0
+  ],
+  [
+   100.0,
+   140.0
+  ],
+  [
+   100.0,
+   130.0
+  ],
+  [
+   46.0,
+   130.0
+  ],
+  [
+   40.0,
+   124.0
+  ],
+  [
+   40.0,
+   6.0
+  ]
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 120.0,
+   "y": 124.0,
+   "size": 7.0,
+   "colour": "#6e6855",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ]
+}

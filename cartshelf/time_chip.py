@@ -5,7 +5,7 @@ A press: the chip goes and the total is there. Calm: the total at once, the chip
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from .record import record   # (not dataclasses: no exec() at import, 4b)
 
 import pygame
 
@@ -22,7 +22,7 @@ LEAST = 60                              # seconds: a shorter session shows nothi
 Y = 438                                 # the chip's middle on the dots' line (handheld units)
 
 
-@dataclass
+@record
 class Chip(motion.Timed):
     key: str = ""
     before: int = 0

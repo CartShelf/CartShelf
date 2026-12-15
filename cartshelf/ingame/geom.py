@@ -1,0 +1,41 @@
+"""Where things sit on the in-game menu's panel (stage 3, owner's pick C: tabs). Plain numbers, no pygame: the watcher paints from
+them, look.py draws with them. 720x480 (the SP), the panel 430 px wide on the left (screen.PANEL_W).
+"""
+from __future__ import annotations
+
+TABS = ("Menu", "Achievements")   # (owner 2026-12-01: "I just want the first 2 tabs": no This game tab)
+TAB_MENU, TAB_ACH = 0, 1
+# The header (owner 2026-12-02, pick A: "i dont like how big the cartshelf logo is ... it is like falling on top of the menu
+# options"): a smaller logo with clear space under it (its foot at y ~45, the tabs at 70), the game's name beside it.
+LOGO_SCALE, LOGO_XY = 0.20, (24, 12)
+TITLE_X, TITLE_W, TITLE_SIZE, TITLE_CY = 102, 304, 24, 31
+HINT_WORDS = 17                    # the hints' words (owner: "a tiny bit bigger ... not the buttons"; was 15); the keys stay 13
+TABBAR = (40, 70)                  # the tab bar's top left (where stage 1 / 2 had the info line)
+TABBAR_SIZE = (370, 26)
+
+# Achievements
+PARA_XY = (40, 106)                # a paragraph instead of the grid (none yet / loading / why not)
+ROW_W = 382
+SUMMARY_Y = 118                    # the bar, "9 / 16", where from / how fresh
+BAR = (40, 115, 120, 6)            # x, y, w, h
+COLS, CELL, GRID_X, GRID_Y, VISIBLE_ROWS = 6, 62, 30, 136, 3
+BADGE = 44                         # the picture; with its plate and glow the piece is BADGE + 14
+CARD = (24, 330, 382, 86)          # the chosen badge's card
+NOTE_RIGHT = 406                   # where the summary's note ends
+
+HINT_Y = 452
+
+# The clock and battery top right (owner's pick A, 2026-12-03): the shelves' bottom-line style (the clock 22 px, the battery icon
+# and its % 18 px), with a 1 px dark outline so they read over a bright game; "Game paused" moves just below them.
+STATUS_MID, STATUS_RIGHT = 32, 24          # their middle line; how far the % ends from the screen's right edge
+CLOCK_SIZE, PCT_SIZE = 22, 18
+CLOCK_GAP, ICON_GAP = 16, 8                # clock .. icon, icon .. %
+STATUS_PAD, ICON_PAD = 3, 2                # the outline's room round each piece
+TAG_TOP = 56
+CLOCK_TOKENS = tuple("0123456789:") + (" AM", " PM")
+PCT_TOKENS = tuple("0123456789%")
+
+# The themed look (R1, owner's pick 2026-12-01): its sweep. The rest of the themed panel's numbers: themed.py (CartShelf, pygame).
+# Owner 2026-12-02: "a tiny tiny bit slower? may slow at start and then speed up?": 0.20 s (was 0.15), eased in (kit.sweep).
+REVEAL_S = 0.20
+SWEEP_LEAD = 0.2                   # the ease-in's straight part: the first frame already shows a sliver (never a blank first frame)

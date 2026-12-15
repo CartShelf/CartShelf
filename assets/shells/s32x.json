@@ -1,0 +1,120 @@
+{
+ "name": "32X cart (drawn in code, owner's pick A 2026-12-01: the Genesis cart's layout, a yellow stripe, ridges along the foot; generic, no names or logos)",
+ "media": "s32x",
+ "size_mm": [
+  109.0,
+  80.0
+ ],
+ "px_per_mm": 4,
+ "colour": "#1e1f23",
+ "style": "moulded",
+ "shape": "rect",
+ "mode": "rect",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.9,
+  "dark": 0.7,
+  "darker": 0.45,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.5,
+  "bevel_dark": 0.75
+ },
+ "outline": {
+  "width": 0.5,
+  "k": 0.3
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 4.54
+  },
+  "tr": {
+   "type": "round",
+   "r": 4.54
+  },
+  "bl": {
+   "type": "round",
+   "r": 1.5
+  },
+  "br": {
+   "type": "round",
+   "r": 1.5
+  }
+ },
+ "side_steps": [],
+ "grips": [
+  {
+   "x0": 16.0,
+   "x1": 93.0,
+   "width": 0.8,
+   "lip": 0.4,
+   "ys": [
+    71.0,
+    73.6,
+    76.2
+   ]
+  }
+ ],
+ "panels": [],
+ "recess": {
+  "rect": [
+   12.36,
+   0.5,
+   84.02,
+   66.11
+  ],
+  "r": 0.3,
+  "depth": 0.4
+ },
+ "label": {
+  "rect": [
+   22.96,
+   1.0,
+   72.92,
+   65.11
+  ]
+ },
+ "marks": [
+  {
+   "type": "line",
+   "x0": 12.11,
+   "y0": 0.6,
+   "x1": 12.11,
+   "y1": 70.0,
+   "width": 0.5
+  },
+  {
+   "type": "line",
+   "x0": 96.64,
+   "y0": 0.6,
+   "x1": 96.64,
+   "y1": 70.0,
+   "width": 0.5
+  },
+  {
+   "type": "window",
+   "rect": [
+    12.62,
+    0.5,
+    10.09,
+    66.11
+   ],
+   "r": 0,
+   "colour": "#e3b322",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "colour": "#1e1f23",
+   "font": "plain",
+   "bold": true,
+   "angle": -90,
+   "x": 17.41,
+   "y": 33.81,
+   "size": 4.4
+  }
+ ]
+}

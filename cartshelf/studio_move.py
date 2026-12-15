@@ -7,7 +7,7 @@ Which builds have it: motion.MOVES, "desk".
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from .record import record   # (not dataclasses: no exec() at import, 4b)
 
 import pygame
 
@@ -24,7 +24,7 @@ BARE = 0.35                           # the star and the seal have gone from the
 TURN = 7.0                            # studio._tilt
 
 
-@dataclass
+@record
 class Move(motion.Timed):
     studio: object = None
     way: int = 1                      # 1 = opening, -1 = Back

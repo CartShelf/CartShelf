@@ -8,7 +8,7 @@ shelf_fx.py and compact_look.py ask `moving` and record where carts rest (`rest`
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from .record import field, record   # (not dataclasses: no exec() at import, 4b)
 
 from . import motion
 from .anim import ease_in_out, span
@@ -19,7 +19,7 @@ TINY, LOW, OVER = 8, 14, 0.45          # hops: the chosen cart, the others (unit
 STILL = 2                              # moved less than this: no hop
 
 
-@dataclass
+@record
 class Shuffle(motion.Timed):
     level: str = "full"
     lite: bool = False                 # SP: no resizing, the two ready pictures swap halfway

@@ -1,0 +1,115 @@
+{
+ "name": "WonderSwan-style cart (drawn in code, owner's pick A 2026-12-01: small and upright, a raised bar with a finger dip across the top, the label below; generic, no names or logos)",
+ "media": "wsc",
+ "size_mm": [
+  40.0,
+  50.0
+ ],
+ "px_per_mm": 8,
+ "colour": "#2c2c33",
+ "style": "moulded",
+ "shape": "rect",
+ "mode": "rect",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.9,
+  "dark": 0.7,
+  "darker": 0.45,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.5,
+  "bevel_dark": 0.75
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 2.0
+  },
+  "tr": {
+   "type": "round",
+   "r": 2.0
+  },
+  "bl": {
+   "type": "round",
+   "r": 2.0
+  },
+  "br": {
+   "type": "round",
+   "r": 2.0
+  }
+ },
+ "side_steps": [],
+ "grips": [],
+ "panels": [
+  {
+   "rect": [
+    3.0,
+    2.0,
+    34.0,
+    7.0
+   ],
+   "r": 3.0,
+   "depth": 0.35
+  }
+ ],
+ "recess": {
+  "rect": [
+   3.0,
+   12.0,
+   34.0,
+   30.0
+  ],
+  "r": 0.8,
+  "depth": 0.35
+ },
+ "label": {
+  "rect": [
+   3.6,
+   12.6,
+   32.8,
+   28.8
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    15.0,
+    4.2,
+    10.0,
+    2.6
+   ],
+   "r": 1.3,
+   "colour": "#1c1c21",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    3.0,
+    44.4,
+    34.0,
+    0.8
+   ],
+   "r": 0.4,
+   "colour": "#5a6ad8",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "colour": "#6a6a72",
+   "font": "plain",
+   "bold": true,
+   "italic": true,
+   "x": 20.0,
+   "y": 47.6,
+   "size": 2.0
+  }
+ ]
+}

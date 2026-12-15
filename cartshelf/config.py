@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from dataclasses import dataclass, field
+from .record import field, record   # (not dataclasses: no exec() at import, 4b)
 from pathlib import Path
 
 from . import profiles, safe_fs
@@ -29,9 +29,9 @@ def on_device() -> bool:
     return DEVICE_ROMS.is_dir()
 
 
-OLD_ART = "retroshelf"          # cart_art / console_art as saved before the rename (2026-11-28): read as "cartshelf"  # RENAME-STEP2
+OLD_ART = "retroshelf"          # cart_art / console_art as saved before the rename (2026-11-28): read as "cartshelf"  # OLD-NAME
 
-@dataclass
+@record
 class Config:
     roms_dir: Path
     data_dir: Path
@@ -83,8 +83,18 @@ class Config:
     video_snaps: str = "label"   # video.MODES: "label" | "behind" | "off" (START > Look)
     quick_start: bool = True   # start from last time's library, rescan in the background (library_cache.py)
     game_memory: str = "exit"  # the handheld while a game runs: "exit" = CartShelf closes (handoff.py), "stay" = stays open (game_memory.py)
+    game_memory_games: dict = field(default_factory=dict)  # game key -> "exit" / "stay": that game's own While playing (handoff.game_choice)
+    ingame_menu: bool = True   # the SP: a tap of MENU in a game opens CartShelf's menu in front of it (cartshelf/ingame/)
+    ingame_look: str = "themed"  # its background: "themed" = the user's own wall / desk (R1), "black" = the plain dark panel (owner 2026-12-01)
+    ingame_keep_running: bool = False  # the game behind the open menu: False = Pause game (frozen), True = Keep running (owner 2026-12-03; watcher.RUN_KEY)
+    sleep_never: bool = False  # the SP, for testing only (System > Advanced): Knulli never puts it to sleep by itself (knulli_saver.py)
+    sleep_control: bool = True  # the SP: CartShelf sets Knulli's dimming / sleep (knulli_saver.py); a new install: Off until chosen (welcome.py)
+    welcome: str = ""         # the SP's first-launch page (welcome.py): "pending" on a new install until Continue, then "done"
     shelf_sorts: dict = field(default_factory=dict)   # shelf id -> sorting.SORTS name (R1 on a shelf)
     shelf_filters: dict = field(default_factory=dict)  # shelf id -> filters.FILTERS name (hold R1 on a shelf)
+    ra_view: str = "list"     # a game's Achievements page: "list" / "grid" (X there; owner 2026-12-01)
+    ra_sort: str = "ra"       # ... and its order: ra_look.SORTS ("ra" / "locked" / "points"; Y there)
+    port_ach_sort: str = "game"  # a port's Achievements page order: ra_look.PORT_SORTS ("game" / "locked" / "rare")
     systems_zoom: str = "normal"  # the same for the Systems page (X cycles the page in view)
     shelf_name: str = "fade"  # "fade" = slot-style name above the bar that fades; "top" = always top left
     launch_command: list = field(default_factory=lambda: [
@@ -97,7 +107,7 @@ class Config:
     last_full_mode: str = ""     # PC: which full-screen kind F11 goes back to
     steam_trailers: bool = True  # PC: stream Steam trailers on a Steam cart's label (pc/steam_trailers.py)
     pause_when: str = "hidden"   # PC: "hidden" | "unfocused" | "never" (pc/pause.py)
-    epic_covers: bool = False    # off until the user turns it on (public build). PC: download Epic's own covers for the Epic shelf (pc/epic_covers.py)
+    epic_covers: bool = True     # PC: download Epic's own covers for the Epic shelf (pc/epic_covers.py)
     profile: str = "desktop-dev"   # profiles.PROFILES name: which build / device this is (2026-11-22)
     draw_scale: float = 1.0        # project B: sizes drawn x this (scale.py); width / height are the real canvas
     layout: str = "wide"           # "wide" | "compact" (a narrow screen; profiles.units_for)
@@ -126,8 +136,8 @@ _JSON_KEYS = {
     "show_empty_systems", "launch_command", "launch_overrides",
     "poweroff_command", "reboot_command", "clock_24h", "show_hints", "start_on", "animations", "motion",
     "sharp_scaling", "shelf_name", "sounds", "warmth", "text_size", "cart_art", "console_art", "system_icons",
-    "display_mode", "last_full_mode", "rom_setup", "games_zoom", "systems_zoom", "shelf_sorts", "quick_start", "game_memory", "video_snaps", "demo", "systems_sort", "system_icon_colours",
-    "backdrop", "steam_trailers", "epic_covers", "pause_when", "all_games_shelf", "screensaver_minutes", "screensaver_blank_s", "screensaver_style", "screensaver_dark_m", "kiosk", "kiosk_touch", "thumb_arrows", "kiosk_combo", "new_games_shelf", "demo_games", "shown_systems", "empty_systems", "hidden_systems", "file_names", "add_button", "shelf_filters",
+    "display_mode", "last_full_mode", "rom_setup", "games_zoom", "systems_zoom", "shelf_sorts", "quick_start", "game_memory", "game_memory_games", "ingame_menu", "ingame_look", "ingame_keep_running", "video_snaps", "demo", "systems_sort", "system_icon_colours",
+    "backdrop", "steam_trailers", "epic_covers", "pause_when", "all_games_shelf", "screensaver_minutes", "screensaver_blank_s", "sleep_never", "sleep_control", "welcome", "screensaver_style", "screensaver_dark_m", "kiosk", "kiosk_touch", "thumb_arrows", "kiosk_combo", "new_games_shelf", "demo_games", "shown_systems", "empty_systems", "hidden_systems", "file_names", "add_button", "shelf_filters", "ra_view", "ra_sort", "port_ach_sort",
 }
 
 
@@ -184,7 +194,13 @@ def load_config(roms: str | None = None, data: str | None = None,
     path = cfg.data_dir / "config.json"
     if safe_fs.is_file(path):
         try:
-            for key, value in safe_fs.read_json(path).items():
+            from . import old_paths
+            saved = safe_fs.read_json(path)
+            fixed, moved = old_paths.remap(saved, cfg.data_dir)     # paths into the folder of the old name (2026-11-30)
+            if moved:
+                old_paths.said("config.json", moved, old_paths.old_folder(cfg.data_dir))
+                update_json(path, {k: v for k, v in fixed.items() if v != saved.get(k)})
+            for key, value in fixed.items():
                 if key == "roms_dir":
                     cfg.roms_dir = Path(value)
                 elif key in _JSON_KEYS:

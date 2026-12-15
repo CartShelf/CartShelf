@@ -9,7 +9,7 @@ something changed (App._finish_quiet_scan).
 """
 from __future__ import annotations
 
-import dataclasses
+from . import record as _record
 import json
 import logging
 import os
@@ -21,7 +21,7 @@ from .systems import EXTRA, PC_EMU_SYSTEMS, PC_SYSTEMS, SYSTEMS
 log = logging.getLogger(__name__)
 
 VERSION = 1   # bump when Game's fields or their meaning change
-FIELDS = [f.name for f in dataclasses.fields(Game)]
+FIELDS = [f.name for f in _record.fields(Game)]
 
 
 def path_for(data_dir) -> Path:

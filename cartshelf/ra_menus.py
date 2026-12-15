@@ -28,7 +28,7 @@ import logging
 import time
 from pathlib import Path
 
-from . import ra_progress
+from . import ra_badges, ra_look, ra_progress
 from .menus import ON_OFF, Item, Menu, conf_choice, conf_text
 
 log = logging.getLogger(__name__)
@@ -90,9 +90,9 @@ class Controller:
     def running(self) -> bool:
         return self.job is not None and not self.job.done
 
-    def start(self, games, force: bool = False, user: str = "") -> bool:
+    def start(self, games, force: bool = False, user: str = "", after=None) -> bool:
         """Starts a job unless one is running (False then). `user` overrides the saved RA user (handheld
-        fallback to Knulli's name)."""
+        fallback to Knulli's name). `after(job)`: run on the job's thread when it ends unstopped (prefetch)."""
         if self.running:
             return False
         saved_user, key = ra_progress.load_credentials(self.accounts)
@@ -101,16 +101,18 @@ class Controller:
         ra_progress.activate(progress)
         client = ra_progress.RAClient(user, key, get=self.get) if user and key else None
         self.job = ra_progress.ProgressJob(games, progress, client, force=force)
+        self.job.after = after
         self.job.start()
         return True
 
-    def fetch(self, progress, user: str) -> bool:
+    def fetch(self, progress, user: str, after=None) -> bool:
         """The user's progress alone (ra_progress.FetchJob); False while a job runs or without a key."""
         saved_user, key = ra_progress.load_credentials(self.accounts)
         user = saved_user or user
         if self.running or not (user and key) or (progress.user or "").lower() != user.lower():
             return False
         self.job = ra_progress.FetchJob(progress, ra_progress.RAClient(user, key, get=self.get))
+        self.job.after = after
         self.job.start()
         return True
 
@@ -140,7 +142,7 @@ def start(app, force: bool = False) -> bool:
     call it unconditionally; saving the key / user on the page calls it too."""
     if not ready(app):
         return False
-    return controller(app).start(_games(app), force=force, user=web_user(app))
+    return controller(app).start(_games(app), force=force, user=web_user(app), after=lambda job: prefetch(app, job))
 
 
 def after_game(app) -> bool:
@@ -149,12 +151,85 @@ def after_game(app) -> bool:
     progress = ra_progress._active
     if progress is None or not ready(app):
         return False
-    return controller(app).fetch(progress, web_user(app))
+    return controller(app).fetch(progress, web_user(app), after=lambda job: prefetch(app, job))
+
+
+# -- badge prefetch (manager 2026-12-01, owner: "ach icons load kinda slow"): after a progress update, the badge pictures
+# of the games played last and the ones in progress go into ra_badges' folder, so their page opens with real badges.
+
+PREFETCH_GAMES = 3        # games looked at per update
+PREFETCH_DETAILS = 2      # of those, at most this many achievement lists downloaded (one RA Web API call each)
+PREFETCH_FILES = 120      # badge pictures queued per update at most (BG_PAUSE apart: two minutes or so at most)
+
+
+def _online(app) -> bool:
+    """Wi-Fi only on the handheld (its Wi-Fi switch); the PC / Android are online however they are connected."""
+    device = getattr(app, "device", None)
+    if device is not None and getattr(device, "live", False):
+        return bool(device.wifi_enabled())
+    return True
+
+
+def prefetch_games(app, progress) -> list:
+    """The RA game ids worth fetching badges for, best first: recently played (state.recents), then the other games in
+    progress (some earned, not all); matched ones only, each once, PREFETCH_GAMES at most."""
+    out = []
+    state = getattr(app, "state", None)
+    keys = list(getattr(state, "recents", []) or [])
+    for key in keys + [g.key for g in _games(app) if g.key not in keys]:
+        p = progress.progress_for(key)
+        if not p or not p[1]:
+            continue
+        recent = key in keys
+        if not recent and not (0 < p[0] < p[1]):
+            continue
+        gid = progress.ra_id(key)
+        if gid and gid not in out:
+            out.append(gid)
+        if len(out) >= PREFETCH_GAMES:
+            break
+    return out
+
+
+def prefetch(app, job=None) -> int:
+    """After a progress update (ProgressJob / FetchJob's `after`, on that job's thread): queue the badge pictures of
+    prefetch_games in ra_badges' background downloader (behind any page's, paced, capped). Nothing while a game runs,
+    off Wi-Fi, without a key, or once the job was stopped; the downloader is cancelled when a game starts. Returns
+    how many pictures were queued."""
+    progress = ra_progress._active
+    if progress is None or not ready(app) or getattr(app, "game_running", False) or not _online(app):
+        return 0
+    stopped = (lambda: job is not None and job.stopped)
+    user = web_user(app)
+    store = ra_progress.RAStore(Path(app.cfg.data_dir))
+    client, details, names = None, 0, []
+    for gid in prefetch_games(app, progress):
+        if stopped() or getattr(app, "game_running", False):
+            return 0
+        saved = store.load_game(user, gid)
+        rows = saved.get("achievements") if saved else None
+        if rows is None and details < PREFETCH_DETAILS:
+            details += 1
+            if client is None:
+                client = ra_progress.RAClient(user, _key(app), get=controller(app).get)
+            try:
+                rows = ra_progress.fetch_game_detail(client, store, gid)
+            except (ra_progress.RAError, OSError) as exc:
+                log.info("badge prefetch, game %s: %s", gid, exc)            # never the URL or the key
+                rows = None
+        names += [a.get("badge") for a in rows or () if a.get("badge")]
+    if not names or stopped() or getattr(app, "game_running", False):
+        return 0
+    n = ra_badges.downloader(app.cfg.data_dir).want(names, background=True, cap=PREFETCH_FILES)
+    if n:
+        log.info("achievement badges: %d queued ahead of time", n)
+    return n
 
 
 def cancel(app) -> None:
     """The app hook: before launching a game (no hashing I/O while an emulator runs)."""
     controller(app).cancel()
+    ra_badges.cancel_all()                   # (badge pictures too)
 
 
 def controller(app) -> Controller:
@@ -190,30 +265,48 @@ def game_row(app, game):
                 help="Every achievement: earned, locked and points.")
 
 
-# -- the per-game page (owner's pick A, 2026-11-28: a list) ---------------------------------------------
+# -- the per-game page (owner's pick A, 2026-11-28: a list; 2026-12-01: X grid, Y sort, real badges: ra_badges) -----
 
 DETAIL_MAX_AGE = ra_progress.PROGRESS_MAX_AGE
 
 
+def _sort(app) -> str:
+    s = getattr(app.cfg, "ra_sort", "ra")
+    return s if s in ra_look.SORT_WORDS else "ra"
+
+
+def _view(app) -> str:
+    return "grid" if getattr(app.cfg, "ra_view", "list") == "grid" else "list"
+
+
+def _remember(app, key: str, value: str) -> None:
+    """X's view / Y's order: kept for every game's page, also after a restart (config.json)."""
+    from .config import save_setting
+    try:
+        save_setting(app.cfg, key, value)
+    except (KeyError, AttributeError, TypeError, OSError):
+        setattr(app.cfg, key, value)
+
+
 def _rows_items(menu, rows: list) -> list:
     """One choosable row per achievement (info + help: the description, also what the touch menu shows). Y on any
-    row: locked first / back to RA's order (inline, no page)."""
-    def flip():
-        menu.ra_locked_first = not getattr(menu, "ra_locked_first", False)
+    row: the next order (owner 2026-12-01: RA order > Locked first > Most points), the same in the list and the grid."""
+    def next_sort():
+        names = [k for k, _ in ra_look.SORTS]
+        _remember(menu.ra_app, "ra_sort", names[(names.index(_sort(menu.ra_app)) + 1) % len(names)])
         _order(menu)
+    words = f"Sort: {ra_look.SORT_WORDS[_sort(menu.ra_app)]}"
     return [Item(a["title"] or "Achievement", "info", value=str(a["points"]), help=a["description"] or " ",
-                 alt=flip, alt_words="Locked first") for a in rows]
+                 alt=next_sort, alt_words=words) for a in rows]
 
 
 def _order(menu) -> None:
-    rows = list(menu.ra_all)
-    if getattr(menu, "ra_locked_first", False):
-        rows.sort(key=lambda a: bool(a.get("earned")))           # stable: RA's order kept inside each group
+    """The rows in Y's order; the chosen achievement stays chosen."""
+    chosen = menu.ra_rows[menu.sel] if 0 <= menu.sel < len(menu.ra_rows) else None
+    rows = ra_look.sorted_rows(menu.ra_all, _sort(menu.ra_app))
     menu.ra_rows = rows
     menu.items = _rows_items(menu, rows)
-    menu.sel = min(menu.sel, max(0, len(rows) - 1))
-    for it in menu.items:
-        it.alt_words = "RA order" if getattr(menu, "ra_locked_first", False) else "Locked first"
+    menu.sel = next((i for i, a in enumerate(rows) if a is chosen), min(menu.sel, max(0, len(rows) - 1)))
 
 
 def _fill(menu, rows: list) -> None:
@@ -221,6 +314,25 @@ def _fill(menu, rows: list) -> None:
     menu.paragraph = ()
     menu.ra_note = "" if rows else "No achievements listed for this game."
     _order(menu)
+    names = [a.get("badge") for a in menu.ra_rows if a.get("badge")]      # in the page's order: the first screenful first
+    if names:                                     # the pictures not saved yet, in the background (drawn tiles meanwhile)
+        ra_badges.downloader(menu.ra_app.cfg.data_dir).want(names)
+
+
+def _press(menu, a: str):
+    """The page's own keys (app.menu_action asks first): X = list / grid (remembered); in the grid, the d-pad moves
+    across and down (L / R: a screenful). The sound to play, "" = taken quietly, None = not this page's."""
+    if not menu.ra_rows:
+        return None
+    if a == "x":
+        _remember(menu.ra_app, "ra_view", "list" if _view(menu.ra_app) == "grid" else "grid")
+        menu.ra_top = 0                                   # (the drawing brings the chosen one into view)
+        return "select"
+    if _view(menu.ra_app) == "grid" and a in ("up", "down", "left", "right", "l", "r"):
+        was = menu.sel
+        menu.sel = ra_look.grid_move(len(menu.ra_rows), menu.sel, a)
+        return "move" if menu.sel != was else ""
+    return None
 
 
 def game_page(app, game) -> Menu:
@@ -232,6 +344,8 @@ def game_page(app, game) -> Menu:
     menu = Menu(f"{getattr(game, 'title', '')}: Achievements", [])
     menu.ra_game_page = True
     menu.custom_draw = draw_game_page
+    menu.on_press = lambda a: _press(menu, a)
+    menu.ra_app = app
     menu.ra_all, menu.ra_rows, menu.ra_top, menu.ra_note = [], [], 0, ""
     if not gid:
         menu.ra_note = "This game isn't matched with RetroAchievements."
@@ -271,13 +385,18 @@ def game_page(app, game) -> Menu:
 
 def draw_game_page(c, menu) -> None:
     """menu_look's custom page hook: the header, then ra_look's list and the hints."""
-    from . import menu_look, ra_look
+    from . import menu_look
     menu_look.header(c, menu.title)
+    app = getattr(menu, "ra_app", None)
+    data_dir = app.cfg.data_dir if app is not None else None
+    view = _view(app) if app is not None else "list"
+    badge = (lambda name, locked, size: ra_badges.picture(data_dir, name, locked, size)) if data_dir is not None else None
     menu.ra_top = ra_look.achievement_page(c, getattr(menu, "ra_rows", []), menu.sel, getattr(menu, "ra_top", 0),
-                                           getattr(menu, "ra_note", ""))
+                                           getattr(menu, "ra_note", ""), view, badge)
     pairs = [("B", "Back")]
     if getattr(menu, "ra_rows", None):
-        pairs.append(("Y", "RA order" if getattr(menu, "ra_locked_first", False) else "Locked first"))
+        pairs.append(("X", "List" if view == "grid" else "Grid"))
+        pairs.append(("Y", f"Sort: {ra_look.SORT_WORDS[_sort(app)]}"))
     menu_look.hints(c, pairs)
 
 

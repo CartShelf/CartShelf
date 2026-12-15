@@ -13,10 +13,9 @@ from __future__ import annotations
 
 import logging
 import sys
-from dataclasses import dataclass, field
-from typing import Callable
+from .record import field, record   # (not dataclasses: no exec() at import, 4b)
 
-from . import __version__, add_system, share_saves, video
+from . import __version__, add_system, video   # (share_saves: where a page needs it; typing gone: Callable is only in annotations. Lean imports, 2026-12-05)
 from .config import on_device, save_setting, shown_folder
 from .device import boot_enabled, boot_script_installed, set_boot_enabled
 from .systems import BY_ID, SYSTEMS
@@ -30,7 +29,7 @@ SHADERS = [DEFAULT, ("none", "None"), ("sharp-bilinear-simple", "Sharp bilinear"
            ("curvature", "Curvature"), ("zfast", "zfast CRT")]
 
 
-@dataclass
+@record
 class Item:
     label: str
     kind: str = "action"
@@ -45,6 +44,7 @@ class Item:
     close: bool = False
     unit: str = "%"
     swatch: Callable | None = None   # sliders: the colour being made, shown as a chip
+    to_grid: bool = False            # sliders: steps land on multiples of `step` (lo and hi still count): Brightness 1 -> 5 -> 10 ...
     help: str = ""
     value: object = None
     off: Callable | None = None      # it means nothing yet: dimmed, passed over
@@ -71,7 +71,12 @@ class Item:
         elif self.kind == "toggle":
             self.change(not self.value)
         elif self.kind == "slider":
-            self.change(max(self.lo, min(self.hi, int(self.value or 0) + d * self.step)))
+            v = int(self.value or 0)
+            if self.to_grid:   # the next multiple of step that way, so a lo off the grid (1) is one step of its own
+                v = (v // self.step + 1) * self.step if d > 0 else -(-v // self.step) * self.step - self.step
+            else:
+                v += d * self.step
+            self.change(max(self.lo, min(self.hi, v)))
 
     def shown(self) -> str:
         if self.kind == "choice":
@@ -90,7 +95,7 @@ class Item:
         return ""
 
 
-@dataclass
+@record
 class Menu:
     title: str
     items: list
@@ -232,7 +237,7 @@ def main_menu(app) -> Menu:
                              f"{added.name}: take it off the Systems page."))
     elif game is None and (shown := system_in_view(app)) is not None:
         items.append(submenu(add_system.THIS, lambda: add_system.this_hideable(app, shown), f"{shown.name}: hide it from the Systems page."))
-    elif game:
+    elif game and not getattr(game, "store", None):      # (the store shelf's ports aren't here yet: port_store_ui)
         items.append(submenu("This game", lambda: this_game(app, game),
                              f"{game.title}: favourite, cart colour, emulator and folders."))
     items.append(submenu("Look", lambda: look(app), "Theme, sizes, pictures and video snaps."))
@@ -271,18 +276,43 @@ def this_game(app, game) -> Menu:
     info_row = info_item(app, game)
     from . import ra_menus
     achievements = ra_menus.game_row(app, game)      # "Achievements   15 / 40" (RA session, owner's pick A): only for games that have them
+    if achievements is None:                         # a port: its own / Steam's achievements (port_menus, owner 2026-12-01)
+        from . import port_menus
+        achievements = port_menus.game_row(app, game)
     # (no Cart colour row: Y on the shelf opens the Cart Editor, and Theme > Cart & console colours has the sliders; owner's pick A2, 2026-11-28)
     items = [favorite] + ([achievements] if achievements else []) + [info_row]
+    from . import game_memory, handoff       # While playing for this game only (owner 2026-12-01), where the global row is: the handheld itself
+    if knulli_build(app) and game_memory.handheld(app.cfg) and on_device():
+        items.append(handoff.game_item(app, game))
     leave = []
     if pcm is not None:                 # PC: a Steam game's "Uninstall in Steam...", instead of its Emulator row
         from .pc import uninstall
         leave = uninstall.steam_items(app, game)
-    if game.system.id != "ports" and not leave:   # ports run their own engine: nothing to pick
+    launch = None
+    if game.system.id == "ports":       # ports run their own engine: no Emulator row; their own launch options instead, when declared
+        from . import launch_options, port_store_ui
+        store_rows = port_store_ui.game_rows(app, game)      # Update / Game files from the private port store (2026-12-14)
+        items += store_rows
+        launch = launch_options.game_row(app, game)
+        if launch is not None:
+            items.append(launch)
+        if store_rows and launch is None:
+            launch = store_rows[0]          # (the shape row gives way for it too, below)
+    elif not leave:
         items.append(submenu("Emulator", lambda: game_emulator(app, game),
                              f"Which emulator runs {game.title} (for this game only)."))
     from . import trash_pages        # ... and, last: Move to trash... / Move to Recycle Bin...
-    return Menu("This game", items + shelf_shape_items(app, game) + folder_items(app, game) + [hide_item(app, game)]
-                + leave + trash_pages.row(app, game))
+    rest = folder_items(app, game) + [hide_item(app, game)] + leave + trash_pages.row(app, game)
+    shape = shelf_shape_items(app, game)
+    if launch is not None and len(items) + len(shape) + len(rest) > THIS_GAME_ROWS:
+        shape = []                      # the shelf-wide shape row gives way (Y on the shelf still opens the Cart Editor's shapes)
+    page = Menu("This game", items + shape + rest)
+    if game.system.id == "ports":
+        page.rebuild = lambda: this_game(app, game)      # a store job's end makes its rows again (port_store_ui.tick)
+    return page
+
+
+THIS_GAME_ROWS = 7     # rows on This game (layout A: 7 a page, test_menu_layout)
 
 
 def info_item(app, game) -> "Item":
@@ -767,22 +797,42 @@ def screensaver_items(app) -> list:
     def minutes(v):
         save_setting(cfg, "screensaver_minutes", int(v))
         saver.set_options(minutes=int(v))
+        if knulli_build(app):        # choosing it is choosing CartShelf's control of dimming (welcome.py: a new install starts Off)
+            from .knulli_saver import control, set_control
+            if not control(cfg):
+                set_control(app, True)
 
     def blank(v):
         save_setting(cfg, "screensaver_blank_s", int(v))
         saver.set_options(blank_s=int(v))
+    knulli = knulli_build(app)   # Knulli's own dim is off under CartShelf, its sleep kept and set here (knulli_saver.py; owner 2026-12-01)
+
+    def words(sleep=None):
+        if not knulli:
+            return "After this long without a button: the screen dims (any button wakes it)."
+        from .knulli_saver import sleep_minutes
+        return (f"After this long without a button the screen dims; any button wakes it. Games never dim. "
+                f"The handheld still sleeps after {sleep or sleep_minutes(app.device)} minutes without a button.")
     items = [Item("Screensaver", "choice", options=[(m, ss.minute_label(m)) for m in ss.MINUTE_CHOICES],
-                  get=lambda: saver.minutes, set=minutes,
-                  help="After this long without a button: the screen dims (any button wakes it).")]
+                  get=lambda: saver.minutes, set=minutes, help=words())]
     items.append(Item("Then blank after", "choice", options=[(s, ss.blank_label(s)) for s in ss.BLANK_CHOICES],
                       get=lambda: saver.blank_s, set=blank, help="How long it stays dim before going dark."))
+    if knulli:
+        from . import knulli_saver as ks
+
+        def sleep(v):
+            ks.set_row(app, v)
+            items[0].help = words(int(v[0]))
+        items.append(Item("Sleep after", "choice", options=ks.row_options(), get=lambda: ks.row_value(app), set=sleep,
+                          help="After this long without a button the handheld goes to sleep, in games too; the power button wakes it. "
+                               "\"Not charging\": on the charger it stays awake."))
     return items
 
 
 def display_sound(app) -> Menu:
     dev = app.device
     handheld = [] if not knulli_build(app) else [
-        Item("Brightness", "slider", lo=5, hi=100, step=5, get=dev.brightness, set=dev.set_brightness,
+        Item("Brightness", "slider", lo=1, hi=100, step=5, to_grid=True, get=dev.brightness, set=dev.set_brightness,   # ... 10, 5, 1 % (owner, 2026-12-01)
              help="Shortcut: MENU + volume keys."),
         Item("Volume", "slider", lo=0, hi=100, step=5, get=dev.volume, set=dev.set_volume)]
     return Menu("Display & Sound", handheld + [
@@ -857,6 +907,7 @@ def autostart_items(app) -> list:
 
 
 def wifi_items(app) -> list:
+    from . import samba_switch
     dev = app.device
 
     # knulli-wifi takes seconds (10.8 s on the SP, 2026-11-22): on a thread (App.background), never the screen's
@@ -883,30 +934,83 @@ def wifi_items(app) -> list:
     return [
         Item("Wi-Fi", "toggle", get=dev.wifi_enabled, set=set_wifi),
         submenu("Choose network", lambda: wifi_networks(app), "Scan for networks and connect."),
-        info("Network", lambda: dev.conf.get("wifi.ssid") or "none"),
-        info("IP address", dev.ip_address),
+        info("Network", lambda: network_line(dev)),
+        *samba_switch.items(app),
     ]
 
 
-def wifi_networks(app) -> Menu:
-    """The page opens at once with "Scanning..."; the networks fill it in when the scan (on a thread) is done."""
-    page = Menu("Choose network", [], paragraph=("Scanning for networks...",))
+def network_line(dev) -> str:
+    """Controls & Wi-Fi's one Network line: the network and the IP address (two rows until File sharing took one, 2026-12-15, as on
+    main where Vibration took it, 2026-12-08; the IP address is in System Information too)."""
+    ssid = dev.conf.get("wifi.ssid") or "none"
+    ip = dev.ip_address()
+    return f"{ssid} ({ip})" if ip and ip != "not connected" and ssid != "none" else ssid
 
-    def join(ssid):
+
+def wifi_networks(app) -> Menu:
+    """Saved networks first, at once (A joins without typing the password, Y forgets one), then the others in range when the
+    scan (on a thread) is done. The password screen has a Save key (owner 2026-12-11: home Wi-Fi <-> phone hotspot without
+    retyping, no new menus; wifi_saved.py keeps them in knulli.conf only, never as typed)."""
+    from . import wifi_saved as ws
+    conf = app.device.conf
+    page = Menu("Choose network", [], paragraph=("Scanning for networks...",))
+    scanned = []
+
+    def joined(ssid):
+        def done(result):
+            app.notify(f"Connected to {ssid}" if result != "failed"
+                       else f"Could not connect to {ssid}: check the password and pick it again", 4)
+            rebuild()
+            for shown in {id(m): m for m in (app.menu, page.parent) if m is not None and m is not page}.values():
+                shown.load()                      # Controls & Wi-Fi's Network line too, open or behind this page
+        return done
+
+    def switch(ssid, password=None, keep=None):
+        app.background(f"Connecting to {ssid}...", lambda: ws.switch(app.device, ssid, password, keep), joined(ssid))
+
+    def ask(ssid):
+        from .keyboard import TextEntry
+        save = [ws.remember(conf)]                # the Save key: on unless it was turned off last time
+
         def done(key):
-            def connect():
-                app.device.wifi_connect(ssid, key)
-                return app.device.ip_address() != "not connected"
-            app.background(f"Connecting to {ssid}...", connect,
-                           lambda ok: app.notify(f"Connected to {ssid}" if ok
-                                                 else f"Saved {ssid}; check the password if it does not connect", 4))
-        app.open_keyboard(f"Password for {ssid}", "", done, secret=True)
+            ws.set_remember(conf, save[0])
+            switch(ssid, key, save[0])
+        app.entry = TextEntry(f"Password for {ssid}", "", done, secret=True, save=save)
+
+    def pick(ssid, key):
+        if ws.needs_password(conf, ssid, key):
+            ask(ssid)
+        else:
+            switch(ssid)
+
+    def drop(ssid):
+        ws.forget(conf, ssid)
+        app.notify(f"Forgot {ssid}", 3)
+        rebuild()
+
+    def rebuild():
+        nets = ws.saved(conf)
+        on = app.device.wifi_enabled()
+        rows = []
+        for i, (ssid, key) in enumerate(nets):
+            kept = not ws.needs_password(conf, ssid, key)
+            rows.append(Item(ssid, action=(lambda s=ssid, k=key: pick(s, k)), right="In use" if i == 0 and on else ("Saved" if kept else ""),
+                             alt=(lambda s=ssid: drop(s)) if kept else None, alt_words="Forget",
+                             help="A: join without typing the password. Y: forget it." if kept else "A: join (asks for the password)."))
+        have = {n for n, _ in nets}
+        rows += [Item(name, action=(lambda n=name: ask(n))) for name in scanned if name not in have]
+        sel = page.items[page.sel].label if page.items and page.sel < len(page.items) else None
+        page.items = rows
+        labels = [r.label for r in rows]
+        page.sel = labels.index(sel) if sel in labels else 0
+        page.top = 0
+        page.load()
 
     def fill(names):
-        page.items = [Item(name, action=(lambda n=name: join(n))) for name in names or []]
-        page.paragraph = () if page.items else ("No networks found.",)
-        page.sel, page.top = 0, 0
-        page.load()
+        scanned[:] = names or []
+        page.paragraph = () if (scanned or ws.saved(conf)) else ("No networks found.",)
+        rebuild()
+    rebuild()
     if not app.background("Scanning for networks...", app.device.wifi_scan, fill):
         page.paragraph = ("Busy: try again in a moment.",)
     return page
@@ -986,6 +1090,9 @@ def accounts(app) -> Menu:
              *([] if not knulli_build(app) else [submenu("Moonlight streaming", lambda: _moonlight_page(app),
                                                  "Play games from your PC on this handheld (Sunshine).")]),
              *([art.sign_out_row(app)] if art else ())]
+    if knulli_build(app):                # the private port store's key (port_store.py, 2026-12-14), before Sign out
+        from . import port_store_ui
+        items.insert(len(items) - (1 if art else 0), port_store_ui.key_row(app))
     if len(items) == 1:          # (the phone and the TV: RetroAchievements alone) the tile opens its page, not a page of one row (fewest clicks, 2026-11-28)
         return ra_menus.page(app)
     return Menu("Accounts", items)
@@ -1075,6 +1182,9 @@ def library_page(app) -> Menu:
         else:          # the Android app (owner, 2026-11-25): art comes from the free PC tools
             from .android import art_help
             rows.append(submenu(art_help.TITLE, lambda: art_help.page(app), art_help.HELP))
+    if knulli_build(app):                # the private port store, once it accepted the key (port_store_ui, 2026-12-14)
+        from . import port_store_ui
+        rows += port_store_ui.library_row(app)
     rows += [
         Item("Play stats", action=app.open_stats, help="Your total play time, most played games and systems."),
         submenu("Shelves", lambda: Menu("Shelves", [
@@ -1131,6 +1241,9 @@ def startup_page(app) -> Menu:
     if on_device() or boot_script_installed():
         rows.append(Item("Start at power-on", "toggle", get=lambda: boot_script_installed() and boot_enabled(cfg.data_dir), set=lambda v: power_on(app, v),
                          help="Turn on the RG SP straight into CartShelf. Off: Knulli's menu starts instead."))
+    if knulli_build(app) and on_device():      # testing only, off by default (knulli_saver.py; owner 2026-12-01: Advanced is full)
+        from .knulli_saver import never_item
+        rows.append(never_item(app))
     return Menu("Start-up", rows)
 
 
@@ -1168,7 +1281,7 @@ def steam_trailer_items(app) -> list:
     return [Item("Stream Steam trailers", "toggle", get=lambda: cfg.steam_trailers, set=put,
                  help="Plays a Steam game's trailer on its label after you rest on it. "
                       "Streams from Steam; nothing is saved."),
-            Item("Download Epic covers", "toggle", get=lambda: getattr(cfg, "epic_covers", False), set=put_epic,
+            Item("Download Epic covers", "toggle", get=lambda: getattr(cfg, "epic_covers", True), set=put_epic,
                  help="Shows each Epic game's cover from Epic's store. Only the game's store id is sent; "
                       "covers are kept in CartShelf's data folder.")]
 
@@ -1177,7 +1290,7 @@ def _animations_item(cfg) -> Item:
     from . import motion
     if not motion.choice(cfg):                   # the SP, until its bench: as it always was
         return Item("Animations", "toggle", get=lambda: cfg.animations, set=_pref(cfg, "animations"),
-                    help="Cart insert / eject, rolling discs, shelf drops. Off saves a little battery.")
+                    help="Cart insert / eject, rolling discs, shelf drops, the in-game menu's slide. Off saves a little battery.")
 
     def put(v):
         if v != "off":
@@ -1209,6 +1322,8 @@ def advanced(app) -> Menu:
         from . import game_memory, handoff       # Close CartShelf while playing (owner 2026-11-29; handoff.py): the handheld itself
         if game_memory.handheld(app.cfg) and on_device():   # (the SP profile on a PC has Sharp scaling there instead)
             items.append(handoff.setting_item(app))
+            from .ingame import setting as ingame          # the in-game menu Themed / Black / Off (owner 2026-12-01), under While playing
+            items.append(ingame.row(app))
     if not on_device() and not android_build(app):     # PC window scaling (Android fits the screen itself)
         items.append(Item("Sharp scaling", "toggle", get=lambda: cfg.sharp_scaling,
                           set=pref("sharp_scaling", app.resize_display),
@@ -1336,7 +1451,7 @@ def theme_page(app, title: str, labels) -> Menu:
 def background_page(app) -> Menu:
     """Look > Theme > Background (owner's pick A, 2026-11-26): its first row picks what is behind the carts, and only that
     look's own rows follow: the wood rows only for the wood desk. Changing the look or the desk rebuilds the rows."""
-    from dataclasses import replace
+    from .record import replace
     menu = Menu(BACKGROUND, [], preview=True)
     every = theme_items(app, menu)
     th = app.theme
@@ -1372,7 +1487,7 @@ def background_page(app) -> Menu:
 def theme_menu(app) -> Menu:
     """Live theme editor: every change is drawn on the shelf behind the panel (owner, 2026-11-21: no scrolling).
     Owner's pick A (2026-11-26): Preset / Background / Bar & highlight / Cart colours / Reset to Classic."""
-    from dataclasses import replace
+    from .record import replace
     menu = Menu("Theme", [], preview=True)
     every = theme_items(app, menu)
     menu.items = [every["Preset"],
@@ -1637,15 +1752,73 @@ def system_info(app) -> Menu:
     android = android_build(app)     # no Knulli there; which test APK it is instead (owner's pick B, 2026-11-23)
     if android:
         from .android.app_setup import build_label
-    return Menu("System Information", [
-        *([] if android else [info("Knulli", dev.os_version)]),
-        info("CartShelf", lambda: __version__),
+    knulli, cartshelf = info("Knulli", dev.os_version), info("CartShelf", lambda: __version__)
+    if knulli_build(app) and on_device():          # the handheld: both rows check for an update on A (owner, 2026-12-01)
+        knulli_row, cartshelf_row = update_rows(app)
+        knulli, cartshelf = knulli_row, cartshelf_row
+    storage, scan = info("Storage", lambda: dev.free_space(app.cfg.roms_dir)), None
+    if not android:                # what fills the card, under the rows while Storage is chosen (owner, 2026-12-04; Android: as before)
+        from . import storage_view
+        scan = storage_view.for_app(app)
+        if scan is not None:
+            place = "drive" if pc_build(app) else "card"
+            storage = WordsRow("Storage", lambda: dev.free_space(app.cfg.roms_dir), lambda: scan.words(place))
+            from . import storage_clean
+            if storage_clean.offered(app, scan):        # A: Free up space (owner's pick, 2026-12-05; off where the trash is)
+                storage = WordsRow("Storage", lambda: dev.free_space(app.cfg.roms_dir),
+                                   lambda: f"{scan.words(place)} A: your biggest games, to free up space.",
+                                   open_=lambda: storage_clean.page(app, scan))
+    menu = Menu("System Information", [
+        *([] if android else [knulli]),
+        cartshelf,
         *([info("Build", build_label)] if android else []),
         info("Games", lambda: str(sum(len(v) for v in app.library.values()))),
         info("Battery", lambda: f"{level}%" if level is not None else "unknown"),
-        info("Storage", lambda: dev.free_space(app.cfg.roms_dir)),
+        storage,
         *([] if android else [info("IP address", dev.ip_address)]),     # no use on a phone
     ])
+    if scan is not None:
+        def extra(c, m):
+            from . import storage_look
+            storage_look.draw(c, m, storage, scan)
+        menu.extra = extra
+    return menu
+
+
+class WordsRow(Item):
+    """An info row whose help (the paragraph under the rows) comes from `words()` each frame; having words, it can be chosen."""
+
+    def __init__(self, label, get, words, open_=None):
+        super().__init__(label, "submenu" if open_ is not None else "info", action=open_, get=get)
+        self._words = words
+
+    help = property(lambda self: self._words(), lambda self, v: None)
+    # with a page to open (Storage > Free up space): its value stays at the right end where the chevron would be
+    right = property(lambda self: str(self.value or "") if self.kind == "submenu" else "", lambda self, v: None)
+
+
+class LiveRow(Item):
+    """A row whose right-hand words and help come from `words()` each frame (a check or download running on a thread)."""
+
+    def __init__(self, label, words, action):
+        super().__init__(label, action=action)
+        self._words = words
+
+    right = property(lambda self: self._words()[0], lambda self, v: None)
+    help = property(lambda self: self._words()[1], lambda self, v: None)
+
+
+def update_rows(app) -> tuple:
+    """System Information on the handheld: "Knulli <version> · Check for update" and "CartShelf <version> · Check for update"
+    (owner's picks, 2026-12-01: no new page; A checks, A downloads, A restarts into it; Knulli: check only)."""
+    from . import knulli_check, self_update
+    if getattr(app, "_updates", None) is None:
+        cs = self_update.Updater(app.cfg.data_dir)
+        app._updates = (knulli_check.Checker(app.device.os_version()), cs)
+    kc, cs = app._updates
+    cs.refresh()                                   # a version staged since the page was last open (SP T3, 2026-12-02)
+    return (LiveRow(f"Knulli {app.device.os_version()}", kc.words, lambda: kc.press(app)),
+            LiveRow(f"CartShelf {__version__}", cs.words, lambda: cs.press(app)))
 
 
 def selftest_result(app, summary, lines) -> Menu:

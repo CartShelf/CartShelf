@@ -309,13 +309,15 @@ def render_console(shelf_id: str, height: int | None = None, dirs=()):
     return s
 
 
-# STAND-IN icons: a system without a drawn console of its own shows another one's (assets/consoles_drawn/<that>.png) until
-# the cart session draws its own (2026-11-30): the arcade shelves show the arcade cabinet (tools/draw_arcade.py).
-# no console of their own drawn yet: the generic Deck-style drawing (ports.png) rather than another make's console
-STAND_IN = {"fbneo": "arcade", "mame": "arcade", "neogeo": "arcade", "atari2600": "ports", "atari7800": "ports",
-            "saturn": "ports", "sega32x": "megadrive", "ngpc": "ports",
-            "scummvm": "ports", "dos": "ports", "lynx": "ports", "wswanc": "ports",
-            "virtualboy": "ports"}      # (the 32X sits on a Mega Drive)
+# SHARED icons: a system whose own icon is another shelf's drawing (assets/consoles_drawn/<that>.png). Owner 2026-12-01,
+# "one cabinet for both": the arcade cabinet (tools/draw_arcade.py) is FinalBurn Neo's and MAME's own icon.
+SHARED = {"fbneo": "arcade", "mame": "arcade"}
+# STAND-IN icons: a system without a drawn console of its own shows another one's until the cart session draws its own
+# (the generic Deck-style ports.png rather than another make's console). None left: every system has its own since
+# 2026-12-01 (atari2600 / atari7800 / neogeo 2026-11-30; sega32x / ngpc / lynx / wswanc / virtualboy / saturn / dos /
+# scummvm 2026-12-01). A new system without a drawing goes here until it gets one.
+STAND_IN: dict = {}
+ICON_OF = {**SHARED, **STAND_IN}         # what a shelf shows when it isn't its own id's picture
 
 
 class ConsoleCache:

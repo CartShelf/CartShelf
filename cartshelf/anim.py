@@ -8,7 +8,7 @@ it into motion; see ui.Renderer._media for what each effect looks like.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from .record import field, record   # (not dataclasses: no exec() at import, 4b)
 
 # how long each effect lasts, in seconds, per kind of media
 # The system's name when a shelf opens, timed from slot's carousel (owner's carousel.gif,
@@ -44,7 +44,8 @@ BLOCKING = {"insert", "eject"}
 def kind_of(media: str) -> str:
     if media in ("disc", "cd", "dvd", "gcdisc"):   # cd: PC Engine CD; dvd / gcdisc: PC build (2026-11-22)
         return "disc"
-    if media in ("port", "plain"):      # (a program's plain icon has no slot either) the Ports box zooms forward (no slot insert)
+    if media == "plain":      # a program's plain icon has no slot: it zooms forward (no slot insert). The Deck ("port") slides into
+                              # its bay like a DS cart since owner 2026-12-11 ("copy the animation from the ds cart")
         return "box"
     return "cart"
 
@@ -104,7 +105,7 @@ def damped_shake(x, cycles=3):
 
 # -- effects ------------------------------------------------------------------
 
-@dataclass
+@record
 class Fx:
     kind: str
     start: float

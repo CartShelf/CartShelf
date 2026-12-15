@@ -10,7 +10,6 @@ No network, nothing written. No MAME / FBNeo / libretro / ES-DE list is shipped 
 """
 from __future__ import annotations
 
-import html
 import re
 from pathlib import Path
 
@@ -53,6 +52,7 @@ def _read(path) -> str:
 
 def read_names(path, wanted) -> dict:
     """{code: title} for the `wanted` codes only, from a mamenames.xml (not one XML document: many <game> roots)."""
+    import html            # here, not at the top: library imports this module at every start, an arcade scan needs html (lean imports, ~17 ms on the SP)
     want = {c.casefold() for c in wanted}
     out = {}
     for m in _PAIR.finditer(_read(path)) if want else ():

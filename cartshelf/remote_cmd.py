@@ -82,6 +82,50 @@ def _ping(app, args, reply):
     reply(f"ok {app.cfg.profile} {screen(app)}")
 
 
+@command("frames", "frame times by part (frame_times.py): on | regions (the changed regions too) | off (writes the CSVs) | "
+                   "where (screen and choice) | push (the flip's own cost)")
+def _frames(app, args, reply):
+    from . import frame_times
+    if args == ["on"]:
+        frame_times.start(frame_times.DEVICE_CSV)
+        return reply(f"ok frames on -> {frame_times.DEVICE_CSV}")
+    if args == ["regions"]:
+        frame_times.start(frame_times.REGION_PASS_CSV, regions=frame_times.REGIONS_CSV)
+        return reply(f"ok frames regions -> {frame_times.REGIONS_CSV} (times: {frame_times.REGION_PASS_CSV})")
+    if args == ["off"]:
+        if not frame_times.on():
+            return reply("error frames were not on")
+        n, path, past = frame_times.stop()
+        more = frame_times.regions_written()
+        return reply(f"ok frames off: {n} frames -> {path}" + (f" ({past} past the limit, not kept)" if past else "")
+                     + (f"; {more[0]} region rows -> {more[1]}" if more else ""))
+    if args == ["where"]:
+        return reply("ok " + where(app))
+    if args == ["push"]:
+        if frame_times.on():
+            return reply("error push while recording: frames off first")
+        got = frame_times.push_times()
+        return reply("ok push " + " ".join(f"{k}={m}/{p}" for k, (m, p) in got.items()) + " (median/p95 ms)"
+                     if got else "error no screen")
+    reply("error frames takes on, regions, off, where or push")
+
+
+def where(app) -> str:
+    """What's on screen and what is chosen there, for a driver that must never start a game: "systems sel=gba kind=system
+    games=12", "shelf:gba index=3 games=12", else the screen word; and the data folder, recording on or off."""
+    what = screen(app)
+    shelves = getattr(app, "shelves", None) or []
+    if what == "systems" and shelves:
+        s = shelves[max(0, min(app.home_i, len(shelves) - 1))]
+        from . import add_system
+        kind = "bay" if add_system.is_bay(s) else "program" if getattr(s, "program", None) is not None else "system"
+        what += f" sel={s.id} kind={kind} games={len(s.games)}"
+    elif what.startswith("shelf:") and app.shelf is not None:
+        what += f" index={app.index} games={len(app.shelf.games)}"
+    from . import frame_times
+    return f"{what} data={app.cfg.data_dir} frames={'on' if frame_times.on() else 'off'}"
+
+
 @command("restart", "restart the handheld exactly like START > Quit > Reboot")
 def _restart(app, args, reply):
     if args:
@@ -124,6 +168,78 @@ def _diagnostics(app, args, reply):
     app.run_diagnostics()
     summary = report_summary(app.cfg.data_dir / "diagnostics.txt", since=started)
     reply(f"ok {summary}" if summary else "error diagnostics wrote no new report (see cartshelf.log)")
+
+
+@command("storage", "System Information > Storage's count (storage_view.py): `storage open` opens the page with the Storage "
+                    "row chosen (as if pressed; B closes it); `storage` replies its state, words and parts")
+def _storage(app, args, reply):
+    """Manager, 2026-12-04: the SP test of the Storage breakdown runs over SSH with no presses."""
+    from . import menus, storage_view as sv
+    if args == ["open"]:
+        page = menus.system_info(app)
+        page.parent = None
+        app.menu = page.load()
+        labels = [i.label for i in page.items]
+        if "Storage" not in labels or getattr(app, "_storage", None) is None:
+            return reply("error no Storage breakdown on this build")
+        page.sel = labels.index("Storage")
+        return reply("ok storage open")
+    if args:
+        return reply("error storage takes no arguments or `open`")
+    scan = getattr(app, "_storage", None)
+    if scan is None:
+        return reply("error the System Information page hasn't been opened yet (storage open)")
+    menu = getattr(app, "menu", None)
+    page = menu is not None and getattr(menu, "title", "") == "System Information"
+    chosen = page and bool(menu.items) and getattr(menu.items[menu.sel], "label", "") == "Storage"
+    state = "counting" if scan.running else "done" if scan.kept else "failed" if scan.failed else "not-started"
+    parts = " ".join(f"{k}={sv.size_words(n).replace(' ', '')}/{sv.share_words(s)}" for k, _, _, n, s in sv.breakdown(scan.shown()))
+    reply(f"ok storage {state} page={'yes' if page else 'no'} chosen={'yes' if chosen else 'no'} "
+          f"words={scan.words('card')!r}" + (f" {parts}" if parts else ""))
+
+
+MENU_PROFILE = ["/tmp/cartshelf_menu_profile.txt"]     # where menu-profile writes its table (a list: tests point it elsewhere)
+
+
+@command("menu-profile", "profile one START opening as if it were the first since start-up: the kept menu backdrop is "
+                         "forgotten, then the open and one drawn frame run under Python's profiler (dev only; the top "
+                         "functions go to /tmp/cartshelf_menu_profile.txt, the times to the reply)")
+def _menu_profile(app, args, reply):
+    """Manager, 2026-12-06 (beta speed fix): the START menu's first frame took 149-158 ms on the RG SP (update 83 / draw 66),
+    1-3 ms on the PC, so the slow part is only on the device. Run it on the Systems page or a shelf with no menu open,
+    best right after a boot before START was pressed (the first opening's own caches are cold then too). It leaves the
+    menu open, as the press would; START closes it."""
+    if args:
+        return reply("error menu-profile takes no arguments")
+    if getattr(app, "menu", None) is not None:
+        return reply("error close the menu first")
+    import cProfile
+    import io
+    import pstats
+    import time
+    r = app.renderer
+    r._backdrop = r._backdrop_kept = r._panel_in_backdrop = None    # as on the first opening since start-up
+    prof = cProfile.Profile()
+    t0 = time.perf_counter()
+    prof.enable()
+    try:
+        app.open_menu()
+        t1 = time.perf_counter()
+        r.draw(app.canvas, app)            # the frame's drawing (not shown: the next frame shows it)
+    finally:
+        prof.disable()
+    t2 = time.perf_counter()
+    out = io.StringIO()
+    st = pstats.Stats(prof, stream=out)
+    st.sort_stats("cumulative").print_stats(25)
+    st.sort_stats("tottime").print_stats(15)
+    text = f"open {(t1 - t0) * 1000:.1f} ms, draw {(t2 - t1) * 1000:.1f} ms (profiled: slower than real)\n" + out.getvalue()
+    path = Path(MENU_PROFILE[0])
+    try:
+        path.write_text(text, encoding="utf-8")
+    except OSError as exc:
+        return reply(f"error menu profile not written: {exc}")
+    reply(f"ok menu-profile open {(t1 - t0) * 1000:.0f} ms draw {(t2 - t1) * 1000:.0f} ms -> {path}")
 
 
 class Channel:

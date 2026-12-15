@@ -1,0 +1,320 @@
+"""The in-game menu on the display engine's free hardware layer (plan 2026-12-03, step 1; owner: "build the menu on the hardware
+layer next"). The SP's display engine (Allwinner disp2, /dev/disp) shows the screen on channel 1 layer 0; channel 0 layer 0 at z 1
+is free and sits above it. The menu is one 720x480 BGRA picture in an ION buffer shown there: the game's own frames are never read
+or written, and switching the layer off takes the menu away at once.
+
+Proven on the SP with test scripts before any of this was built:
+- gate c2 (2026-12-03): a picture on ch 0 lyr 0 from legacy ION, heap "cma" id 4 (the heap query is refused on the SP, so the BSP
+  source's id is used), uncached; the screen layer's own fields copied (align 0, color_space 0x104, eotf 2); ARGB_8888 is
+  B, G, R, A in memory;
+- G1 (2026-12-04): per-pixel alpha (alpha_mode 0) blends over the screen; pre-multiplied colour (pre_multiply 1) and straight
+  colour look the same, so the menu uses pre-multiplied, as compositors do. No flicker. ALLOC + SHARE + mmap took 2-3 ms; writing
+  the whole picture 1-2 ms. CmaFree came back after the free (run 2 ended 392 kB above its start: other CMA users, not a leak), so
+  each opening allocates and each close frees: nothing is held while the menu is closed.
+
+Safety:
+- a SET is refused for anything but ch 0 lyr 0, so the screen's own layer is never touched;
+- `Layer.open` refuses (LayerError, so the watcher uses fb0 instead) if the screen layer doesn't read back as expected or
+  ch 0 lyr 0 is already on (never fight another user of it);
+- `close()` is idempotent and never raises: off first, then unmap, close the dma-buf, free;
+- `python3 -m cartshelf.ingame.layer --off` switches a layer left by a killed watcher off (cartshelf-loop.sh and CartShelf's start).
+
+No pygame and nothing at import time but the stdlib: ctypes is only loaded by `Kernel()`, at an opening.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import struct
+import sys
+
+log = logging.getLogger(__name__)
+
+W, H = 720, 480                      # the SP's screen
+CH, LYR, Z = 0, 0, 1                 # ours: free, above the screen
+SCREEN_CH, SCREEN_LYR = 1, 0         # the screen's own layer: never SET
+SET2, GET2 = 0x49, 0x4A              # DISP_LAYER_SET_CONFIG2 / GET_CONFIG2
+CFG_SIZE, CFG_BUF = 224, 4096        # disp_layer_config2 (the buffer is bigger, as in the gates)
+FORMAT_ARGB8888, COLOR_SPACE, EOTF = 0, 0x104, 2
+PRE_MULTIPLY = 1                     # G1: the menu's pixels are pre-multiplied (colour x alpha / 255)
+OFF = dict(mode=0, zorder=4, alpha_mode=5, alpha_value=6, screen_win=8, fd=32, size=36, align=60, format=72, color_space=76,
+           pre_multiply=84, crop=88, eotf=128, enable=208, channel=212, layer_id=216)
+assert (CH, LYR) != (SCREEN_CH, SCREEN_LYR)
+
+
+def _iowr(nr: int, size: int) -> int:
+    return (3 << 30) | (size << 16) | (ord("I") << 8) | nr
+
+
+ION_ALLOC, ION_FREE, ION_SHARE = _iowr(0, 32), _iowr(1, 4), _iowr(4, 8)       # legacy ION (H616 BSP uapi/ion.h)
+CMA_ID = 4
+
+
+class LayerError(OSError):
+    """The layer can't be used for this opening: the caller falls back to fb0."""
+
+
+def page_round(n: int) -> int:
+    return (n + 4095) // 4096 * 4096
+
+
+def _cfg(ch: int = CH, lyr: int = LYR) -> bytearray:
+    b = bytearray(CFG_BUF)
+    struct.pack_into("<II", b, OFF["channel"], ch, lyr)
+    return b
+
+
+def pack_off(win=(0, 0, W, H)) -> bytearray:
+    """Gate (c)'s proven off: COLOR mode, enable 0, ch 0 lyr 0 (no buffer in it)."""
+    b = _cfg()
+    struct.pack_into("<I", b, OFF["mode"], 1)
+    struct.pack_into("<BBB", b, OFF["zorder"], Z, 1, 255)
+    struct.pack_into("<iiII", b, OFF["screen_win"], *win)
+    return b
+
+
+def pack_on(fd: int, w: int, h: int, win=None, crop=None) -> bytearray:
+    """BUFFER mode, our dma-buf, per-pixel alpha (alpha_mode 0), pre-multiplied; `win` = where on the screen, `crop` = which part of
+    the buffer (x, y, w, h in pixels; both the whole picture by default). The other fields are the screen layer's own."""
+    win = win or (0, 0, w, h)
+    cx, cy, cw, ch = crop or (0, 0, w, h)
+    b = _cfg()
+    struct.pack_into("<I", b, OFF["mode"], 0)
+    struct.pack_into("<BBB", b, OFF["zorder"], Z, 0, 255)
+    struct.pack_into("<iiII", b, OFF["screen_win"], *win)
+    struct.pack_into("<i", b, OFF["fd"], fd)
+    struct.pack_into("<6I", b, OFF["size"], w, h, w, h, w, h)
+    struct.pack_into("<3I", b, OFF["align"], 0, 0, 0)
+    struct.pack_into("<II", b, OFF["format"], FORMAT_ARGB8888, COLOR_SPACE)
+    b[OFF["pre_multiply"]] = PRE_MULTIPLY
+    struct.pack_into("<4q", b, OFF["crop"], cx << 32, cy << 32, cw << 32, ch << 32)
+    struct.pack_into("<I", b, OFF["eotf"], EOTF)
+    b[OFF["enable"]] = 1
+    return b
+
+
+def fields(raw) -> dict:
+    raw = bytes(raw[:CFG_SIZE])
+    u = lambda o: struct.unpack_from("<I", raw, o)[0]      # noqa: E731
+    return dict(mode=u(0), zorder=raw[4], alpha_mode=raw[5], alpha_value=raw[6], screen_win=struct.unpack_from("<iiII", raw, 8),
+                fd=struct.unpack_from("<i", raw, 32)[0], size0=struct.unpack_from("<II", raw, 36), format=u(72),
+                color_space=u(76), pre_multiply=raw[84], crop=tuple(v >> 32 for v in struct.unpack_from("<4q", raw, 88)),
+                eotf=u(128), enable=raw[208], channel=u(212), layer_id=u(216))
+
+
+class Kernel:
+    """The real /dev/disp and /dev/ion. Calls take bytearrays (filled in place); ctypes passes their addresses (the disp call's
+    argument holds a pointer to the config)."""
+
+    def __init__(self):
+        import ctypes
+        self.ct = ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.ioctl.argtypes = (ctypes.c_int, ctypes.c_ulong, ctypes.c_void_p)
+        libc.ioctl.restype = ctypes.c_int
+        self.libc = libc
+        self.dfd = os.open("/dev/disp", os.O_RDWR)
+        try:
+            self.ifd = os.open("/dev/ion", os.O_RDWR)
+        except OSError:
+            os.close(self.dfd)
+            raise
+
+    def _addr(self, buf: bytearray) -> int:
+        return self.ct.addressof((self.ct.c_char * len(buf)).from_buffer(buf))
+
+    def errno(self) -> int:
+        return self.ct.get_errno()
+
+    def disp(self, cmd: int, cfg: bytearray) -> int:
+        args = (self.ct.c_size_t * 4)(0, self._addr(cfg), 1, 0)
+        return self.libc.ioctl(self.dfd, cmd, self.ct.addressof(args))
+
+    def ion(self, cmd: int, buf: bytearray) -> int:
+        return self.libc.ioctl(self.ifd, cmd, self._addr(buf))
+
+    def mmap(self, fd: int, n: int):
+        import mmap
+        return mmap.mmap(fd, n, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
+
+    def close_fd(self, fd: int) -> None:
+        os.close(fd)
+
+    def close(self) -> None:
+        for fd in (self.ifd, self.dfd):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def get(kernel, ch: int = CH, lyr: int = LYR) -> dict:
+    b = _cfg(ch, lyr)
+    if kernel.disp(GET2, b) < 0:
+        raise LayerError(kernel.errno(), "GET_CONFIG2 failed")
+    return fields(b)
+
+
+def _set(kernel, cfg: bytearray) -> int:
+    if struct.unpack_from("<II", cfg, OFF["channel"]) != (CH, LYR):
+        raise RuntimeError("refused: a SET for another layer than ch%d lyr%d" % (CH, LYR))
+    return kernel.disp(SET2, cfg)
+
+
+class Layer:
+    """One opening of the menu: a w x h BGRA (pre-multiplied) buffer on ch 0 lyr 0. `buf` is its memory: write rows there, then
+    `show()`; later writes show at the next scan-out. Always `close()` (a `with` block does)."""
+
+    def __init__(self, kernel, w: int = W, h: int = H):
+        self.k, self.w, self.h = kernel, w, h
+        self.stride, self.size = w * 4, page_round(w * h * 4)
+        self.handle = self.fd = self.buf = None
+        self.on = self.closed = False
+
+    @classmethod
+    def open(cls, w: int = W, h: int = H, kernel=None) -> "Layer":
+        """Checks, then ALLOC + SHARE + mmap. Any failure: what was taken is given back and LayerError is raised."""
+        try:
+            k = kernel if kernel is not None else Kernel()
+        except Exception as exc:                             # noqa: BLE001 (no device, no libc: any reason means fb0)
+            raise LayerError(getattr(exc, "errno", 0) or 0, "can't open /dev/disp or /dev/ion: %s" % exc) from exc
+        lay = cls(k, w, h)
+        try:
+            lay._check()
+            lay._alloc()
+        except BaseException:
+            lay.close()
+            raise
+        return lay
+
+    def _check(self) -> None:
+        scr = get(self.k, SCREEN_CH, SCREEN_LYR)
+        if not (scr["enable"] and scr["mode"] == 0 and scr["screen_win"] == (0, 0, W, H)):
+            raise LayerError(0, "the screen's layer doesn't read back as expected: %s" % scr)
+        if get(self.k)["enable"]:
+            raise LayerError(0, "ch%d lyr%d is already on" % (CH, LYR))
+
+    def _alloc(self) -> None:
+        a = bytearray(32)
+        struct.pack_into("<QQII", a, 0, self.size, 4096, 1 << CMA_ID, 0)
+        if self.k.ion(ION_ALLOC, a) < 0:
+            raise LayerError(self.k.errno(), "ION alloc of %d bytes failed" % self.size)
+        self.handle = struct.unpack_from("<i", a, 24)[0]
+        d = bytearray(8)
+        struct.pack_into("<ii", d, 0, self.handle, -1)
+        if self.k.ion(ION_SHARE, d) < 0:
+            raise LayerError(self.k.errno(), "ION share failed")
+        self.fd = struct.unpack_from("<i", d, 4)[0]
+        try:
+            self.buf = self.k.mmap(self.fd, self.size)
+        except (OSError, ValueError) as exc:
+            raise LayerError(getattr(exc, "errno", 0) or 0, "mmap failed: %s" % exc) from exc
+
+    def write(self, offset: int, data) -> None:
+        self.buf[offset:offset + len(data)] = data
+
+    def clear(self) -> None:
+        """All transparent (alpha 0): nothing of the layer shows."""
+        self.buf[0:self.size] = bytes(self.size)
+
+    def show(self, win=None, crop=None) -> None:
+        """On (or moved: the same SET with another window / crop). A refused SET: off, LayerError."""
+        if self.buf is None or self.closed:
+            raise LayerError(0, "the layer is closed")
+        self.on = True                                       # (a SET that half-worked is switched off below)
+        if _set(self.k, pack_on(self.fd, self.w, self.h, win, crop)) < 0:
+            err = self.k.errno()
+            self.off()
+            raise LayerError(err, "SET on refused")
+
+    def off(self) -> None:
+        if not self.on:
+            return
+        self.on = False
+        try:
+            if _set(self.k, pack_off()) < 0:
+                log.warning("layer: SET off refused (errno %s)", self.k.errno())
+        except Exception as exc:                             # noqa: BLE001 (close() must go on)
+            log.warning("layer: SET off: %s", exc)
+
+    def state(self) -> dict:
+        """ch 0 lyr 0 as the display engine has it now."""
+        return get(self.k)
+
+    def close(self) -> None:
+        """Off, unmap, close the dma-buf, free, close the devices. Idempotent; never raises."""
+        if self.closed:
+            return
+        self.closed = True
+        self.off()
+        if self.buf is not None:
+            buf, self.buf = self.buf, None
+            try:
+                buf.close()
+            except Exception as exc:                         # noqa: BLE001
+                log.warning("layer: unmap: %s", exc)
+        if self.fd is not None:
+            fd, self.fd = self.fd, None
+            try:
+                self.k.close_fd(fd)
+            except OSError as exc:
+                log.warning("layer: close: %s", exc)
+        if self.handle is not None:
+            d = bytearray(4)
+            struct.pack_into("<i", d, 0, self.handle)
+            self.handle = None
+            try:
+                if self.k.ion(ION_FREE, d) < 0:
+                    log.warning("layer: ION free refused (errno %s)", self.k.errno())
+            except OSError as exc:
+                log.warning("layer: ION free: %s", exc)
+        try:
+            self.k.close()
+        except OSError:
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+
+def clear_stray(kernel=None) -> bool:
+    """Switches ch 0 lyr 0 off if it is on (a layer left by a watcher killed with -9): True if it was on. Nothing else is touched."""
+    k = kernel if kernel is not None else Kernel()
+    try:
+        if not get(k)["enable"]:
+            return False
+        r = _set(k, pack_off())
+        log.warning("layer: a stray layer was on: switched off (%s)", r)
+        return r >= 0
+    finally:
+        k.close()
+
+
+def main(argv=None, kernel=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--off"]:
+        try:
+            was = clear_stray(kernel)
+        except (OSError, RuntimeError) as exc:
+            print("layer --off: %s" % exc)
+            return 1
+        print("layer: was on, switched off" if was else "layer: was off")
+        return 0
+    if argv[:1] == ["--state"]:
+        k = kernel if kernel is not None else Kernel()
+        try:
+            print("ours ch%d lyr%d:" % (CH, LYR), get(k))
+            print("screen ch%d lyr%d:" % (SCREEN_CH, SCREEN_LYR), get(k, SCREEN_CH, SCREEN_LYR))
+        finally:
+            k.close()
+        return 0
+    print("usage: python3 -m cartshelf.ingame.layer --off | --state")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

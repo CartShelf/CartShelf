@@ -28,24 +28,24 @@ COLOURS = {
     "ports":        ((74, 76, 80), (236, 226, 200)),
     "pcengine":     ((40, 40, 44), (236, 230, 214)),      # 2026-11-22 owner chose "C, black TurboGrafx": cream HuCard icon
     "pcenginecd":   ((40, 40, 44), (236, 230, 214)),      # 2026-11-22 owner chose "A, black + disc": cream disc icon
-    "dreamcast":    ((236, 236, 232), (232, 120, 40)),    # 2026-11-22 owner chose "B, orange disc"
+    "dreamcast":    ((236, 236, 232), (232, 120, 40)),    # 2026-11-22 owner chose "B, orange disc" (see CLAUDE.md: colour exception)
     "psp":          ((38, 38, 44), (236, 230, 214)),      # 2026-11-22 owner chose "A, black + UMD icon"
     "c64":          ((184, 166, 134), (92, 74, 54)),      # 2026-11-22 owner chose "A, beige + floppy"
     "gamegear":     ((44, 84, 170), (236, 230, 214)),     # 2026-11-22 owner chose "B": blue case on the rescan screen
     "segacd":       ((96, 100, 112), (236, 230, 214)),    # 2026-11-22 owner chose "B": grey case on the rescan screen
-    "fbneo":        ((28, 96, 58), (236, 230, 214)),      # STAND-IN (2026-11-30): the arcade board's green, until the owner picks
-    "mame":         ((38, 34, 60), (236, 230, 214)),      # STAND-IN (2026-11-30): the arcade cabinet's violet, until the owner picks
-    "neogeo":       ((30, 30, 34), (214, 176, 70)),       # STAND-IN (2026-11-30): black and gold, until the owner picks
-    "atari2600":    ((110, 72, 40), (236, 230, 214)),     # STAND-IN (2026-11-30): woodgrain brown, until the owner picks
-    "atari7800":    ((36, 36, 40), (214, 60, 52)),        # STAND-IN (2026-11-30): black and red, until the owner picks
-    "saturn":       ((52, 52, 58), (236, 230, 214)),      # STAND-IN (2026-11-30): dark grey, until the owner picks
-    "sega32x":      ((40, 40, 44), (214, 176, 70)),       # STAND-IN (2026-11-30): black and yellow, until the owner picks
-    "ngpc":         ((40, 40, 46), (236, 230, 214)),      # STAND-IN (2026-11-30): charcoal, until the owner picks
-    "scummvm":      ((60, 120, 60), (236, 230, 214)),     # STAND-IN (2026-11-30): green, until the owner picks
-    "dos":          ((70, 70, 80), (236, 230, 214)),      # STAND-IN (2026-11-30): slate, until the owner picks
-    "lynx":         ((60, 60, 66), (230, 160, 50)),       # STAND-IN (2026-11-30): grey and orange, until the owner picks
-    "wswanc":       ((70, 70, 120), (236, 230, 214)),     # STAND-IN (2026-11-30): blue-grey, until the owner picks
-    "virtualboy":   ((150, 30, 36), (20, 20, 20)),        # STAND-IN (2026-11-30): red and black, until the owner picks
+    "fbneo":        ((28, 96, 58), (236, 230, 214)),       # owner's pick A 2026-12-01: green
+    "mame":         ((150, 40, 110), (236, 230, 214)),     # owner's pick B 2026-12-01: magenta
+    "neogeo":       ((196, 156, 60), (214, 176, 70)),      # owner's pick B 2026-12-01: gold
+    "atari2600":    ((110, 72, 40), (236, 230, 214)),      # owner's pick A 2026-12-01: wood brown
+    "atari7800":    ((170, 170, 176), (214, 60, 52)),      # owner's pick B 2026-12-01: silver
+    "saturn":       ((50, 70, 150), (236, 230, 214)),      # owner's pick C 2026-12-01: blue (was B light grey: beside the 7800's silver)
+    "sega32x":      ((220, 180, 40), (214, 176, 70)),      # owner's pick B 2026-12-01: yellow
+    "ngpc":         ((40, 90, 170), (236, 230, 214)),      # owner's pick B 2026-12-01: blue
+    "scummvm":      ((100, 60, 140), (236, 230, 214)),     # owner's pick C 2026-12-01: purple
+    "dos":          ((200, 192, 170), (236, 230, 214)),    # owner's pick B 2026-12-01: beige
+    "lynx":         ((220, 120, 40), (230, 160, 50)),      # owner's pick B 2026-12-01: orange
+    "wswanc":       ((40, 50, 140), (236, 230, 214)),      # owner's pick B 2026-12-01: deep blue
+    "virtualboy":   ((150, 30, 36), (20, 20, 20)),         # owner's pick A 2026-12-01: red
     "favorites":    ((206, 168, 70), (255, 246, 214)),
     "recents":      ((120, 128, 140), (240, 240, 244)),
     "all":          ((56, 56, 64), (240, 236, 226)),
@@ -55,7 +55,7 @@ DEFAULT_ICONS = {
     "nes": "house", "snes": "castle", "megadrive": "bolt", "mastersystem": "star",
     "gb": "heart", "gbc": "rainbow", "gba": "plane", "nds": "book", "n64": "cube",
     "psx": "disc", "pico8": "cat", "ports": "anchor", "favorites": "crown", "recents": "clock", "all": "carts", "new": "sparkle",
-    # the 2026-11-22 systems, each picked by the owner one at a time
+    # the 2026-11-22 systems, each picked by the owner one at a time (see CLAUDE.md)
     "pcengine": "hucard", "pcenginecd": "disc", "dreamcast": "disc", "psp": "umd", "c64": "floppy",
 }
 

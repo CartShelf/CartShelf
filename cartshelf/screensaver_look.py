@@ -6,14 +6,14 @@ show   (PC) the user's own art: a blurred, darkened copy fills the screen, the p
        with a slow zoom + drift, crossfading to the next; a small title / system caption moves to
        another corner each picture. Pictures are opened one at a time and only the current and next
        are kept. A picture that won't open is dropped from the show.
-Sizes come from `_px` (canvas height / 480) so the canvas size can change; swap it for the shared
-px() helper when that lands.
+Sizes are written in the handheld's units and go through scale.px (identity at scale 1).
 """
 from __future__ import annotations
 
 import pygame
 
 from . import one_pixel  # noqa: F401 - the guard round pygame's smoothscale
+from . import scale
 
 DIM_ALPHA = 190          # 0..255 black over the shelf (about 75%)
 BACKDROP_DARK = 110      # veil over the blurred backdrop
@@ -23,10 +23,6 @@ FILL = 0.80              # the picture fills this much of the canvas before zoom
 BLUR_DIV = 24
 CAPTION = (235, 235, 235)
 CAPTION_DIM = (170, 170, 170)
-
-
-def _px(canvas, n: float) -> int:
-    return max(1, round(n * canvas.get_height() / 480))
 
 
 class Prepared:
@@ -118,9 +114,9 @@ def _draw_slide(canvas, cache, slide, p, size):
 
 def _caption(canvas, cache, slide):
     w, h = canvas.get_size()
-    m = _px(canvas, 24)
-    title = cache.font(_px(canvas, 26)).render(slide.art.title, True, CAPTION) if slide.art.title else None
-    sub = cache.font(_px(canvas, 20)).render(slide.art.system, True, CAPTION_DIM) if slide.art.system else None
+    m = scale.px(24)
+    title = cache.font(scale.px(26)).render(slide.art.title, True, CAPTION) if slide.art.title else None
+    sub = cache.font(scale.px(20)).render(slide.art.system, True, CAPTION_DIM) if slide.art.system else None
     parts = [s for s in (title, sub) if s is not None]
     if not parts:
         return

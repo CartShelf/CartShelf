@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import math
 import time
-from dataclasses import dataclass
+from .record import record   # (not dataclasses: no exec() at import, 4b)
 
+from .profiles import PROFILES   # (here: build() runs ~10 times a frame; SP render, 2026-12-06)
 from .anim import clamp, ease_in_out, ease_out_cubic, span
 
 # what each build shows, by name ("toast", "dots", "values"). Too slow on a device = taken out here (owner). The SP ("lite")
@@ -25,7 +26,7 @@ MOVES = {"lite": SP, "pc": BATCH_1 + BATCH_2 + BATCH_3, "android": BATCH_1 + BAT
 START = {"lite": "calm", "pc": "full", "android": "full"}      # the setting before the user picks
 HELP = {"full": "Full: everything moves.",
         "calm": "Calm: today's cart animations, and changes fade. Nothing extra.",
-        "off": "Off: nothing moves. Saves a little battery."}
+        "off": "Off: nothing moves, the in-game menu too. Saves a little battery."}
 
 TOAST = 0.18
 VALUE = 0.11
@@ -42,9 +43,15 @@ def now() -> float:
     return time.monotonic()
 
 
+_BUILDS: dict = {}     # profile name -> its build (PROFILES is fixed once loaded)
+
+
 def build(cfg) -> str:
-    from .profiles import PROFILES
-    return getattr(PROFILES.get(getattr(cfg, "profile", "")), "build", "lite")
+    p = getattr(cfg, "profile", "")
+    b = _BUILDS.get(p)
+    if b is None:
+        b = _BUILDS[p] = getattr(PROFILES.get(p), "build", "lite")
+    return b
 
 
 def level(cfg) -> str:
@@ -66,7 +73,7 @@ def choice(cfg) -> bool:
     return bool(MOVES.get(build(cfg), ()))
 
 
-@dataclass
+@record
 class Timed:
     """Starts when it is first drawn."""
     seconds: float
@@ -86,7 +93,7 @@ class Timed:
 
 # -- #4: a message slips in ----------------------------------------------------------------------------------------------
 
-@dataclass
+@record
 class ToastIn(Timed):
     words: str = ""
     was: int = 0                 # the width it grows (or shrinks) from; 0 = its coloured bar
@@ -111,7 +118,7 @@ def toast_width(m: ToastIn, full: int, bar: int, t: float) -> int:
 
 # -- #7: the shelf dots ---------------------------------------------------------------------------------------------------
 
-@dataclass
+@record
 class Dots(Timed):
     ids: tuple = ()
     old: int = 0
@@ -143,7 +150,7 @@ def ends(p: float, a: float, b: float, half: float) -> tuple:
 
 # -- #3: a value rolls ----------------------------------------------------------------------------------------------------
 
-@dataclass
+@record
 class Roll(Timed):
     item: object = None
     old: str = ""
@@ -169,7 +176,7 @@ def rolling(menu, item, t: float):
 
 # -- #1: the menu's highlight glides ---------------------------------------------------------------------------------------
 
-@dataclass
+@record
 class Glide(Timed):
     old: int = 0                 # rows or tiles, by number
     new: int = 0
@@ -216,7 +223,7 @@ def glide_to(m: Glide, cols: int, old_col, new_col, t: float) -> tuple:
 
 # -- #2: a menu page steps in ------------------------------------------------------------------------------------------------
 
-@dataclass
+@record
 class Step(Timed):
     way: int = 1                 # 1 = opened (from the right), -1 = Back (from the left)
     level: str = "full"
@@ -254,7 +261,7 @@ def hop(i: int, total: int, age: float) -> float:
 
 # -- #13: paint rises -------------------------------------------------------------------------------------------------------
 
-@dataclass
+@record
 class Paint(Timed):
     old: object = None           # the cart as it was showing, flat
     new: object = None           # and repainted, once it has been drawn

@@ -85,10 +85,9 @@ import os
 import struct
 import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
-import zipfile
+import urllib.parse      # (urllib.request / urllib.error: inside http_get; owner 2026-12-02 "speed up the way back": ~90 ms
+#                          of every start on the SP went to the web modules, which only a RetroAchievements request needs.
+#                          zipfile likewise: inside _Rom and _hash_all, only a game's hash reads a zip; lean imports, ~15 ms, 2026-12-05)
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -245,6 +244,8 @@ def _where(url: str) -> str:
 def http_get(url: str, timeout: float = TIMEOUT) -> tuple:
     """(status, body bytes, headers dict). Never raises for HTTP codes; network errors -> RAError
     with no URL in the text."""
+    import urllib.error
+    import urllib.request
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -417,10 +418,12 @@ def fetch_game_detail(client: RAClient, store: "RAStore", game_id: int) -> list:
         if not isinstance(a, dict):
             continue
         hard = str(_f(a, "DateEarnedHardcore") or "")
+        badge = str(_f(a, "BadgeName") or "")       # (or badgeName) the badge pictures' name (ra_badges; 2026-12-01)
         soft = str(_f(a, "DateEarned") or "")
         out.append({"id": _int(_f(a, "ID")), "title": str(_f(a, "Title") or "")[:120],
                     "description": str(_f(a, "Description") or "")[:300], "points": _int(_f(a, "Points")),
-                    "order": _int(_f(a, "DisplayOrder")), "earned": (hard or soft)[:10], "hardcore": bool(hard)})
+                    "order": _int(_f(a, "DisplayOrder")), "earned": (hard or soft)[:10], "hardcore": bool(hard),
+                    "badge": badge[:40]})
     out.sort(key=lambda a: (a["order"], a["id"]))
     store.save_game(client.user, game_id, str(_f(data, "Title") or ""), out)
     return out
@@ -457,6 +460,7 @@ class _Rom:
     def __init__(self, path: Path):
         self.zip = None
         if path.suffix.lower() == ".zip":
+            import zipfile
             try:
                 self.zip = zipfile.ZipFile(path)
                 files = [i for i in self.zip.infolist() if not i.is_dir()]
@@ -1381,10 +1385,23 @@ class ProgressJob(threading.Thread):
         self.status = "waiting"
         self.errors: list = []
         self.hashed = 0
+        self.after = None          # called with the job, on this thread, when it ends without being stopped (ra_menus.prefetch)
         self.done = False
 
     def cancel(self) -> None:
         self._halt.set()
+
+    @property
+    def stopped(self) -> bool:
+        return self._halt.is_set()
+
+    def _then(self) -> None:
+        """The `after` hook, unless the job was stopped (a game is starting); a failure there is logged, never raised."""
+        if self.after is not None and not self._halt.is_set():
+            try:
+                self.after(self)
+            except Exception:                       # noqa: BLE001 - the UI must never feel it
+                log.exception("RetroAchievements after-job step failed")
 
     def _pause(self) -> None:
         if self._halt.is_set():
@@ -1410,9 +1427,11 @@ class ProgressJob(threading.Thread):
                 self.progress.reload()
             except Exception:
                 log.exception("RetroAchievements reload failed")
+            self._then()
             self.done = True
 
     def _hash_all(self) -> None:
+        import zipfile         # (its BadZipFile below; on this thread, not at every start)
         hashes = self.store.load_hashes()
         todo = []
         live = set()
@@ -1515,6 +1534,7 @@ class FetchJob(ProgressJob):
             log.exception("RetroAchievements fetch failed")
             self.status = f"failed: {type(exc).__name__}"
         finally:
+            self._then()
             self.done = True
 
 

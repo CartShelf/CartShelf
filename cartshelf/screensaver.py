@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import random
 import time
-from dataclasses import dataclass
+from .record import record   # (not dataclasses: no exec() at import, 4b)
 
 MINUTE_CHOICES = (0, 1, 3, 5, 10)      # idle minutes; 0 = off
 BLANK_CHOICES = (0, 30, 60, 120)       # seconds from dim to blank (handheld); 0 = stay dim
@@ -71,7 +71,7 @@ def nearest(value, choices, default):
     return v if v in choices else min(choices, key=lambda c: abs(c - v))
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class Art:
     path: object       # Path of a picture already on disk
     title: str = ""
@@ -97,7 +97,7 @@ def collect_art(games, limit: int = MAX_ART, rng=None) -> list:
     return out
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class Slide:
     art: Art
     dx: float          # pan direction, -1..1
@@ -106,7 +106,7 @@ class Slide:
     corner: int        # caption corner 0..3, moves each picture (burn-in)
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class Frame:
     cur: Slide
     p: float                   # 0..1 progress of the current slide (pan / zoom)

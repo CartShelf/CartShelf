@@ -1,6 +1,6 @@
 """Settings self-test (owner, 2026-11-21: "a second diagnostics check ... go through every setting").
 
-    python main.py --selftest [--data DIR] [--roms DIR]      (RetroShelf.exe --selftest on the PC build)  [RENAME-STEP2]
+    python main.py --selftest [--data DIR] [--roms DIR]      (CartShelf.exe --selftest on the PC build)
 
 Walks every page of the START menu (menus.main_menu and every sub-menu, with a game selected so the per-game
 pages are there too) and, for each of CartShelf's OWN settings (config.json / theme.json:
@@ -35,7 +35,7 @@ import sys
 import tempfile
 import time
 import traceback
-from dataclasses import asdict, fields
+from .record import fields
 from pathlib import Path
 
 REPORT = "selftest.txt"

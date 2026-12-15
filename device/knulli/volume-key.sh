@@ -7,10 +7,12 @@
 # system/configs/multimedia_keys.conf (CartShelf's copy of Knulli's own, which Knulli
 # uses instead of its built-in one) sends the four presses here:
 #   briup / bridown   remember the moment, then brightness in 5 % steps, repeated while held
+#                     (below 5 % one last step down to 1 %, and up from there to 5 %: owner, 2026-12-01)
 #   volup / voldown   wait a tenth of a second; if a brightness press came with it,
 #                     do nothing (it was MENU + volume); else Knulli's volume-button, kept to
 #                     one step unless the key is still down (below)
-#   release           (all four keys let go) the key is up, then Knulli's volume-button-release
+#   release           (all four keys let go) the key is up, then Knulli's volume-button-release;
+#                     in a RetroArch game, the level once as RetroArch's own message (below)
 #
 # Key up / down without a race (2026-11-28, owner: "when I hit the volume key in game it keeps going
 # after I let go"): triggerhappy starts the press and the release handlers as separate processes, and on
@@ -26,6 +28,20 @@
 # 98 % -> 78 %. So the brightness keys are handled here: raw 0-254, 100 % = 254 (as
 # CartShelf's Display slider and level card). Without Knulli's `brightness` program,
 # Knulli's own volume-button does it as before.
+#
+# The level in a game (2026-12-01, owner: "Build N1"): nothing showed the volume or brightness over a game.
+# In a RetroArch game only, once the key is let go (a hold shows its last level, not a trail of them),
+# RetroArch is sent `SHOW_MSG Volume 60%` / `SHOW_MSG Brightness 40%` over its network commands (UDP 55355,
+# knulli.conf global.retroarch.network_cmd_enable), in the background: the release itself never waits.
+# The SP's /bin/sh is dash (no /dev/udp), so GNU netcat sends it (SP operator, 2026-12-01: -u -n -c -w).
+# Ports and standalone emulators: nothing, as before. While CartShelf's in-game menu is open it has the keys
+# itself, so this never runs then (a message to a frozen RetroArch would show late).
+#
+# CartShelf's level card (2026-12-04, manager: the card replaces the message): while CartShelf's in-game watcher can show its own
+# volume / brightness card over the game, it keeps its pid in /var/run/cartshelf-level-bar, and no message is sent. Only a pid that
+# is a live cartshelf.ingame.watcher counts (/proc/PID/cmdline), so a mark left behind (a watcher killed with -9, a reused pid)
+# never silences RetroArch for good; /var/run is emptied at boot too. In-game menu Off, or the card refused: no mark, the message.
+# Each RetroArch release is counted in /var/run/cartshelf-level-note ("skipped N sent M", one line): the SP test checks it.
 # Undo: delete system/configs/multimedia_keys.conf on the games card and restart.
 
 MARK=${CARTSHELF_BRI_MARK:-/var/run/cartshelf-brightness-key}
@@ -36,12 +52,27 @@ DOWN=${CARTSHELF_KEY_DOWN:-/var/run/cartshelf-volume-key.down}   # a volume key 
 UP=${CARTSHELF_KEY_UP:-/var/run/cartshelf-volume-key.up}         # the last time one was let go
 VB=${CARTSHELF_VOLUME_BUTTON:-/usr/bin/volume-button}                    # Knulli's (tests: a fake one)
 VBR=${CARTSHELF_VOLUME_BUTTON_RELEASE:-/usr/bin/volume-button-release}
+RA_CHECK=${CARTSHELF_RA_CHECK:-pidof retroarch}              # is a RetroArch game running (tests: a made-up one)
+NC=${CARTSHELF_NC:-nc}                                        # GNU netcat 0.7.1 on the SP
+RA_PORT=${CARTSHELF_RA_PORT:-55355}
+AUDIO=${CARTSHELF_AUDIO:-knulli-audio batocera-audio}         # the first one there reads the volume
+SETTLE=${CARTSHELF_NOTE_SETTLE:-0.3}                          # s after the release: the last step lands first
+CARD=${CARTSHELF_LEVEL_BAR:-/var/run/cartshelf-level-bar}      # CartShelf's level card can show: its watcher's pid (above)
+PROC=${CARTSHELF_PROC:-/proc}
+NOTE=${CARTSHELF_LEVEL_NOTE:-/var/run/cartshelf-level-note}   # in RetroArch games: "skipped N sent M" (one line; the SP test reads it)
 TAP=30               # cs: an UP this little before a press's DOWN was that same tap (its release ran first)
 TOP=254              # the brightest raw value `brightness set` keeps (255 becomes 200)
 FIRST=${CARTSHELF_BRI_FIRST:-0.4}     # s held before the steps repeat ...
 EVERY=${CARTSHELF_BRI_EVERY:-0.15}    # ... then one step this often
 
+CLOCK=${CARTSHELF_CLOCK:-}   # tests only: a file holding the time, so the order of the handlers decides, never how fast a PC starts them
+
 now_cs() {   # time since boot in hundredths of a second
+	if [ -n "$CLOCK" ]; then
+		read -r up < "$CLOCK"
+		echo "$up"
+		return
+	fi
 	read -r up _ < /proc/uptime
 	echo "${up%.*}${up#*.}"
 }
@@ -63,6 +94,58 @@ still_down() {   # the key pressed (DOWN) hasn't been let go since
 	return 0
 }
 
+volume_pct() {   # the system volume in % (the first number knulli-audio / batocera-audio answers)
+	for a in $AUDIO; do
+		command -v "$a" > /dev/null 2>&1 || continue
+		v=$("$a" getSystemVolume 2>/dev/null | sed -n 's/[^0-9]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+		[ -n "$v" ] || return 1
+		[ "$v" -gt 100 ] && v=100
+		echo "$v"
+		return 0
+	done
+	return 1
+}
+
+card_shows() {   # CartShelf's level card shows the level instead: the mark names a live in-game watcher
+	[ -f "$CARD" ] || return 1
+	read -r w < "$CARD" 2>/dev/null || return 1
+	case "$w" in ''|*[!0-9]*) return 1 ;; esac
+	tr '\0' ' ' 2>/dev/null < "$PROC/$w/cmdline" | grep -q 'cartshelf\.ingame\.watcher'
+}
+
+count_note() {   # $1 = skipped | sent: one more of it in NOTE (one line, rewritten: it never grows)
+	s=0
+	m=0
+	[ -f "$NOTE" ] && read -r _ s _ m < "$NOTE" 2>/dev/null
+	case "$s" in ''|*[!0-9]*) s=0 ;; esac
+	case "$m" in ''|*[!0-9]*) m=0 ;; esac
+	if [ "$1" = skipped ]; then s=$((s + 1)); else m=$((m + 1)); fi
+	echo "skipped $s sent $m" > "$NOTE"
+}
+
+ra_note() {   # $1 = when the key went down (cs). In a RetroArch game only: its level, once, as RetroArch's message
+	$RA_CHECK > /dev/null 2>&1 || return 0
+	sleep "$SETTLE"
+	if card_shows; then                            # (asked after the settle: a card refused at this press has taken its mark away)
+		count_note skipped
+		return 0
+	fi
+	what=Volume
+	if [ -f "$MARK" ] && read -r m < "$MARK" 2>/dev/null; then
+		gap=$(( $1 - m ))
+		[ "$gap" -lt 0 ] && gap=$(( -gap ))
+		[ "$gap" -lt 40 ] && what=Brightness     # a brightness press (MENU + volume) marked the same moment
+	fi
+	if [ "$what" = Brightness ]; then
+		pct=$(light_pct) || return 0
+	else
+		pct=$(volume_pct) || return 0
+	fi
+	printf 'SHOW_MSG %s %s%%' "$what" "$pct" | "$NC" -u -n -c -w 1 127.0.0.1 "$RA_PORT" > /dev/null 2>&1
+	count_note sent
+	return 0
+}
+
 knulli_button() {   # Knulli's volume-button for $1: its first step, then its repeats only while still down
 	rm -f "$HELD"                                  # (a stale one would end the wait below before volume-button had made its own: SP operator)
 	"$VB" "$1" &
@@ -74,11 +157,13 @@ knulli_button() {   # Knulli's volume-button for $1: its first step, then its re
 	still_down || "$VBR"
 }
 
-bri_step() {   # $1 up / down: to the next 5 % step, 5 to 100 %; false at an end (or unreadable)
+bri_step() {   # $1 up / down: to the next 5 % step, 5 to 100 %, then 1 % as the last step down; false at an end (or unreadable)
 	pct=$(light_pct) || return 1
 	if [ "$1" = up ]; then
 		new=$(( (pct / 5 + 1) * 5 ))
 		[ "$new" -gt 100 ] && new=100
+	elif [ "$pct" -le 5 ]; then
+		new=1                        # 5 % (or anything under it) -> 1 %, the dimmest step (owner, 2026-12-01)
 	else
 		new=$(( (pct + 4) / 5 * 5 - 5 ))
 		[ "$new" -lt 5 ] && new=5
@@ -125,9 +210,14 @@ case "$1" in
 		exit 0
 		;;
 	release)
+		{ read -r went < "$DOWN"; } 2> /dev/null || went=""
 		now_cs > "$UP"
 		rm -f "$DOWN"
-		exec "$VBR"
+		"$VBR"                                      # Knulli's release first: the repeat stops as soon as it can
+		rc=$?
+		[ -n "$went" ] || went=$(now_cs)            # (a quick tap's release can run before its press wrote DOWN)
+		ra_note "$went" < /dev/null > /dev/null 2>&1 &   # in the background: the release never waits
+		exit $rc
 		;;
 	*)
 		echo "usage: $0 volup|voldown|briup|bridown|release" >&2

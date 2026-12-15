@@ -2,7 +2,7 @@
 phones, Windows' Recycle Bin on the PC). No screens here: the pages use plan() / to_trash() / entries() / put_back() /
 empty() / recycle(). Plan and reasons: notes delete-game-plan.md.
 
-The trash is <ROMs folder>/.retroshelf-trash/<id>/: manifest.json (what was where) and files/0001.trashed ... (neutral  [RENAME-STEP2]
+The trash is <ROMs folder>/.cartshelf-trash/<id>/: manifest.json (what was where) and files/0001.trashed ... (neutral
 names, so no scan takes them for games). Files are only ever RENAMED, on one disk: never copied. Nothing is deleted except
 by delete_entry() / empty(), and only inside the trash. Any doubt or disk error = Refused, with words for the user.
 
@@ -19,7 +19,7 @@ import re
 import stat
 import sys
 import time
-from dataclasses import dataclass, field
+from .record import field, record   # (not dataclasses: no exec() at import, 4b)
 from pathlib import Path
 
 from . import safe_fs
@@ -27,7 +27,7 @@ from . import safe_fs
 log = logging.getLogger(__name__)
 
 TRASH = ".cartshelf-trash"
-OLD_TRASH = ".retroshelf-trash"                 # the trash before the rename (2026-11-28): renamed to TRASH the next time it is used  # RENAME-STEP2
+OLD_TRASH = ".retroshelf-trash"                 # the trash before the rename (2026-11-28): renamed to TRASH the next time it is used  # OLD-NAME
 LISTS = (".cue", ".gdi", ".m3u", ".ccd", ".toc")       # a disc's list of files: moved last, so it outlives its tracks
 MAX_LIST = 256 * 1024          # a list file is a few lines; anything bigger is no list
 MAX_FILES = 400
@@ -41,14 +41,14 @@ class Refused(Exception):
     """Not done, nothing changed; str() is for the user."""
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class File:
     path: str              # as given (inside the ROMs folder)
     size: int
     mtime_ns: int
 
 
-@dataclass
+@record
 class Plan:
     """What would go, and why not everything: `files` in the order they move (lists last)."""
     root: str
@@ -64,7 +64,7 @@ class Plan:
         return os.path.relpath(f.path, self.root).replace(os.sep, "/")
 
 
-@dataclass
+@record
 class Entry:
     """One trashed game. problem: "" | "partly" (files missing) | "unknown" (no readable record)."""
     root: str

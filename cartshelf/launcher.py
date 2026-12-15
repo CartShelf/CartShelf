@@ -142,7 +142,7 @@ def controller_args(pads: list) -> list:
 
     2026-11-19: without these, emulatorlauncher knows no controllers, so it set
     SDL_GAMECONTROLLERCONFIG to "" for ports and PortMaster's gptokeyb couldn't read
-    the buttons (a port could not be quit with its exit combo). Knulli's launcher
+    the buttons (the owner couldn't quit UFO 50 with its exit combo). Knulli's launcher
     (configgen/controller.py, find_best_controller_config) matches each player's guid +
     name against es_input.cfg, which has an "Anbernic RG34XX-SP Controller" entry.
     Argument names checked in Knulli Scarab's emulatorlauncher.py."""
@@ -194,6 +194,9 @@ def pad_info(joysticks: list) -> list:
 LAST_EXIT = [None]   # the last game's exit code (None: it didn't start); remote launches report it
 
 
+MARK = [None]        # SP, "Stay open": this game's own mark for its environment (ingame/leftovers.py: what outlives it is ended)
+
+
 def run(cmd: list) -> tuple:
     """Run a game and wait for it. Returns (ok, message)."""
     log.info("launch: %s", cmd)
@@ -201,7 +204,11 @@ def run(cmd: list) -> tuple:
     try:
         start = time.monotonic()
         cwd = getattr(cmd, "cwd", None)   # only PC emulator commands carry one
-        code = subprocess.call(cmd, env=game_env(), **({"cwd": cwd} if cwd else {}))
+        env = game_env()
+        if MARK[0]:
+            from .ingame import leftovers
+            env = leftovers.env_for(env, MARK[0])
+        code = subprocess.call(cmd, env=env, **({"cwd": cwd} if cwd else {}))
     except FileNotFoundError:
         return False, f"{cmd[0]} not found"
     except OSError as exc:

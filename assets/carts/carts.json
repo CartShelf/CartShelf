@@ -95,7 +95,7 @@
    0.7778
   ],
   "mode": "rect",
-  "source": "our own Deck-style cartridge shell, drawn in code (tools/draw_port.py), no logos; used for all ports",
+  "source": "our own Deck-style cartridge shell, drawn in code (steamgrid/make_carts.py shell(), no logos); 2026-11-22 owner: use it for all ports",
   "slot": "the cover window of the shell (62,84,476,700 of 600x900)"
  },
  "disc": {
@@ -239,5 +239,82 @@
   "mode": "rect",
   "source": "arcade game board drawn in code (tools/draw_arcade.py), no logos; owner's pick A 2026-11-26",
   "slot": "the paper sticker in the middle of the board"
+ },
+ "atari": {
+  "label": [
+   0.075,
+   0.2981,
+   0.85,
+   0.5385
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/atari.json; no logos; RetroShelf wording in our own type",
+  "slot": "label recess"
+ },
+ "neogeo": {
+  "label": [
+   0.1828,
+   0.0781,
+   0.6344,
+   0.7188
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/neogeo.json; no logos; RetroShelf wording in our own type",
+  "slot": "label recess"
+ },
+ "s32x": {
+  "label": [
+   0.2106,
+   0.0125,
+   0.669,
+   0.8139
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/s32x.json; no logos; RetroShelf wording in our own type",
+  "slot": "label recess"
+ },
+ "ngpc": {
+  "label": [
+   0.0955,
+   0.2167,
+   0.8091,
+   0.5741
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/ngpc.json; no logos; RetroShelf wording in our own type",
+  "slot": "label recess"
+ },
+ "lynx": {
+  "label": [
+   0.0643,
+   0.205,
+   0.8714,
+   0.65
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/lynx.json; no logos; RetroShelf wording in our own type",
+  "slot": "label recess"
+ },
+ "wsc": {
+  "label": [
+   0.09,
+   0.252,
+   0.82,
+   0.576
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/wsc.json; no logos; RetroShelf wording in our own type",
+  "slot": "label recess"
+ },
+ "vb": {
+  "label": [
+   0.092,
+   0.2028,
+   0.816,
+   0.5
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/vb.json; no logos; RetroShelf wording in our own type",
+  "slot": "label recess"
  }
 }

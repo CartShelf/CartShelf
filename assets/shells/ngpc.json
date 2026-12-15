@@ -1,0 +1,113 @@
+{
+ "name": "Neo Geo Pocket Color-style cart (drawn in code, owner's pick A 2026-12-01: small, a domed top with ridges across it, the label below; generic, no names or logos)",
+ "media": "ngpc",
+ "size_mm": [
+  44.0,
+  54.0
+ ],
+ "px_per_mm": 8,
+ "colour": "#2a2a30",
+ "style": "moulded",
+ "shape": "rect",
+ "mode": "rect",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.9,
+  "dark": 0.7,
+  "darker": 0.45,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.5,
+  "bevel_dark": 0.75
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 9.0
+  },
+  "tr": {
+   "type": "round",
+   "r": 9.0
+  },
+  "bl": {
+   "type": "round",
+   "r": 1.2
+  },
+  "br": {
+   "type": "round",
+   "r": 1.2
+  }
+ },
+ "side_steps": [],
+ "grips": [
+  {
+   "x0": 8.0,
+   "x1": 36.0,
+   "width": 0.35,
+   "lip": 0.25,
+   "ys": [
+    2.6,
+    4.2,
+    5.8,
+    7.4
+   ]
+  }
+ ],
+ "panels": [],
+ "recess": {
+  "rect": [
+   3.5,
+   11.0,
+   37.0,
+   32.4
+  ],
+  "r": 0.8,
+  "depth": 0.35
+ },
+ "label": {
+  "rect": [
+   4.2,
+   11.7,
+   35.6,
+   31.0
+  ]
+ },
+ "marks": [
+  {
+   "type": "line",
+   "x0": 3.0,
+   "y0": 9.4,
+   "x1": 41.0,
+   "y1": 9.4,
+   "width": 0.3
+  },
+  {
+   "type": "window",
+   "rect": [
+    16.0,
+    47.6,
+    12.0,
+    0.8
+   ],
+   "r": 0.4,
+   "colour": "#c9a43a",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "colour": "#6a6a72",
+   "font": "plain",
+   "bold": true,
+   "italic": true,
+   "x": 22.0,
+   "y": 50.6,
+   "size": 2.2
+  }
+ ]
+}

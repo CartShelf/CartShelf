@@ -14,8 +14,13 @@ SPECIAL = ("aA#", "SPACE", "DEL", "OK")
 LAYER_NAMES = ("abc", "ABC", "#+=")
 
 
+SAVE_KEYS = ("Save: On", "Save: Off")   # the optional key at the end of the bottom row (Wi-Fi passwords, owner 2026-12-11)
+
+
 class TextEntry:
-    def __init__(self, title: str, value: str, on_done, secret: bool = False):
+    def __init__(self, title: str, value: str, on_done, secret: bool = False, save: list | None = None):
+        """`save` = [bool]: a "Save: On / Off" key on the bottom row flips it; the caller reads it when done."""
+        self.save = save
         self.title = title
         self.value = value
         self.on_done = on_done
@@ -27,7 +32,8 @@ class TextEntry:
 
     @property
     def rows(self) -> list:
-        return [list(r) for r in LAYERS[self.layer]] + [list(SPECIAL)]
+        bottom = list(SPECIAL) + ([SAVE_KEYS[0] if self.save[0] else SAVE_KEYS[1]] if self.save is not None else [])
+        return [list(r) for r in LAYERS[self.layer]] + [bottom]
 
     def shown(self) -> str:
         return "*" * len(self.value) if self.secret else self.value
@@ -52,6 +58,8 @@ class TextEntry:
             self.value = self.value[:-1]
         elif key == "OK":
             self.finish(True)
+        elif key in SAVE_KEYS and self.save is not None:
+            self.save[0] = not self.save[0]
         else:
             self.value += key
 

@@ -1,0 +1,207 @@
+{
+ "name": "Wide swan-style handheld: screen in the middle, four small buttons, two round buttons (drawn in code, owner OK 2026-12-01; generic, no names or logos)",
+ "media": "console-wswanc",
+ "size_mm": [
+  140.0,
+  76.0
+ ],
+ "px_per_mm": 4,
+ "colour": "#3a4080",
+ "style": "moulded",
+ "shape": "rect",
+ "mode": "rect",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.9,
+  "dark": 0.7,
+  "darker": 0.45,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.5,
+  "bevel_dark": 0.75
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 14
+  },
+  "tr": {
+   "type": "round",
+   "r": 14
+  },
+  "bl": {
+   "type": "round",
+   "r": 20
+  },
+  "br": {
+   "type": "round",
+   "r": 20
+  }
+ },
+ "side_steps": [],
+ "grips": [],
+ "panels": [],
+ "recess": {
+  "rect": [],
+  "r": 1,
+  "depth": 0.375
+ },
+ "label": {
+  "rect": [
+   46.0,
+   14.0,
+   48.0,
+   38.0
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    40.0,
+    9.0,
+    60.0,
+    50.0
+   ],
+   "r": 5,
+   "colour": "#111114",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    46.0,
+    14.0,
+    48.0,
+    38.0
+   ],
+   "r": 0.6,
+   "colour": "#6b6b70",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    17.0,
+    22.0,
+    7.0,
+    7.0
+   ],
+   "r": 3.5,
+   "colour": "#c9cce8",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    17.0,
+    38.0,
+    7.0,
+    7.0
+   ],
+   "r": 3.5,
+   "colour": "#c9cce8",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    9.0,
+    30.0,
+    7.0,
+    7.0
+   ],
+   "r": 3.5,
+   "colour": "#c9cce8",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    25.0,
+    30.0,
+    7.0,
+    7.0
+   ],
+   "r": 3.5,
+   "colour": "#c9cce8",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    116.0,
+    26.0,
+    11.0,
+    11.0
+   ],
+   "r": 5.5,
+   "colour": "#c9cce8",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    106.0,
+    38.0,
+    11.0,
+    11.0
+   ],
+   "r": 5.5,
+   "colour": "#c9cce8",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    110.0,
+    58.0,
+    12.0,
+    3.6
+   ],
+   "r": 1.8,
+   "colour": "#2e3366",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    108.0,
+    12.0,
+    2.0,
+    2.0
+   ],
+   "r": 1.0,
+   "colour": "#3ccf5a",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    40.0,
+    64.0,
+    60.0,
+    1.2
+   ],
+   "r": 0.6,
+   "colour": "#9aa4f0",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 70.0,
+   "y": 69.6,
+   "size": 3.0,
+   "colour": "#e4e6f6",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ]
+}

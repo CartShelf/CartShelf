@@ -1,0 +1,243 @@
+{
+ "name": "Saturn-style console: a wide dark body, a round lid, a ridged panel, two oval buttons (drawn in code, owner's pick A 2026-12-01; generic, no names or logos)",
+ "media": "console-saturn",
+ "size_mm": [
+  300.0,
+  190.0
+ ],
+ "px_per_mm": 2,
+ "colour": "#24242a",
+ "style": "moulded",
+ "shape": "rect",
+ "mode": "rect",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.9,
+  "dark": 0.7,
+  "darker": 0.45,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.5,
+  "bevel_dark": 0.75
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 14
+  },
+  "tr": {
+   "type": "round",
+   "r": 14
+  },
+  "bl": {
+   "type": "round",
+   "r": 14
+  },
+  "br": {
+   "type": "round",
+   "r": 14
+  }
+ },
+ "side_steps": [],
+ "grips": [],
+ "panels": [],
+ "recess": {
+  "rect": [],
+  "r": 1,
+  "depth": 0.375
+ },
+ "label": {
+  "rect": [
+   160.0,
+   24.0,
+   116.0,
+   116.0
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    150.0,
+    14.0,
+    136.0,
+    136.0
+   ],
+   "r": 68,
+   "colour": "#2e2e35",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    160.0,
+    24.0,
+    116.0,
+    116.0
+   ],
+   "r": 58,
+   "colour": "#1c1c21",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    208.0,
+    72.0,
+    20.0,
+    20.0
+   ],
+   "r": 10,
+   "colour": "#2e2e35",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    16.0,
+    20.0,
+    118.0,
+    66.0
+   ],
+   "r": 6,
+   "colour": "#1c1c21",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    24.0,
+    104.0,
+    46.0,
+    18.0
+   ],
+   "r": 9,
+   "colour": "#3c3c44",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    82.0,
+    104.0,
+    46.0,
+    18.0
+   ],
+   "r": 9,
+   "colour": "#3c3c44",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    16.0,
+    160.0,
+    268.0,
+    16.0
+   ],
+   "r": 3,
+   "colour": "#1c1c21",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    40.0,
+    164.0,
+    30.0,
+    8.0
+   ],
+   "r": 2,
+   "colour": "#0c0c0e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    84.0,
+    164.0,
+    30.0,
+    8.0
+   ],
+   "r": 2,
+   "colour": "#0c0c0e",
+   "depth": 0
+  },
+  {
+   "type": "window",
+   "rect": [
+    262.0,
+    166.0,
+    5.0,
+    5.0
+   ],
+   "r": 2.5,
+   "colour": "#3ccf5a",
+   "depth": 0
+  },
+  {
+   "type": "line",
+   "x0": 24.0,
+   "y0": 30.0,
+   "x1": 126.0,
+   "y1": 30.0,
+   "width": 1.6
+  },
+  {
+   "type": "line",
+   "x0": 24.0,
+   "y0": 39.0,
+   "x1": 126.0,
+   "y1": 39.0,
+   "width": 1.6
+  },
+  {
+   "type": "line",
+   "x0": 24.0,
+   "y0": 48.0,
+   "x1": 126.0,
+   "y1": 48.0,
+   "width": 1.6
+  },
+  {
+   "type": "line",
+   "x0": 24.0,
+   "y0": 57.0,
+   "x1": 126.0,
+   "y1": 57.0,
+   "width": 1.6
+  },
+  {
+   "type": "line",
+   "x0": 24.0,
+   "y0": 66.0,
+   "x1": 126.0,
+   "y1": 66.0,
+   "width": 1.6
+  },
+  {
+   "type": "line",
+   "x0": 24.0,
+   "y0": 75.0,
+   "x1": 126.0,
+   "y1": 75.0,
+   "width": 1.6
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 75.0,
+   "y": 140.0,
+   "size": 7.0,
+   "colour": "#d8d8de",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ]
+}

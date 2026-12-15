@@ -1,0 +1,98 @@
+{
+ "name": "Virtual Boy-style cart (drawn in code, owner's pick A 2026-12-01: tall, a rounded top with a red band across it, the label in the middle, a narrower foot; generic, no names or logos)",
+ "media": "vb",
+ "size_mm": [
+  50.0,
+  72.0
+ ],
+ "px_per_mm": 6,
+ "colour": "#2a2a2f",
+ "style": "moulded",
+ "shape": "rect",
+ "mode": "rect",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.9,
+  "dark": 0.7,
+  "darker": 0.45,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.5,
+  "bevel_dark": 0.75
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 8.0
+  },
+  "tr": {
+   "type": "round",
+   "r": 8.0
+  },
+  "bl": {
+   "type": "round",
+   "r": 1.2
+  },
+  "br": {
+   "type": "round",
+   "r": 1.2
+  }
+ },
+ "side_steps": [
+  {
+   "y": 64.0,
+   "inset": 2.4,
+   "r": 0.6
+  }
+ ],
+ "grips": [],
+ "panels": [],
+ "recess": {
+  "rect": [
+   4.0,
+   14.0,
+   42.0,
+   37.4
+  ],
+  "r": 0.8,
+  "depth": 0.35
+ },
+ "label": {
+  "rect": [
+   4.6,
+   14.6,
+   40.8,
+   36.0
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    4.0,
+    5.0,
+    42.0,
+    5.0
+   ],
+   "r": 2.5,
+   "colour": "#c8202a",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "colour": "#6a6a72",
+   "font": "plain",
+   "bold": true,
+   "italic": true,
+   "x": 25.0,
+   "y": 59.0,
+   "size": 2.6
+  }
+ ]
+}

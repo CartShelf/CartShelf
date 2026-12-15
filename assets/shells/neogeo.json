@@ -1,0 +1,133 @@
+{
+ "name": "Neo Geo cart (drawn in code, owner's pick A 2026-11-30: home-style, label panel with grip ridges both sides; generic, no names or logos)",
+ "media": "neogeo",
+ "size_mm": [
+  186.0,
+  128.0
+ ],
+ "px_per_mm": 3,
+ "colour": "#18181b",
+ "style": "moulded",
+ "shape": "rect",
+ "mode": "rect",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.9,
+  "dark": 0.7,
+  "darker": 0.45,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.5,
+  "bevel_dark": 0.75
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 3.0
+  },
+  "tr": {
+   "type": "round",
+   "r": 3.0
+  },
+  "bl": {
+   "type": "round",
+   "r": 3.0
+  },
+  "br": {
+   "type": "round",
+   "r": 3.0
+  }
+ },
+ "side_steps": [],
+ "grips": [
+  {
+   "x0": 5.0,
+   "x1": 25.0,
+   "width": 0.8,
+   "lip": 0.5,
+   "ys": [
+    12.0,
+    20.5,
+    29.0,
+    37.5,
+    46.0,
+    54.5,
+    63.0,
+    71.5,
+    80.0,
+    88.5,
+    97.0,
+    105.5
+   ]
+  },
+  {
+   "x0": 161.0,
+   "x1": 181.0,
+   "width": 0.8,
+   "lip": 0.5,
+   "ys": [
+    12.0,
+    20.5,
+    29.0,
+    37.5,
+    46.0,
+    54.5,
+    63.0,
+    71.5,
+    80.0,
+    88.5,
+    97.0,
+    105.5
+   ]
+  }
+ ],
+ "panels": [],
+ "recess": {
+  "rect": [
+   32.0,
+   8.0,
+   122.0,
+   96.0
+  ],
+  "r": 2.0,
+  "depth": 0.5
+ },
+ "label": {
+  "rect": [
+   34.0,
+   10.0,
+   118.0,
+   92.0
+  ]
+ },
+ "marks": [
+  {
+   "type": "window",
+   "rect": [
+    32.0,
+    109.4,
+    122.0,
+    1.2
+   ],
+   "r": 0.6,
+   "colour": "#b8964a",
+   "depth": 0
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "font": "plain",
+   "bold": true,
+   "italic": true,
+   "x": 93.0,
+   "y": 119.0,
+   "size": 4.6,
+   "colour": "#b8964a"
+  }
+ ]
+}

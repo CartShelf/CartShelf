@@ -276,15 +276,22 @@ def brackets(pic, dy: int = 0):
 # -- the board (pieces static, placed per frame) ----------------------------------------------------------------------------
 
 def _grain_wrap(surf, rng, colour, n, lo, hi):
-    """Grain streaks that wrap around: the strip repeats without a seam."""
+    """Grain streaks that wrap around: the strip repeats without a seam. Each streak is drawn where it starts and, when it runs past
+    the right edge, again one strip to the left (its wrapped end). The copy one strip to the right lands only for a streak starting
+    within a line's width of the left edge, so it is drawn only then (SP v5, 2026-12-03: the first frame spent 540 ms here,
+    3 draw.line calls a streak; now about 1.3 at 640 px). The same rng calls in the same order and the same lines that land, in the same
+    order: the same pixels (tests/test_wall_scene.GrainTests compares them with the three-copy way)."""
     w, h = surf.get_size()
     lay = _a(w, h)
+    lw = max(1, P(1))
     for _ in range(n):
         x, y, ln = rng.randrange(0, w), rng.randrange(h), P(rng.randint(lo, hi))
         c = _shade(colour, rng.uniform(.62, .86) if rng.random() < .65 else rng.uniform(1.1, 1.28))
         a, dy = rng.randint(30, 80), rng.randint(-1, 1)
         for ox in (0, w, -w):
-            pygame.draw.line(lay, (*c, a), (x + ox, y), (x + ox + ln, y + dy), max(1, P(1)))
+            if ox > 0 and x >= lw or ox < 0 and x + ln + lw <= w:      # wholly off the strip (a line's width to spare): nothing
+                continue
+            pygame.draw.line(lay, (*c, a), (x + ox, y), (x + ox + ln, y + dy), lw)
     surf.blit(lay, (0, 0))
 
 
@@ -561,10 +568,18 @@ def _stationary(r, app, shelf, order, zoom, real, focused) -> None:
             st["x"] = hi - ww / 2
 
 
+def motion_of(r) -> str:
+    """The real shelf as drawn now: "sliding" acts as "stationary" while CartShelf's one Animations setting is Off (owner
+    2026-12-02: "one global setting to turn them all off"); else the theme's own choice."""
+    got = r.theme.real_shelf()
+    cfg = getattr(r, "cfg", None)
+    return "stationary" if got == "sliding" and cfg is not None and getattr(cfg, "animations", True) is False else got
+
+
 def games(r, c, app, shelf, order, middle, zoom, real, floor, focused=None) -> None:
     """The board under the games (sliding: it moves with app.cam), then each game's shadow."""
     from . import shells
-    still = r.theme.real_shelf() == "stationary"
+    still = motion_of(r) == "stationary"
     draw_board(c, r.background(shelf), r.theme.wood(), None if still else _places(r, shelf, zoom, real), middle, app.cam, still)
     if still:
         _stationary(r, app, shelf, order, zoom, real, focused)
@@ -591,7 +606,7 @@ def carousel(r, c, n, cam, middle, step, get, items, key=None) -> list:
     from .ui import NEIGHBOUR
     from .scale import pxf
     W = c.get_width()
-    if r.theme.real_shelf() == "stationary":
+    if motion_of(r) == "stationary":
         board(c, r.background(None), r.theme.wood(), P(END), W - P(END), 0)
         items = [q for q in items if q[1] - q[2].get_width() / 2 >= P(END + 6) and q[1] + q[2].get_width() / 2 <= W - P(END + 6)]
     else:

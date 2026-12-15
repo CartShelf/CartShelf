@@ -1,16 +1,16 @@
 """The console wakes up (owner's #12, 2026-11-23; every build, lighter on the SP): A on the Systems page. A console with a screen glows cream
-with "RetroShelf" on it, a power light lights up, one with neither (and own photos, folders, All Games ...) brightens a little. 160 ms,
+with "CartShelf" on it, a power light lights up, one with neither (and own photos, folders, All Games ...) brightens a little. 160 ms,
 then the shelf with its falling carts. PC / phone: screens also dive in (110-320 ms) and fade into the shelf (240-340 ms); a device whose
 first zoomed frame takes over 25 ms gets the shelf at once. Any press or click: the shelf, at once. Calm: the glow alone. Off: as before.
 Which builds have it: motion.MOVES, "wake".
 
-The glow is one picture per console and size: the screen's own outline (the same colour round its middle, in RetroShelf's drawn console) with
+The glow is one picture per console and size: the screen's own outline (the same colour round its middle, in CartShelf's drawn console) with
 a soft edge, and a light round it that is gone before the shell's rim.
 """
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from .record import record   # (not dataclasses: no exec() at import, 4b)
 
 import pygame
 
@@ -24,7 +24,7 @@ SLOW = 0.025
 CREAM, WORD = (236, 240, 216), (106, 95, 174)
 BRIGHT = 44
 GREEN, RED, BLUE = (80, 255, 120), (255, 84, 72), (120, 190, 255)
-# RetroShelf's drawn consoles (assets/console_shells): screens (x, y, width, height), lights (x, y of the middle, width), in parts of the picture
+# CartShelf's drawn consoles (assets/console_shells): screens (x, y, width, height), lights (x, y of the middle, width), in parts of the picture
 SCREENS = {
     "gb": ((0.2331, 0.1209, 0.5027, 0.2960),), "gbc": ((0.2179, 0.0827, 0.5641, 0.3008),), "gba": ((0.2907, 0.1940, 0.4274, 0.5063),),
     "gamegear": ((0.3333, 0.1947, 0.3333, 0.4690),), "psp": ((0.2235, 0.1216, 0.5529, 0.7432),),
@@ -44,7 +44,7 @@ COVERS = ("menu", "entry", "wizard", "page", "studio", "search", "scanning", "sw
 _glows: dict = {}
 
 
-@dataclass
+@record
 class Waking(motion.Timed):
     sid: str = ""                      # the shelf
     look: str = ""                     # the drawn console's id, "" = just brighter
@@ -184,9 +184,9 @@ def picture(base, console, look: str) -> tuple:
         from .art import text
         r = rects[0]
         size = max(6, round(r.h * 0.16))
-        t = text(size, "RetroShelf", WORD)
+        t = text(size, "CartShelf", WORD)
         if t.get_width() > r.w * 0.6:
-            t = text(max(6, int(size * r.w * 0.6 / t.get_width())), "RetroShelf", WORD)
+            t = text(max(6, int(size * r.w * 0.6 / t.get_width())), "CartShelf", WORD)
         out.blit(t, t.get_rect(center=r.center))
     return out, (rects[0] if rects else None)
 

@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 import zlib
-from dataclasses import dataclass, field
+from .record import record   # (not dataclasses: no exec() at import, 4b)
 from pathlib import Path
 
 from .library import rom_stem
@@ -119,82 +119,9 @@ class StopScraping(ScrapeError):
     """Bad sign-in, daily limit, or the service is closed: stop the run."""
 
 
-# -- accounts -----------------------------------------------------------------
+# -- accounts: cartshelf/accounts.py (R1: loading the log-ins at start no longer imports the network code below) --
 
-@dataclass
-class Accounts:
-    ss_user: str = ""
-    ss_password: str = ""
-    ss_devid: str = ""
-    ss_devpassword: str = ""
-    tgdb_key: str = ""
-    path: Path | None = field(default=None, repr=False)
-
-    FIELDS = ("ss_user", "ss_password", "ss_devid", "ss_devpassword", "tgdb_key")
-
-    @classmethod
-    def load(cls, path: Path) -> "Accounts":
-        acc = cls(path=path)
-        from . import safe_fs
-        try:
-            raw = safe_fs.read_json(path, keeps=True)
-        except FileNotFoundError:
-            return acc
-        except (OSError, ValueError) as exc:
-            log.error("accounts.json unreadable: %s", exc)
-            return acc
-        for key in cls.FIELDS:
-            if isinstance(raw.get(key), str):
-                setattr(acc, key, raw[key])
-        return acc
-
-    def save(self, new: bool = False) -> bool:
-        """False = not saved (the person is told). `new`: a damaged file gives way to a new one (App.sign_out)."""
-        if self.path is None:
-            return True
-        # keep what else is in the file (RetroAchievements' ra_user / ra_key, ra_progress.py, 2026-11-22):
-        # only the scraper's own fields are written over
-        from . import safe_fs
-        try:
-            try:
-                data = {} if new else safe_fs.read_json(self.path)
-            except (FileNotFoundError, ValueError):
-                data = {}
-            if new:
-                safe_fs.forget(self.path)
-            if not isinstance(data, dict):
-                data = {}
-            data.update({k: getattr(self, k) for k in self.FIELDS})
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-            try:
-                os.chmod(tmp, 0o600)
-            except OSError:
-                pass
-            safe_fs.replace(tmp, self.path)   # retried: Windows may hold the file a moment
-            safe_fs.save_worked(self.path)
-            return True
-        except OSError as exc:         # one that can't be read isn't written over (RetroAchievements' log-in is in it too)
-            log.error("accounts.json not saved: %s", exc)
-            safe_fs.save_failed(self.path)
-            try:
-                self.path.with_suffix(".tmp").unlink(missing_ok=True)      # log-ins under another name: never left behind
-            except OSError:
-                pass
-            return False
-
-    def clear(self) -> None:
-        for key in self.FIELDS:
-            setattr(self, key, "")
-
-    @property
-    def ss_ready(self) -> bool:
-        return bool(self.ss_devid and self.ss_devpassword)
-
-    @property
-    def tgdb_ready(self) -> bool:
-        return bool(self.tgdb_key)
+from .accounts import Accounts  # noqa: E402,F401  (scraper.Accounts, as before)
 
 
 # -- http ---------------------------------------------------------------------
@@ -221,7 +148,7 @@ def http_get(url: str, timeout: float = 25) -> tuple:
 
 # -- rom identity -------------------------------------------------------------
 
-@dataclass
+@record
 class RomInfo:
     name: str
     size: int
@@ -486,7 +413,7 @@ def save_label(labels_dir: Path, game, data: bytes, kind: str = "label") -> Path
 
 # -- a whole run --------------------------------------------------------------
 
-@dataclass
+@record
 class Progress:
     total: int = 0
     done: int = 0

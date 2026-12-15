@@ -33,7 +33,7 @@ import json
 import logging
 import os
 import time
-from dataclasses import asdict, dataclass
+from .record import asdict, record   # (not dataclasses: no exec() at import, 4b)
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -65,7 +65,7 @@ def a_size(v) -> float:
     return round(max(SMALLEST, min(LARGEST, round(max(0, min(9, v)) / SIZE_STEP) * SIZE_STEP)), 1)
 
 
-@dataclass
+@record
 class Placement:
     sticker: str
     x: int

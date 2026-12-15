@@ -11,7 +11,7 @@ App.splash draws the start-up picture once; App._boot_step redraws it plus this 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from .record import record   # (not dataclasses: no exec() at import, 4b)
 
 import pygame
 
@@ -24,7 +24,7 @@ GREY = (170, 170, 180)
 BAR_W, BAR_H = 280, 8
 FADED = 60                  # alpha of a case that hasn't lit up yet
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class Place:
     """Where CartShelf's own start-up picture has its logo (its size, its corner), its name and its progress (tops, canvas pixels)."""
     zoom: float

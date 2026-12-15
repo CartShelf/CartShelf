@@ -28,7 +28,7 @@ import pygame
 log = logging.getLogger(__name__)
 
 PALETTE = [
-    ("default", "Default"), ("original", "Original"), ("label", "From label art"),
+    ("default", "Default"), ("original", "Original"), ("label", "Match label"),        # (was "From label art": owner 2026-12-02, as the Whole shelf row's "Match labels")
     ("#8e8e94", "Grey"), ("#2a2a30", "Black"), ("#e9e6df", "White"),
     ("#6a48b8", "Atomic purple"), ("#c8352e", "Red"), ("#e0782c", "Orange"),
     ("#e8c21c", "Yellow"), ("#3c9a4c", "Green"), ("#1fa0a6", "Teal"),

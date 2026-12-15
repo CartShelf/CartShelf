@@ -5,7 +5,7 @@ opens Syncthing's folder (device ids, keys, log-in) and talks to nothing.
 Knulli (looked up on the SP, 2026-11-23, read only): `knulli-services enable / disable NAME` edit system.services in knulli.conf (what starts
 with the device), `start / stop NAME` act at once; the service has no "status", so pidof is asked. As shipped its web page listens on every
 address (port 8384) without a log-in, which is what the question page says.
-system.services also holds ssh and other services: whatever was in it before stays in it (put back if a command dropped something).
+system.services also holds ssh and any other service: whatever was in it before stays in it (put back if a command dropped something).
 """
 from __future__ import annotations
 

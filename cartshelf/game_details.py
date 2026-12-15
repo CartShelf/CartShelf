@@ -12,7 +12,6 @@ from __future__ import annotations
 import logging
 import os
 import re
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from . import library
@@ -36,6 +35,7 @@ def _norm(path) -> str:
 
 
 def _root_of(file: Path, lenient: bool):
+    import xml.etree.ElementTree as ET   # here, not at the top: a start loads this module, only a game's details read XML (lean imports, 2026-12-05)
     try:
         if not file.is_file() or library.cloud_only(file) or file.stat().st_size > MAX_BYTES:
             return None

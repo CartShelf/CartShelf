@@ -16,7 +16,7 @@ import math
 
 import pygame
 
-from . import bin_drop, jump_tab, pointer, scale, seal_stamp, slot_door, sort_shuffle, star_sticker, time_chip
+from . import bin_drop, jump_tab, pointer, rest, scale, seal_stamp, slot_door, sort_shuffle, star_sticker, time_chip
 from .art import ellipsize, font, text
 from .scale import px as P, pxf
 
@@ -293,7 +293,7 @@ def _real_shelf(r, c, app, drawn, n, cam, sel, big_h, w, back, dy, home) -> list
     Stationary: both ends in view, only whole carts between them (the chosen one always). Returns the carts to draw."""
     from . import shells, wall_scene
     wood = r.theme.wood()
-    if r.theme.real_shelf() == "stationary":
+    if wall_scene.motion_of(r) == "stationary":
         lo, hi = P(wall_scene.END) + P(6), w - P(wall_scene.END) - P(6)
         drawn = [t for t in drawn if t[4] == sel or (t[1] - t[2].get_width() / 2 >= lo and t[1] + t[2].get_width() / 2 <= hi)]
         wall_scene.board(c, back, wood, P(wall_scene.END), w - P(wall_scene.END), 0, dy=dy)
@@ -385,7 +385,7 @@ def draw(r, c: pygame.Surface, app) -> None:
             x = row[i] if home else w / 2 + d * (half + pxf(GAP) + surf.get_width() / 2)      # right beside the big one, by its own width
             if x + surf.get_width() / 2 < 0 or x - surf.get_width() / 2 > w:
                 continue
-            lift = pxf(16) * (1 - near) + (math.sin(app.t * 2.4) * pxf(2) * (1 - near) if i == sel else 0)
+            lift = pxf(16) * (1 - near) + (math.sin(rest.bob_t(app) * 2.4) * pxf(2) * (1 - near) if i == sel else 0)
             drawn.append((abs(d), x, surf, lift, i))
         drawn.sort(key=lambda t: -t[0])
         if not home and sort_shuffle.wanted(app):

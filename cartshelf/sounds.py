@@ -15,9 +15,13 @@ sound device, and opened again afterwards (suspend / resume).
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import math
+import struct
 from array import array
+from pathlib import Path
 
 import pygame
 
@@ -89,12 +93,75 @@ def _designs(rate: int) -> dict:
     }
 
 
+# The made sounds kept on the card (owner 2026-12-03: "Sounds and theme" took 1.3-1.4 s of every start after a game on the SP, and
+# making them is pure Python maths on a thread that competes with the start-up): <CACHE>/sounds-<key>.bin, the key from this file's
+# own text, the mixer's format and VOLUME, so any change to the sounds makes them again. App sets CACHE; None = nothing kept.
+CACHE = [None]
+_MAGIC = b"CSSND1"
+
+
+def _cache_file(fmt):
+    folder = CACHE[0]
+    if folder is None or fmt is None:
+        return None
+    try:
+        src = Path(__file__).read_bytes()
+    except OSError:
+        return None
+    key = hashlib.sha256(src + repr((tuple(fmt), VOLUME)).encode("utf-8")).hexdigest()[:16]
+    return Path(folder) / f"sounds-{key}.bin"
+
+
+def load(fmt) -> dict | None:
+    """{name: raw bytes} kept by an earlier start for this format, or None."""
+    path = _cache_file(fmt)
+    if path is None:
+        return None
+    try:
+        data = path.read_bytes()
+        if not data.startswith(_MAGIC):
+            return None
+        n = struct.unpack("<I", data[len(_MAGIC):len(_MAGIC) + 4])[0]
+        at = len(_MAGIC) + 4
+        index = json.loads(data[at:at + n].decode("utf-8"))
+        at += n
+        raw = {}
+        for name, size in index:
+            raw[name] = data[at:at + size]
+            at += size
+        if at != len(data) or set(raw) != set(_designs(8)):     # (names only: _designs at 8 Hz is a handful of samples)
+            return None
+        return raw
+    except (OSError, ValueError, struct.error, TypeError):
+        return None
+
+
+def save(fmt, raw: dict) -> None:
+    """Keep the made sounds for the next start (whole or not at all); older kept sounds go."""
+    path = _cache_file(fmt)
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(exist_ok=True)              # (only cache/ in the data folder: one that is gone is never made again)
+        index = json.dumps([[name, len(b)] for name, b in raw.items()]).encode("utf-8")
+        tmp = path.with_name(path.name + ".part")
+        tmp.write_bytes(_MAGIC + struct.pack("<I", len(index)) + index + b"".join(raw.values()))
+        from . import safe_fs
+        safe_fs.replace(tmp, path)                  # (retried while Windows holds it a moment)
+        for old in path.parent.glob("sounds-*.bin"):
+            if old != path:
+                old.unlink(missing_ok=True)
+    except OSError as exc:
+        log.warning("sounds not kept: %s", exc)
+
+
 class Sounds:
     def __init__(self, mode: str = "menus"):
         self.mode = mode
         self._sounds: dict = {}
         self._raw: dict = {}      # name -> bytes, kept to rebuild after suspend / resume
         self._maker = None
+        self._unsaved = None      # the format of sounds made but not kept on the card yet (_keep_made)
         self._format = None
         self.ok = False
         if mode != "off":
@@ -112,6 +179,10 @@ class Sounds:
             self.ok = False
             return
         if not self._raw and self._maker is None:
+            kept = load(self._format)
+            if kept is not None:          # made at an earlier start: no maths at all
+                self._raw = kept
+                return
             # making them is pure Python maths (~15 ms on a PC, far more on the RG SP):
             # done in the background so start-up isn't slower; silent until ready
             import threading
@@ -130,6 +201,15 @@ class Sounds:
                 pcm = both
             raw[name] = pcm.tobytes()
         self._raw = raw   # one assignment: play() sees all or nothing
+        self._unsaved = fmt   # kept by the main thread at the next sound (_keep_made), never from this thread
+
+    def _keep_made(self) -> None:
+        """The sounds just made, kept on the card for the next start: on the main thread (from _sound), once after they were made.
+        Never from the maker thread: its write could land while the data folder is being removed (a test's temp folder: "The
+        directory is not empty", test_welcome 2026-12-03)."""
+        if self._unsaved is not None and self._raw:
+            fmt, self._unsaved = self._unsaved, None
+            save(fmt, self._raw)
 
     def set_mode(self, mode: str) -> None:
         self.mode = mode
@@ -155,6 +235,7 @@ class Sounds:
             self._sound(name)
 
     def _sound(self, name: str) -> None:
+        self._keep_made()
         snd = self._sounds.get(name)
         if snd is None:
             data = self._raw.get(name)

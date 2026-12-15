@@ -12,7 +12,7 @@ PC_ART_HELP = "Labels and box art for your games, and Steam trailers."
 
 def load_accounts(cfg):
     """The log-ins of the picture sites. Config.secrets_dir (Android: the app's private folder, owner 2026-11-23); data_dir everywhere else."""
-    from .scraper import Accounts
+    from .accounts import Accounts          # (not scraper: that would load the network code at every start, R1)
     return Accounts.load(Path(getattr(cfg, "secrets_dir", None) or cfg.data_dir) / "accounts.json")
 
 

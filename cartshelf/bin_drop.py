@@ -7,7 +7,7 @@ The last game of a shelf: the bin alone, over the Systems page. Any press: every
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from .record import record   # (not dataclasses: no exec() at import, 4b)
 
 import pygame
 
@@ -25,7 +25,7 @@ COVERS = ("menu", "entry", "wizard", "page", "studio", "search", "scanning", "sw
 _cache: dict = {}
 
 
-@dataclass
+@record
 class Drop(motion.Timed):
     level: str = "full"
     lite: bool = False

@@ -38,7 +38,7 @@ from collections import OrderedDict
 
 import pygame
 
-from . import anim, bin_drop, jump_tab, pointer, scale, slot_door, sort_shuffle, star_sticker, studio_move
+from . import anim, bin_drop, jump_tab, pointer, rest, scale, slot_door, sort_shuffle, star_sticker, studio_move
 from .scale import px as P, pxf
 from .anim import (bounce, clamp, damped_shake, ease_in_cubic, ease_in_out, ease_out_back,
                    ease_out_cubic, span)
@@ -327,6 +327,8 @@ def draw_media(r, c, app, shelf, off) -> dict:
     from .config import zoom_factor
     zoom = zoom_factor(app.cfg.games_zoom)   # Games size (X on the shelf, 2026-11-21)
     real = getattr(shelf, "real", False)     # mixed shapes at real-life sizes (owner, 2026-11-23)
+    if real or getattr(shelf, "shaped", False):
+        app.renderer.art.mixed = True        # one heavy cart job a frame there, outlines meanwhile (art._placeholder; 2026-12-02)
     widest = max(media_size(m, box_height(m, zoom, real))[0] for m in shelf.medias)
     s2 = widest * NEIGHBOUR + P(14)
     s1 = widest * 0.5 + widest * NEIGHBOUR * 0.5 + P(22)
@@ -371,7 +373,7 @@ def draw_media(r, c, app, shelf, off) -> dict:
                     x_rest = cx + math.copysign(s1 * min(abs(dt_), 1) + s2 * max(abs(dt_) - 1, 0), dt_)
                 st["angle"] = -math.degrees((x - x_rest) / max(1.0, st["h"] / 2)) + app.spins.get(g.key, 0.0)
             elif i == sel and not focus:
-                st["lift"] += math.sin(t * 2.4) * pxf(2.0) * (1 - near)
+                st["lift"] += math.sin(rest.bob_t(app) * 2.4) * pxf(2.0) * (1 - near)    # (still while resting: rest.py)
             if ent:
                 p = clamp((t - ent.start - anim.ENTER_STAGGER * min(abs(i - ent.data.get("sel", sel)), 8))
                           / anim.ENTER)
@@ -440,6 +442,9 @@ def draw_media(r, c, app, shelf, off) -> dict:
                     kind in ("cart", "box")
                     or (kind == "disc" and abs(st["angle"]) < 0.5 and st["squash"] > 0.999)):
                 _label_video(r, c, g, st, FLOOR, player, kind)
+    if move is None and focused is None and getattr(app, "port_store", None) is not None or shelf is getattr(app, "store_shelf", None):
+        from . import port_store_ui          # UPDATE / INSTALL / DOWNLOADING marks (private port store, 2026-12-14)
+        port_store_ui.badges(r, c, app, shelf, order, FLOOR)
     if "sparkle" in extras:
         st, p = extras["sparkle"]
         top = FLOOR - st["h"] - st["lift"]
@@ -447,7 +452,7 @@ def draw_media(r, c, app, shelf, off) -> dict:
     return extras
 
 
-# Ports cartridges made by the older port cart maker: a 600x900 shell with the cover window at
+# Ports cartridges made by ../steamgrid/make_carts.py: a 600x900 shell with the cover window at
 # (62, 84, 476, 700). The video plays as a band across the window's middle (cover above and below).
 PORT_WINDOW = (62 / 600, 84 / 900, 476 / 600, 700 / 900)
 

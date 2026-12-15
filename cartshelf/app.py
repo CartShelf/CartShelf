@@ -7,11 +7,11 @@ import subprocess
 from pathlib import Path
 import threading
 import time
-from dataclasses import dataclass, field
+from .record import field, record   # (not dataclasses: no exec() at import, 4b)
 
 import pygame
 
-from . import add_system, anim, art, awake, bin_drop, desk, empty_shelf, jump_tab, lamp, launcher, library_cache, menus, motion, safe_fs, seal_stamp, sort_shuffle, sorting, star_sticker, studio_move, time_chip, video, wake, wall_scene
+from . import add_system, anim, art, rest, rest, awake, bin_drop, desk, empty_shelf, frame_times, jump_tab, lamp, launcher, library_cache, menus, motion, redraw, safe_fs, seal_stamp, sort_shuffle, sorting, star_sticker, studio_move, time_chip, video, wake, wall_scene
 from .anim import Effects
 from .config import ZOOMS, Config, on_device, save_setting
 from .device import Device
@@ -30,7 +30,7 @@ from .ui import Renderer
 log = logging.getLogger(__name__)
 
 
-@dataclass
+@record
 class Shelf:
     id: str
     title: str
@@ -121,6 +121,10 @@ class ScanProgress:
 # presses of a pad (not its releases): see App.pad_quiet
 PAD_PRESSES = (pygame.JOYBUTTONDOWN, pygame.JOYHATMOTION, pygame.JOYAXISMOTION, getattr(pygame, "CONTROLLERBUTTONDOWN", -1),
                getattr(pygame, "CONTROLLERAXISMOTION", -1))
+# what ends rest mode (rest.py) besides an action: a key / button / hat / mouse / finger going down, a pad plugged in
+# (not a stick's drift, not a window or audio event)
+REST_ENDERS = (pygame.KEYDOWN, pygame.JOYBUTTONDOWN, pygame.JOYHATMOTION, getattr(pygame, "CONTROLLERBUTTONDOWN", -1),
+               pygame.MOUSEBUTTONDOWN, pygame.MOUSEWHEEL, getattr(pygame, "FINGERDOWN", -1), pygame.JOYDEVICEADDED)
 
 
 class Wizard:
@@ -143,6 +147,7 @@ class Wizard:
         self.ignore_until = 0.0
         self.deadline = time.monotonic() + self.SKIP_AFTER
         self.guid = None           # PC: the controller it is for (pc/pads.py); the first one pressed, if not given
+        self.held = None           # START down now: (signature, since), until it is let go (wizard_hold.py)
 
 
 # Android (A5): screen size changes, going to / coming back from the background (another app, an emulator)
@@ -167,13 +172,22 @@ def _log_name() -> str:
 
 class App:
     def __init__(self, cfg: Config, headless: bool = False):
+        from . import start_steps
+        self._steps = None if headless else start_steps.Steps()   # cartshelf.log's "start-up steps" line at the first frame
         self.cfg = cfg
         safe_fs.only_for(cfg.data_dir, getattr(cfg, "secrets_dir", None))
+        from . import welcome          # a new handheld: every choice that changes Knulli saved Off first, before anything else writes
+        welcome.first_start(cfg, headless)       # config.json (welcome.py; owner 2026-12-01)
         from . import handoff
         self._after = handoff.after_game(cfg)   # started again by the start loop after a game (handoff.py): its record, else None
+        self._loop_waits = handoff.loop_waits()   # ... the loop waits for the first frame, record or not (handoff.shown)
+        if self._steps is not None and self._after:
+            self._steps.before = handoff.since_end(self._after)   # (python's start and the imports: from the game's end)
         self.exit_code = 0                      # handoff.EXIT: ended to hand a game to the start loop
-        self._prep_at = None                    # after a game: when the art preparation begins (handoff.PREP_AFTER)
+        self._prep_at = None                    # when the art preparation begins (handoff.PREP_AFTER; every start with a screen, P3 A)
         self._held = None                       # after a game: the picture it left, over the shelf until that is drawn (handoff.Hold)
+        self._warm_later = []                   # any start with a screen: the warm-up's other pieces, one per still frame (_warm_tick)
+        self._awards_due = False                # after a handed-over game: RetroAchievements' refresh, once the shelf is still
         video.SCREEN = (cfg.width, cfg.height)   # "behind" video frames at the canvas size (PC: 852 wide)
         if not headless:   # a new install starts with the built-in look (owner's theme, 2026-11-22); headless
             from . import first_run   # runs (tests, previews, the self-test, diagnostics) keep the plain defaults
@@ -190,6 +204,7 @@ class App:
         if not headless and profiles.PROFILES.get(getattr(cfg, "profile", ""), profiles.DESKTOP_DEV).build == "pc":
             from .pc import background
             self.back = background.start(self)
+        self._mark("screen")
         self._open_display()
         if not headless and not (self._after and handoff.show_frame(self, self._after)):   # after a game: the picture it left first
             self.splash()
@@ -197,11 +212,17 @@ class App:
         self.input = Input(self.state.joy_map, pad_defaults=not on_device())
         self._boot_step(self.BOOT["Controllers"], "Sounds and theme")
         from .config import PROJECT_ROOT
+        from . import sounds as sounds_mod
         from .sounds import Sounds
+        sounds_mod.CACHE[0] = None if headless else cfg.data_dir / "cache"   # the made sounds kept on the card (sounds.load / save)
+        from . import bars as bars_mod
+        bars_mod.DISK[0] = None if headless else cfg.data_dir / "cache"   # the bars' grain map kept on the card (bars._grain_load / save)
         self.sounds = Sounds(cfg.sounds if not headless else "off")
+        self._mark("theme")          # (start-up steps: "Sounds and theme" is the sounds' share; owner 2026-12-03, 1.3-1.4 s after a game)
         self.theme = Theme.load(cfg.data_dir / "theme.json", handheld=self._handheld())
         from . import cart_shuffle
         cart_shuffle.ON[0] = cart_shuffle.offered(cfg)
+        self._mark("renderer")
         self.renderer = Renderer(cfg, self.theme)
         art.use_cart_photos(cfg.cart_art != "cartshelf")
         self.library: dict = {}
@@ -233,6 +254,10 @@ class App:
         self.pads = None           # PC: a button set-up per controller (pc/pads.py)
         self.entry: TextEntry | None = None
         self.device = Device(cfg.data_dir, live=on_device())
+        from .ingame import setting as ingame
+        if ingame.here(cfg):
+            ingame.apply(cfg, self.device.conf)      # RetroArch listens for the in-game menu while it is On (knulli.conf)
+            ingame.clear_layer()                     # (a menu layer a killed watcher left on over the screen: off)
         from . import art_download
         downloads = art_download.menus()
         self.accounts = downloads.load_accounts(cfg) if downloads else None      # the picture sites' log-ins; none in the Android app (art_download.py)
@@ -240,6 +265,8 @@ class App:
         self.scanning: ScanProgress | None = None   # START > Rescan games in progress
         self._quiet = None   # the background rescan after starting from the saved library
         self.video = None          # the video snap playing (video.Player), see _update_video
+        self._clip_done = None     # the game whose preview had its minute (CLIP_MAX_S): label art until another is picked
+        self.last_press = time.monotonic()   # the last real press: idle heat (long_idle) and rest mode (rest.py) count from it
         self.ffmpeg_line = None    # PC: the one line asking to get FFmpeg when a video needs it (pc/ffmpeg_line.py)
         self._rest = (None, 0.0)   # (game key, since when) the shelf has rested on that game
         self._signin_result = None
@@ -248,13 +275,18 @@ class App:
         self.t = 0.0               # animation clock (seconds), see anim.py
         self.fx = Effects()
         self.pending = None        # (game, time) to launch once the insert animation ends
-        self.remote_dir = Path("/tmp") if on_device() and (cfg.data_dir / "test-hooks").is_file() else None   # remote launch hook, only for testing: an empty file "test-hooks" in the data folder turns it on
+        self.remote_dir = Path("/tmp") if on_device() else None   # remote launch hook (see below)
         self._remote_checked = -1.0
         # remote test commands (remote_cmd.py, 2026-11-22): device profiles only, never a PC
         from . import remote_cmd
         from .profiles import PROFILES
         device = getattr(PROFILES.get(cfg.profile), "device", False)
         self.remote_cmd = remote_cmd.Channel(self.remote_dir if device else None)
+        frame_times.from_env()      # CARTSHELF_FRAME_TIMES=<file.csv>: every frame's parts from the start (frame_times.py)
+        # a frame that would show the same picture again isn't drawn or pushed (redraw.py; CARTSHELF_REDRAW=all: every frame)
+        self.redraw = redraw.Redraw(enabled=os.environ.get("CARTSHELF_REDRAW", "") != "all")
+        self._redraw_why = ""
+        self._frame_present = False
         self.pad_quiet = 0.0        # PC: pads are ignored until then (a press meant for the game that has just gone)
         self.playing = None         # PC: the emulator game running beside CartShelf (pc/playing.py)
         self.game_running = False   # True while launcher.run has a game on screen
@@ -273,6 +305,7 @@ class App:
         self.program_pics: dict = {}   # PC: what the pictures of the user's programs on the Systems page were made of
         self.search = None         # the search screen, while it's open (search.py)
         self.search_shelf = None   # the "Search" shelf of the last search's matches
+        self.store_shelf = None    # the private port store's "Get more ports" shelf while it is open (port_store_ui)
         self.search_from = None    # (mode, shelf id) to go back to when it closes
         self._warmth_save = None
         self.shelf_label = None    # (shelf id, time) when a shelf was opened: its name fades
@@ -376,12 +409,15 @@ class App:
         if not headless:     # a move to the trash that a crash or power cut stopped is undone first (trash_pages.py)
             from . import trash_pages
             trash_pages.recover(self)
+        self._mark("library")
         self.rescan(initial=True)
         if self._after:                         # back after a handed-over game: where the user was, its play time, the eject
+            self._mark("back where you were")
             try:
                 handoff.pick_up(self, self._after)
             except Exception:  # noqa: BLE001 - the way back must never stop a start
                 log.exception("after the game: not picked up")
+            self._mark("pages")
         for text in notices:
             self.notify(text, 6)
         if build == "pc" and not headless:   # first start: where are your games? (rom_setup.py, 2026-11-22;
@@ -396,7 +432,7 @@ class App:
             else:
                 try:
                     from .pc import demo_games
-                    page = demo_games.ask_again(self)            # (once)
+                    page = demo_games.ask_again(self)            # (the friend build: once)
                     if page is not None:
                         self.menu = page.load()
                 except Exception as exc:  # noqa: BLE001
@@ -404,12 +440,17 @@ class App:
         elif build == "android" and not headless:   # no games: say where we looked and why (owner, 2026-11-23)
             from .android import first_run
             first_run.maybe(self)
+        if welcome.pending(self) and welcome.applies(cfg, headless):   # the handheld's first-launch page, until Continue (welcome.py)
+            self.menu = welcome.page(self).load()
         if build == "android":                    # a game was out when CartShelf was closed: its shelf, its cart
             from .android import exit_show
             exit_show.cold(self)
         self._boot_step(self.BOOT["Your games"], "Pictures")
-        self.renderer.warm_up(self)
+        # the first frame's pieces only, the rest one per still frame (_warm_tick): after a game, and since P1 (manager 2026-12-05) at
+        # every start that shows a screen too (SP cold boots: Pictures 3.9-4.1 s vs 0.6-0.9 s after a game). Headless: everything now
+        self.renderer.warm_up(self, later=self._warm_later if (self._after or not headless) else None)
         self._boot_step(self.BOOT["Pictures"], "Ready")
+        self._mark("logo")           # (start-up steps, measurement only (P2): the logo motion's set-up; ~0 after a game, none is made)
         self.opening = None          # the start-up logo becoming the shelf (logo_shelf.py)
         if not headless and motion.on(cfg, "logo") and not self._after:
             from . import logo_shelf
@@ -418,15 +459,15 @@ class App:
             except Exception as exc:  # noqa: BLE001 - a picture must never stop start-up
                 log.warning("start-up motion not made: %s", exc)
         self._splash_bg = None
+        self._mark("prep")           # (start-up steps, P2: the rest of App's set-up, up to the first frame; the art preparation waits, P3 A)
         if not headless:   # every cart's art, prepared once in the background (art.start_prep)
             from . import scale
             if build == "pc" and scale.ART != scale.OLD and self.renderer.art.cache_dir is not None:
                 from .pc import label_store
                 self.renderer.art.keeper = label_store.Keeper(self.renderer.art.cache_dir, art.base_h(), self.renderer.art.used_files)
-            if self._after:                     # after a game: the shelf first, the preparation a little later
-                self._prep_at = time.monotonic() + handoff.PREP_AFTER
-            else:
-                self.renderer.art.start_prep(self._prep_order())
+            # the shelf first, the preparation a little later: after a game, and since P3 A (manager 2026-12-05) at a cold start too
+            # (at once it was most of the SP cold boot's 1.3 s "prep" step; the labels are fitted on demand meanwhile, as after a game)
+            self._prep_at = time.monotonic() + handoff.PREP_AFTER
         self.perf = Perf(cfg.data_dir / "perf.log" if not headless else None)
         if not headless:
             self.perf.watch()            # names the cause of a stalled frame in perf.log (2026-11-22)
@@ -437,12 +478,21 @@ class App:
         if on_device() and not headless:
             from .osd import LevelWatcher
             self.levels = LevelWatcher(self.device.volume, self.device.live_brightness).start()
+        from . import knulli_saver
+        knulli_saver.at_start(self)      # Knulli's own idle dim off, its sleep kept (knulli_saver.py; owner 2026-12-01)
         # SSH connected / SD card being written, for the bottom line (remote_status.py, 2026-11-22)
         self.remote = None
         if on_device() and not headless:
             from .remote_status import Status
             self.remote = Status().start()
+        if on_device() and not headless:
+            video.sweep()                     # a preview ffmpeg an earlier CartShelf left behind (games first, 2026-12-10)
+        if self.levels is not None:
+            self.levels.on_post = rest.wake       # a volume / brightness card ends a resting wait at once (rest.py)
         self._last_frame = time.perf_counter()
+        self.at_rest = False                  # rest.py: no bob, no video snap, REST_FPS while nothing moves
+        self.foreign_game = None              # rest.py: a game CartShelf didn't start holds the screen (its command line)
+        self._foreign_at = 0.0                # when to look for one next (monotonic)
         # the button setup starts by itself on the device only; a PC uses the keyboard and SDL's
         # standard pad mapping (START > Controllers > Set up controller is still there) (2026-11-22)
         if on_device() and not headless and self.input.joysticks and not self.state.joy_map:
@@ -650,9 +700,16 @@ class App:
     # tools/profile_startup.py: controllers ~0.5 s, pictures ~0.5 s, the rest quick)
     BOOT = {"Controllers": 0.35, "Sounds and theme": 0.42, "Your games": 0.58, "Pictures": 1.0}
 
+    def _mark(self, name: str) -> None:
+        """A start-up step begins (start_steps.py; nothing headless or after the first frame)."""
+        steps = getattr(self, "_steps", None)
+        if steps is not None:
+            steps.mark(name)
+
     def _boot_step(self, fraction: float, label: str) -> None:
         """Redraw the start-up screen with the bar at `fraction` and the step's name (only
-        while the start-up screen is up: headless runs never draw it)."""
+        while the start-up screen is up: headless runs never draw it). The step's start is marked for the log."""
+        self._mark(label)
         bg = getattr(self, "_splash_bg", None)
         if bg is None:
             return
@@ -798,6 +855,8 @@ class App:
         self.perf.skip()
 
     def present(self):
+        if not getattr(self, "_frame_present", False) and getattr(self, "redraw", None) is not None:
+            self.redraw.force("shown outside the frame")    # (diagnostics, the hand-off, a pause ...): the next frame is drawn
         watch = getattr(self, "gpu_watch", None)
         if watch is None:
             self._present()
@@ -857,7 +916,10 @@ class App:
         if getattr(self, "_gpu", None) is not None:   # GPU scaling: where SDL shows it, in window pixels (mouse)
             from . import display_mode
             self._shown = display_mode.gpu_shown(self._gpu, low, lift)
+        frame_times.cut("present_blit")
+        frame_times.look(self.canvas, self)   # the region mode only (`frames regions`): this frame against the last, untimed
         pygame.display.flip()
+        frame_times.cut("flip")
 
     # -- library ------------------------------------------------------------
 
@@ -900,6 +962,7 @@ class App:
         save_setting(self.cfg, "cart_art", value)
         art.use_cart_photos(value != "cartshelf")
         art.set_cart_dirs(self.renderer.cart_dirs())        # (also forgets the blank carts and stand-ins)
+        self.apply_shapes()                                  # ports with a real cart / disc picture change shape (shapes.real_shape)
         self.renderer.art.clear()
         self.renderer._warmed.clear()
         if value != "cartshelf":   # Your own pictures: say what was found, like Console pictures
@@ -959,17 +1022,30 @@ class App:
                 and self.video_mode() != "off"
                 and not (self.studio or self.search or self.entry or self.wizard
                          or self.desk_editor or self.scanning is not None or self.pending
-                         or self.fx.active(self.t))
+                         or self.fx.active(self.t)
+                         or getattr(self, "loading", None))     # a game starting (its loading card): no clip (idle heat)
                 and (self.menu is None or getattr(self.menu, "preview", False))
-                and self.cam == float(self.index) and self.shelf_t >= 1.0)
-        if not calm:
+                and self.cam == float(self.index) and self.shelf_t >= 1.0
+                and not getattr(getattr(self, "saver", None), "active", False))     # no clip under the screensaver
+        if game is None or getattr(self, "_clip_done", None) != game.key:
+            self._clip_done = None             # another game selected: its own minute (owner 2026-12-08)
+        if not calm or getattr(self, "at_rest", False):      # resting (rest.py): its still label stays
             self._rest = (None, 0.0)
+            return None
+        if self._clip_done == game.key:        # this selection's minute is over: its label art until another game is picked
             return None
         if self._rest[0] != game.key:
             self._rest = (game.key, now)
         return game if now - self._rest[1] >= video.REST else None
 
+    CLIP_MAX_S = 60.0   # owner 2026-12-08 (idle heat, SP 1 at ~61 C: ffmpeg's endless loop ~48 % of the CPU): a game's preview
+    #                     plays at most this long after it is selected, then its label art shows until another game is picked;
+    #                     a press on the same game doesn't start it again
+
     def _update_video(self, now: float):
+        v = self.video
+        if v is not None and self.game is not None and v.key == self.game.key and now - getattr(v, "started", now) >= self.CLIP_MAX_S:
+            self._clip_done = v.key
         want = self._video_wanted(now) if self.playing is None else None      # no clips beside a running game
         if want is not None and self.back is not None and self.back.on and not self.back.may_act(now):
             want = None
@@ -991,6 +1067,21 @@ class App:
                 from .pc import clips
                 maker = clips.maker()
             self.video = (own or maker)(want.key, want.video, now, behind=behind)
+
+    def _look_for_foreign(self, now: float) -> None:
+        """Device only, every rest.FOREIGN_EVERY s: a game started outside CartShelf (SSH, a script) is running. Then CartShelf rests
+        at once and its video snap's ffmpeg ends (games first: SP 2 2026-12-10, ffmpeg beside a big port broke its memory margin)."""
+        if now < self._foreign_at or self._headless or not on_device() or not rest.applies(self):
+            return
+        self._foreign_at = now + rest.FOREIGN_EVERY
+        found = rest.foreign_game()
+        if (found is None) != (self.foreign_game is None):
+            log.info("a game outside CartShelf %s%s", "is running: resting, no video snap: " if found else "has ended",
+                     found or "")
+        self.foreign_game = found
+        if found is not None:
+            self.stop_video()
+            video.sweep()                     # (and any of ours that lost its Player)
 
     def stop_video(self):
         if self.video is not None:
@@ -1111,6 +1202,8 @@ class App:
         hidden = set(self.state.hidden)   # games the user hid (item 4): off every shelf, search, Random
         by_key = {g.key: g for games in self.library.values() for g in games if g.key not in hidden}
         shelves = [self.search_shelf] if self.search_shelf else []
+        if self.store_shelf is not None:
+            shelves.insert(0, self.store_shelf)
         if self.build == "pc":
             from .pc import demo_games
         from .sorting import title_key
@@ -1152,7 +1245,7 @@ class App:
         for s in shelves:
             s.allow_real = real_sizes_on(self.cfg)
             s.refresh_shapes()
-            if s.id not in sorting.FIXED and s.program is None:
+            if s.id not in sorting.FIXED and s.program is None and s is not self.store_shelf:
                 s.games = sorting.sort_games(s.games, self.sort_of(s.id),
                                              self.state.recents, self.state.favorites, self.state.plays)
                 from . import filters      # hold R1 (items 5a + 10): what this shelf shows
@@ -1188,10 +1281,14 @@ class App:
 
     # -- actions ------------------------------------------------------------
 
-    def notify(self, text: str, seconds: float = 2.2):
+    def notify(self, text: str, seconds: float = 2.2, whole: bool = False):
+        """`whole`: shown fully open at once, not sliding in: the next frame may be held a while (busy), and a note's first
+        frame is only its coloured bar (the "Shuffling..." note on the SP stayed an empty pill while the blanks were made, 2026-12-02)."""
         log.info("toast: %s", text)
         t = time.monotonic()
         self.toast_in = motion.toast_in(self.cfg, self.toast, self.toast_in, text, t)
+        if whole and self.toast_in is not None:
+            self.toast_in.start = motion.now() - 2 * self.toast_in.seconds      # its opening long over: the next note grows from its width
         self.toast = (text, t + seconds)
 
     def set_index(self, i: int):
@@ -1385,6 +1482,10 @@ class App:
 
     def shelf_action(self, a: str):
         shelf = self.shelf
+        if shelf is not None and shelf is self.store_shelf:     # "Get more ports": A installs, X game files, B leaves
+            from . import port_store_ui
+            port_store_ui.shelf_action(self, a)
+            return
         if not shelf.games and empty_shelf.shows(self, shelf):      # nothing here: the rest needs a game
             empty_shelf.action(self, a)
             return
@@ -1777,6 +1878,10 @@ class App:
             log.warning("remote launch result not written: %s", exc)
 
     def launch(self, game):
+        from . import knulli_check
+        if knulli_check.upgrading():           # Knulli's own update is writing the system card: no game now (2026-12-01)
+            self.notify("Knulli is updating: games wait until it is done", 4)
+            return
         if getattr(game, "demo", False):      # nothing is planned, started, counted or remembered
             from .pc import demo_games
             self.stop_video()
@@ -1872,8 +1977,14 @@ class App:
             self.loading = {"game": game, "start": time.monotonic(), "error": message or None, "wait": not message}
             self.build_shelves()
             return
+        stopped = video.stop_all()           # games first: no preview ffmpeg beside the game, one still starting too (SP 2, 2026-12-10)
+        if stopped:
+            log.info("launch: %d video snap process(es) stopped first", stopped)
         from . import handoff
-        if handoff.mode(self.cfg) == "exit":   # "Close CartShelf while playing" (owner 2026-11-29): the start loop runs it
+        from .ingame import setting as ingame
+        ingame.end_old_games(self.cfg)      # nothing of an old game left drawing beside this one (gift SP 3, 2026-12-14)
+        ingame.prepare(self, game)          # the in-game menu's name line and pre-drawn pieces (SP; owner 2026-12-01)
+        if handoff.mode(self.cfg, game=game) == "exit":   # "Close CartShelf while playing" (owner 2026-11-29; per game 2026-12-01): the start loop runs it
             why = handoff.busy(self)
             if why:
                 log.info("game handoff: CartShelf stays open (%s is running)", why)
@@ -1896,11 +2007,20 @@ class App:
         from . import game_memory
         game_memory.free(self, handheld=game_memory.handheld(self.cfg))
         import gc
+        self._tell_loop()                   # (a remote launch before our first frame after a game: the loop must not wait through it)
         self.game_running, started, began = True, time.time(), awake.now()
+        watcher = ingame.start(self)        # the in-game menu beside the game ("Stay open"; the start loop does it otherwise)
+        launcher.MARK[0] = mark = ingame.game_mark(self.cfg)   # (SP: the game's own mark: what outlives it is ended, leftovers.py)
         try:
             ok, message = launcher.run(cmd)
         finally:
+            launcher.MARK[0] = None
+            ingame.stop(watcher)
+            ingame.end_leftovers(mark)
+            if ingame.quit_asked(self.cfg):  # closed from the in-game menu: a normal quit, not an error
+                ok, message = True, ""
             self.game_running, self.last_game, secs = False, (started, time.time()), awake.since(began)
+            video.reopen()                   # video snaps may play again
             self.renderer.art.paused = False
             self.sounds.resume()
             if self.levels:
@@ -1910,19 +2030,44 @@ class App:
             self.input.open_joysticks()
             self.input.reset()
             pygame.event.clear()
-        self._game_ended(game, ok, message, secs)
+        handheld = game_memory.handheld(self.cfg)
+        self._game_ended(game, ok, message, secs, awards_later=handheld)
         self.renderer.forget_screen()    # pictures made for the old screen: rebuild (black background bug)
-        self.renderer.warm_up(self)
+        self.renderer.warm_up(self, later=self._warm_later)   # the first frame's pieces; the rest on still frames (_warm_tick)
+        if handheld and ok:
+            self._eject_ahead(game)
         gc.freeze()              # kept for good again, as after start-up
         self._launched = True    # this frame's time includes the game: perf.log skips it
 
-    def _game_ended(self, game, ok, message, secs=None) -> None:
+    def _eject_ahead(self, game) -> None:
+        """Stay open, on the handheld: the eject's frames drawn once, unseen, before the eject begins. The memory trim before the game let
+        go of the cart pictures, so its first frames made them again on screen (owner 2026-12-03, picked 1a: 469 and 462 ms eject frames
+        after Victory Heat Rally). As handoff.rehearse after a handed-over game; nothing of it stays. The screen just reopened is left as
+        it is meanwhile (on the SP the canvas is the screen: nothing is shown until the next present); no copy of the loading picture
+        is kept through the game for it (games first: that memory is the game's)."""
+        if not self.cfg.animations or self.mode != "shelf" or self.game is None or self.game.key != game.key:
+            return
+        from . import handoff
+        keep = self.canvas.copy()
+        handoff.rehearse(self, (game.key, anim.EJECT[anim.kind_of(game.system.media)]))
+        self.canvas.blit(keep, (0, 0))
+
+    def _game_ended(self, game, ok, message, secs=None, awards_later=False) -> None:
+        """`awards_later`: the RetroAchievements refresh waits for a still shelf (_warm_tick), as after a handed-over game: Stay open
+        on the handheld (owner 2026-12-03, picked 1b: it ran beside the eject)."""
+        from .ingame import extras as ingame_extras    # what the in-game menu changed (This game, a fresher RA list): CartShelf
+        ingame_extras.apply_changes(self)              # applies it itself, in both "While playing" modes (one writer)
         if ok:       # time played: until CartShelf had the screen back (state.MIN_PLAY_S / MAX_PLAY_S)
             before = self.state.play_secs(game.key)
             self.state.played(game.key, self.last_game[1] - self.last_game[0] if secs is None else secs)
             self.state.save()
             time_chip.begin(self, game.key, before)
-            self._fetch_awards()
+            if awards_later or self._after and getattr(self, "_renders", 0) == 0:   # back after a handed-over game: once the shelf is live and still,
+                self._awards_due = True             # not on a thread beside the start-up (owner 2026-12-02: the way back)
+            else:
+                self._fetch_awards()
+            from . import port_menus                  # a port: the game's own new unlocks, now that it has ended
+            port_menus.after_game(game)
         if not ok and self.covered():        # PC: CartShelf was in use meanwhile: said, not put over what is open
             log.info("launch failed: %s", message)
             self.notify(f"{game.title} ended: {message}", 6)
@@ -2018,6 +2163,13 @@ class App:
             return
         item = menu.items[menu.sel]
         snd = self.sounds.play
+        own = getattr(menu, "on_press", None)       # a page with keys of its own (ra_menus' Achievements: X, its grid)
+        played = own(a) if own is not None else None
+        if played is not None:
+            if played:
+                snd(played)
+            self._menu_place = menus.place_of(menu)
+            return
         was = menu.sel
         menu.step = None             # a press ends it
         if not moves_only:
@@ -2147,8 +2299,8 @@ class App:
             job["done"](job["result"])
 
     def busy(self, text: str):
-        """Show a message right away, before something slow."""
-        self.notify(text, 30)
+        """Show a message right away, before something slow (fully open: this frame stays up meanwhile)."""
+        self.notify(text, 30, whole=True)
         self.render()
         self.present()
 
@@ -2727,20 +2879,28 @@ class App:
         the same. Each try is logged, Knulli's shutdown command is the backup, a failure
         says so on screen, and Knulli's flag file (what its menu writes) tells the boot
         script not to bring Knulli's menu back while the handheld goes down (it does
-        after a minute if the handheld is somehow still on)."""
-        self.state.save()
+        after a minute if the handheld is somehow still on).
+        2026-12-05 (owner, "Yes, check + harden"): CartShelf's own background writers end first (labels, art preparation,
+        storage count, badge downloads, job threads; 2 s in all, power_safe.py), then the state, then the card flush: sync and
+        an fsync on the card, which makes fuse-exfat write the card's metadata (Knulli's halt ends with a forced umount that can
+        abort it; power_safe.flush_card), then the command. Power off stays plain `poweroff`: knulli-shutdown -s forces the
+        power off after 20 s, with no umount at all."""
         if self.cfg.dry_run:
+            self.state.save()
             self.notify("Dry run: " + " ".join(cmd))
             return
         log.info("%s: %s", doing, cmd)
         self.canvas.fill((0, 0, 0))
         self.renderer._centered(self.canvas, doing + "...", 30, 220, (255, 255, 255))
         self.present()
+        from . import power_safe
+        power_safe.stop_writers(self)
+        self.state.save()
         try:
             Path(flag).touch()
         except OSError as exc:
             log.warning("%s not written: %s", flag, exc)
-        subprocess.call(["sync"])
+        power_safe.flush_card(getattr(self.state, "path", None))   # (state.json, on the card)
         for c in (cmd, backup):
             try:
                 code = subprocess.call(c)
@@ -2756,6 +2916,7 @@ class App:
             Path(flag).unlink()
         except OSError:
             pass
+        power_safe.reopen(self)          # CartShelf goes on: the pictures load again
         self.notify(f"{doing} didn't work: see {_log_name()}", 5)
 
     def quit(self):
@@ -2847,7 +3008,10 @@ class App:
         if back and page is not None and self.studio is not None:
             self.menu = page.load()
         if self.studio and self.studio.game is not None:            # (the Console Editor has none)
-            self.renderer.art.forget(self.studio.game.key)
+            art = self.renderer.art
+            art.forget(self.studio.game.key)
+            if hasattr(art, "build_now") and self.studio.game is self.game:
+                art.build_now(self.game)     # built anew now, as each edit in the editor did: not a blank stand-in on the shelf's first frame (2026-12-02)
         self.studio = None
         self.renderer._backdrop = None
 
@@ -3020,7 +3184,9 @@ class App:
             self.wizard = None
             self.notify("Button setup cancelled")
             return
+        from . import wizard_hold
         for sig, pressed in self.input.raw(event):
+            pressed = wizard_hold.press(self, wz, event, sig, pressed, now)   # START: taken when let go; held 2 s it cancels
             if not pressed or now < wz.ignore_until or sig in wz.map:
                 continue
             if self.pads is not None:                  # PC: from one controller only
@@ -3083,12 +3249,40 @@ class App:
                 self.input.last_device = "keyboard"
         self._entry_closed()
 
+    WARM_QUIET = 0.3     # s since the last press before a warm-up piece may run (a piece is tens to hundreds of ms on the SP)
+
+    def _warm_tick(self) -> None:
+        """After any start with a screen (P1): one of the warm-up's other pieces (Renderer.warm_up `later`) on a still frame: the
+        picture gone, the first frame drawn, nothing moving (the start-up logo neither), no loading screen, no press in the last
+        WARM_QUIET s. Never while a game runs (this loop is stopped then).
+        A handed-over game's RetroAchievements refresh (_awards_due) starts first, at the first frame with the picture gone and
+        nothing moving (the eject over)."""
+        if (not self._warm_later and not self._awards_due) or self._held is not None or self.animating or self.loading:
+            return
+        if self._awards_due:
+            self._awards_due = False
+            self._fetch_awards()
+            return
+        if not self._warm_later or not self._renders:   # P3 C: never before the first frame (a cold start has no picture held)
+            return
+        saver = getattr(self, "saver", None)
+        if saver is not None and saver.clock() - saver.last_input < self.WARM_QUIET:
+            return
+        job = self._warm_later.pop(0)
+        try:
+            job()
+        except Exception:  # noqa: BLE001 - a head start must never stop CartShelf
+            log.exception("warm-up piece failed")
+
     def update(self, dt: float, now: float):
         dt = min(dt, 0.1)  # a game just ran for minutes: don't skip animations
         self.t += dt
+        self._look_for_foreign(now)
+        self.at_rest = rest.resting(self, now) or self.foreign_game is not None   # (a plain value: its change draws once, redraw.py)
         if self._prep_at is not None and time.monotonic() >= self._prep_at:
             self._prep_at = None
             self.renderer.art.start_prep(self._prep_order())
+        self._warm_tick()
         if self.loading:
             self._loading_tick()
         seal_stamp.tick(self)
@@ -3115,8 +3309,12 @@ class App:
                                     or self.wizard or self.search or self._spin or self.fx.active(self.t)
                                     or self.switcher is not None or self.wifi_page is not None
                                     or getattr(self, "game_running", False) or self.playing is not None or self._bg is not None
-                                    or self.back is not None and self.back.on))
+                                    or self.back is not None and self.back.on
+                                    or getattr(self, "port_store", None) is not None and self.port_store.busy))
         lamp.tick(self)
+        if getattr(self, "port_store", None) is not None:
+            from . import port_store_ui
+            port_store_ui.tick(self)
         if self.menu is not None and getattr(self.menu, "ra_page", False):
             from . import ra_menus
             ra_menus.poll(self, self.menu)
@@ -3149,20 +3347,24 @@ class App:
             self.notify(safe_fs.SAYS.pop(0), 8)
         if self.wizard:
             wz = self.wizard
-            if wz.steps[wz.step][2] and now >= wz.deadline:
+            from . import wizard_hold
+            if wizard_hold.too_long(wz, now):          # START held 2 s: setup left, the old buttons kept (wizard_hold.py)
+                wizard_hold.leave(self)
+            elif wz.held is None and wz.steps[wz.step][2] and now >= wz.deadline:
                 self._wizard_next(now)
-        k = min(1.0, dt * 14)
+        k = min(1.0, dt * 14) if self.cfg.animations else 1.0      # Animations Off: the carousels are where they go at once
         target = float(self.index)
         self.cam += (target - self.cam) * k
         if abs(target - self.cam) < 0.002:
             self.cam = target
-        if self.cam == target and not self.fx.active(self.t) and not self.menu and not self._between_presses():
+        if (self.cam == target and not self.fx.active(self.t) and not self.menu and not self._between_presses()
+                and rest.prefetch_allowed(self, now)):    # (a minute after the last press it stops: rest.py)
             self.renderer.prefetch(self)   # nothing moving: ready the next carts (labels
             #                                load on a background thread: art.LabelLoader)
         self.home_cam += (self.home_i - self.home_cam) * k
         if abs(self.home_i - self.home_cam) < 0.002:
             self.home_cam = float(self.home_i)
-        self.shelf_t = min(1.0, self.shelf_t + dt / 0.28)
+        self.shelf_t = min(1.0, self.shelf_t + dt / 0.28) if self.cfg.animations else 1.0
         if self._warmth_save and time.monotonic() - self._warmth_save > 1.0:
             self._warmth_save = None
             save_setting(self.cfg, "warmth", self.cfg.warmth)
@@ -3187,20 +3389,54 @@ class App:
                 or getattr(self.renderer, "slot_moving", False)   # the bar's opening sliding
                 or getattr(self.renderer, "hints_moving", False))  # the hints opening above the bar
 
+    IDLE_STILL_S = rest.REST_S    # (30 s) idle heat (2026-12-08, SP 1 at ~61 C on the menu): after this long without a press the bob rests,
+    #                        a video snap stops and a still screen drops to IDLE_FPS; the next press brings all of it back
+
+    def long_idle(self) -> bool:
+        """No real press for IDLE_STILL_S. Not the screensaver's last_input: Saver.update resets that on every frame while
+        anything counts as busy (a loading / ended card, a background job, ...), which kept SP 1 at 15 fps and ~70 % CPU after
+        3 min without a press (2026-12-08). Anything that moves is drawn at full rate anyway (_frame_rate's `moving`)."""
+        return time.monotonic() - getattr(self, "last_press", time.monotonic()) >= self.IDLE_STILL_S
+
     @property
     def idle_motion(self) -> bool:
-        """The selected cart bobs: keep a modest frame rate. A selected disc rests still."""
+        """The selected cart bobs: keep a modest frame rate. A selected disc rests still. After IDLE_STILL_S without a press
+        the cart rests too (idle heat), until the next press."""
         game = self.game
         return (self.cfg.animations and self.mode == "shelf" and not self.menu and not self.entry
-                and not (game and anim.kind_of(game.system.media) == "disc"))   # dvd / gcdisc too
+                and not getattr(self, "at_rest", False)          # resting (rest.py): the cart settles
+                and not (game and anim.kind_of(game.system.media) == "disc")   # dvd / gcdisc too
+                and not self.long_idle())
+
+    def _tell_loop(self) -> None:
+        """After a game the start loop waits for our first frame (cartshelf-loop.sh, at most FIRST_FRAME_S): told once, at the first
+        frame or before a game runs inside CartShelf, whichever comes first, so the loop never waits through a game."""
+        waits = getattr(self, "_loop_waits", None)
+        if waits is not None:
+            self._loop_waits = None
+            from . import handoff
+            handoff.shown(self.cfg, waits)
 
     def render(self):
         if lamp.still(self):
             return
         self._renders += 1
-        if self._renders == 1 and self._after:
+        if self._renders == 1:
             from . import handoff
-            handoff.first_frame(self, self._after)
+            self._tell_loop()                       # the start loop stops waiting (cartshelf-loop.sh FIRST_FRAME_S)
+            if self._after:
+                handoff.first_frame(self, self._after)
+            steps = getattr(self, "_steps", None)
+            if steps is not None:
+                steps.mark("first frame")
+                try:
+                    self._render_frame()
+                finally:
+                    log.info("start-up steps: %s", steps.line())
+                return
+        self._render_frame()
+
+    def _render_frame(self):
         held = getattr(self, "_held", None)
         if held is not None:                      # after a game: the picture it left stays over this frame until it is ready
             standins = self.renderer.art.standins
@@ -3215,6 +3451,10 @@ class App:
     def _render_live(self):
         if self._renders == wall_scene.START_FRAMES:   # the start-up wall is drawn: its blurs are kept, no more disk for them
             wall_scene.start_done()
+            from . import self_update
+            self_update.after_start(self)          # this version starts here: the update's ok mark, the fail screens (handheld)
+            from . import port_store_ui
+            port_store_ui.after_start(self)        # the private port store's quiet look for the UPDATE badge (key saved, 6 h)
         from . import poster_look
         poster_look.set_state(scene=self.theme.scene, on=self.build != "lite")   # posters: taped on a wall, pinned on a desk
         page = getattr(self, "page", None)
@@ -3302,12 +3542,16 @@ class App:
         self._still = (key, self.canvas.copy())
 
     def run(self):
+        from . import shell_store
+        shell_store.BACKGROUND[0] = True        # kept shells go to the card on their own thread, not in a frame (SP bench v5: 164 ms)
         if self.back is not None:
             self.back.after_start()
         while self.running:
             self.step()
         self.stop_video()
         self.perf.flush()
+        if frame_times.on():
+            frame_times.stop()                     # still recording (CARTSHELF_FRAME_TIMES, or `frames on` and no `off`): written now
         if self.wifi_page is not None:             # Quit meanwhile: no half-written file stays
             from .android import wifi_look
             wifi_look.close(self, wait=1.0)
@@ -3322,6 +3566,7 @@ class App:
             from .pc import report_zip
             report_zip.wait(3.0)                   # a scan's report and zip finish: no half-made RetroShelf-report.zip.part left behind  # RENAME-STEP2
         self.renderer.art.stop(3.0)     # the label threads and the preparation end: no half-written label file stays
+        shell_store.BACKGROUND[0] = False       # (the kept shells written by now: art.stop waited for them)
         pygame.quit()
         return self.exit_code           # handoff.EXIT: the start loop runs the game and starts CartShelf again
 
@@ -3336,10 +3581,20 @@ class App:
             return 15
         return self.PC_IDLE_FPS
 
-    def _wait(self) -> list:
-        """Wait for the next frame and return the events that arrived. While nothing
-        moves, a button press ends the wait at once (it used to sleep up to 66 ms first,
-        which felt like lag on the device)."""
+    BOB_FPS = 15     # the selected cart's bob alone (owner-approved 2026-12-04, the third change from the SP frame-parts
+    #                  measurement: 30 whole shelf frames a second for a 2 px bob kept the RG SP ~70 % busy; it moves at most
+    #                  ~5 px a second, drawn between pixels, so 15 frames show the same motion)
+
+    VIDEO_FPS = 15   # a video snap playing, off the PC (idle heat): the clip's 12 frames a second each get drawn
+    IDLE_FPS = rest.REST_FPS     # (2; was 5 before rest mode, 2026-12-10) off the PC: a still screen after IDLE_STILL_S without a press (idle heat); a press still ends the wait at once
+
+    def _quiet_long(self) -> bool:
+        """A still screen long enough for IDLE_FPS: no press for IDLE_STILL_S and no screensaver up (its slide show keeps
+        its own rate; dim / blank have lower caps anyway)."""
+        return self.long_idle() and not getattr(self.saver, "active", False)
+
+    def _frame_rate(self) -> tuple:
+        """(frames per second for this wait, whether something moves at full speed)."""
         # Android, under a finger: full speed, but not `animating` (that draws the carts coarser)
         moving = self.animating or (self.pointer is not None and self.pointer.squeezing()) \
             or self.fold is not None or self.back is not None and self.back.sliding() \
@@ -3349,21 +3604,32 @@ class App:
         for lv in (self.levels.latest if self.levels else None, self.level_popup):
             if lv:
                 fading = fading or alpha(lv, time.monotonic()) > 0
-        playing = self.video is not None and getattr(self.video, "wants_frames", True)   # video snaps decode at video.FPS (15): 30 keeps up
-        fps = self.cfg.fps if moving else 30 if (self.idle_motion or fading or playing) else \
-            15 if self.pointer is None else self._pc_idle_fps()     # PC speed fix 2; the handheld: 15 as always
+        playing = self.video is not None and getattr(self.video, "wants_frames", True)
+        # a video snap: its frames come at video.FPS (12) / BEHIND_FPS (10), so off the PC the screen is drawn at VIDEO_FPS, not
+        # 30 (idle heat 2026-12-08: 30 whole-screen frames a second for a 12 fps clip); the PC's trailers keep 30
+        video_fps = 30 if self.build == "pc" else self.VIDEO_FPS
+        fps = self.cfg.fps if moving else 30 if fading else video_fps if playing else self.BOB_FPS if self.idle_motion else \
+            (self.IDLE_FPS if self._quiet_long() else 15) if self.pointer is None else self._pc_idle_fps()   # PC speed fix 2
         cap = self.saver.fps_cap() if getattr(self, "saver", None) is not None else None
         if cap and not lamp.moving(self):
             fps = min(fps, cap)
+        if (not moving and not fading and not playing and getattr(self, "at_rest", False)
+                and redraw.live(self, time.monotonic()) is None):
+            fps = min(fps, rest.REST_FPS)         # the handheld rests: nothing moves, nobody pressed for REST_S (rest.py)
+        return fps, moving
+
+    def _wait(self) -> list:
+        """Wait for the next frame and return the events that arrived. While nothing
+        moves, a button press ends the wait at once (it used to sleep up to 66 ms first,
+        which felt like lag on the device)."""
+        fps, moving = self._frame_rate()
         remaining = self._last_frame + 1 / fps - time.perf_counter()
         events = []
         if remaining > 0.001:
             if moving:
                 pygame.time.wait(int(remaining * 1000))
             else:
-                ev = pygame.event.wait(max(1, int(remaining * 1000)))
-                if ev.type != pygame.NOEVENT:
-                    events.append(ev)
+                rest.wait_for_event(remaining, rest.POLL_REST_S if getattr(self, "at_rest", False) else rest.POLL_S)
         return events + pygame.event.get()
 
     def _screen_key(self) -> tuple:
@@ -3468,6 +3734,7 @@ class App:
 
     def step(self):
         """One frame: wait, read input, update, draw, show."""
+        frame_times.begin()            # (frame_times: an empty call each while it is off)
         was_moving = self.animating
         nap = getattr(self, "nap", None)
         if nap is None:
@@ -3477,6 +3744,8 @@ class App:
             if events is None:
                 return
             events = events or self._wait()
+        events = rest.drop_wakes(events)
+        frame_times.cut("wait")
         start = time.perf_counter()
         self.perf.begin(start)
         self.renderer.art.begin_frame()
@@ -3546,6 +3815,8 @@ class App:
                         pressed = True
                         continue
                 acts = self.input.actions(event, now)
+                if acts:
+                    self.last_press = now          # (also the press that only wakes the screen: idle heat)
                 if acts and self.saver.note_input():
                     continue                       # this press only woke the screen
                 for a in acts:
@@ -3563,21 +3834,51 @@ class App:
             self.pointer.update(self, now)    # hover delay, long-press, hiding an idle mouse pointer
             if self._epic_poll is not None and self._quiet is None and self.scanning is None and self._epic_poll():
                 self._start_quiet_scan()   # new Epic covers arrived (pc/epic_covers.py)
+        if pressed or any(e.type in REST_ENDERS for e in events):
+            self.last_press = now                 # rest mode (rest.py) waits REST_S from here
+            if self.at_rest:
+                self.at_rest = False               # this frame already draws awake (the bob, the full rate)
         if pressed:
             self.perf.press(start)
             if getattr(self, "_held", None) is not None:   # after a game: a press shows the live shelf at once
                 from . import handoff
                 handoff.let_go(self, "a press", time.monotonic())
+        idle = self.long_idle()
+        if idle != getattr(self, "_idle_logged", False):
+            self._idle_logged = idle
+            log.info("idle: %s", "no press for %d s: bob rests, still screen at %d fps" % (self.IDLE_STILL_S, self.IDLE_FPS)
+                     if idle else "a press: back to the normal frame rate")
         if not was_moving and self.animating:
             dt = min(dt, 1 / self.cfg.fps)  # first frame after a pause: move one step, don't jump
         self.update(dt, now)
+        frame_times.cut("update")
         self.perf.mark("update")   # perf.log's slow lines split the frame: input + update / draw / show
-        self.render()
-        if self.back is not None:
-            self.back.draw(self.canvas)
-        self.perf.mark("draw")
-        self.present()
-        self.perf.mark("show")
+        why = self.redraw.plan(self, events, pressed)
+        self._redraw_why = why or "skip"
+        if why is None:                    # the same picture again: not drawn, not pushed (redraw.py)
+            self.redraw.rest(self)
+            rested = self.redraw.rested
+            if rested is not None and now - rested[0] >= 1.0:   # START's dimmed backdrop, made while nobody waits (ui.py)
+                self.renderer.warm_backdrop(self, rested)
+            frame_times.cut("render_rest")
+            self.perf.mark("draw")
+            self.perf.mark("show")
+        else:
+            standins = self.renderer.art.standins
+            self.render()
+            if self.back is not None:
+                self.back.draw(self.canvas)
+            frame_times.cut("render_rest")
+            self.perf.mark("draw")
+            push = why != "probe" or not self.redraw.same(self)    # the safety probe: pushed only when it changed
+            if push:
+                self._frame_present = True
+                try:
+                    self.present()
+                finally:
+                    self._frame_present = False
+            self.perf.mark("show")
+            self.redraw.drawn_frame(self, why, push, self.renderer.art.standins - standins)
         if self.gpu_watch is not None:
             why, lost = self.gpu_watch.due()
             if why:
@@ -3585,10 +3886,12 @@ class App:
         if getattr(self, "_launched", False):
             self._launched = False
             self._last_frame = time.perf_counter()
+            self.last_press = time.monotonic()    # back from a game: awake, as after a press
             self.perf.press_at = None
             self.perf.skip()
         else:
             self.perf.frame(start, time.perf_counter(), self.animating or was_moving, self._describe)
+        frame_times.end(self)
 
     def _describe(self) -> str:
         """What was on screen, for perf.log's slow-frame lines."""

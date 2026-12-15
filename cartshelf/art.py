@@ -23,7 +23,7 @@ import pygame
 from . import one_pixel  # noqa: F401 - the guard round pygame's smoothscale
 from . import shapes  # (here, not in the function: it runs for every cart every frame; SP frame profile 2026-11-28)
 from .config import PROJECT_ROOT
-from .library import PICTURE_KINDS  # (here, not in the function: it runs for every cart every frame; SP frame profile 2026-11-28)
+from .library import PICTURE_KINDS, SHAPE_CART, SHAPE_CART_PREFIX  # (here, not in the function: it runs for every cart every frame; SP frame profile 2026-11-28)
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +77,13 @@ MEDIA = {
     "floppy": (1.00, (0.10, 0.07, 0.80, 0.34), (40, 40, 46)),   # C64 5.25in floppy (tools/draw_floppy.py)
     "hucard": (0.79, (0.07, 0.15, 0.86, 0.49), (236, 234, 228)),   # PC Engine (tools/draw_hucard.py)
     "pcb":    (1.412, (0.2583, 0.1412, 0.4833, 0.5647), (28, 96, 58)),   # arcade game board, owner's pick A (tools/draw_arcade.py)
+    "atari":  (0.769, (0.0750, 0.2981, 0.8500, 0.5385), (27, 27, 30)),   # Atari 2600 / 7800 cart, owner's pick A 2026-11-30 (Shell Studio spec)
+    "s32x":   (1.3625, (0.2106, 0.0125, 0.6690, 0.8139), (30, 31, 35)),   # 32X cart, owner's pick A 2026-12-01 (Shell Studio spec)
+    "ngpc":   (0.8148, (0.0955, 0.2167, 0.8091, 0.5741), (42, 42, 48)),   # Neo Geo Pocket Color cart, owner's pick A 2026-12-01 (Shell Studio spec)
+    "lynx":   (1.4000, (0.0643, 0.2050, 0.8714, 0.6500), (43, 43, 49)),   # Lynx game card, owner's pick A 2026-12-01 (Shell Studio spec)
+    "wsc":    (0.8000, (0.0900, 0.2520, 0.8200, 0.5760), (44, 44, 51)),   # WonderSwan cart, owner's pick A 2026-12-01 (Shell Studio spec)
+    "vb":     (0.6944, (0.0920, 0.2028, 0.8160, 0.5000), (42, 42, 47)),   # Virtual Boy cart, owner's pick A 2026-12-01 (Shell Studio spec)
+    "neogeo": (1.453, (0.1828, 0.0781, 0.6344, 0.7188), (24, 24, 27)),   # Neo Geo cart, home-style, owner's pick A 2026-11-30 (Shell Studio spec)
 }
 
 MEDIA["plain"] = (1.0, (0.0, 0.0, 1.0, 1.0), (60, 62, 70))    # no cart: a program's own icon (shapes.PLAIN, the PC's own programs)
@@ -340,6 +347,9 @@ def disc_label(title: str, short: str, w: int, h: int, hue: float | None = None)
     return surf
 
 
+SLOW_LOAD_S = 1.0       # a picture that takes this long to load is named in cartshelf.log (image_label)
+
+
 def image_label(path: Path, w: int, h: int, system_id: str = "",
                 cart_label=None, small: bool = False, load=None) -> pygame.Surface | None:
     """Game art fitted into a w x h label (see label_fit.py). `cart_label` is given
@@ -357,11 +367,15 @@ def image_label(path: Path, w: int, h: int, system_id: str = "",
             log.warning("program picture %s unreadable: %s", cart_label.raw, exc)
             cart_label = EXACT
     try:
+        began = time.perf_counter()
         img = load(str(path))
         logo = load(cart_label.logo) if isinstance(cart_label, Compose) else None
     except (pygame.error, OSError, FileNotFoundError) as exc:
         log.warning("label %s unreadable: %s", path, exc)
         return None
+    took = time.perf_counter() - began
+    if took >= SLOW_LOAD_S:      # (SP 2026-12-03: one Cart Editor frame took 19 s in this load; which picture wasn't known)
+        log.info("slow picture: %s, %dx%d, %.1f s to load", path, img.get_width(), img.get_height(), took)
     if img.get_width() == 0 or img.get_height() == 0:
         return None
     if logo is not None:   # "Logo on art": the logo over the hero (drawn once, then kept in the label cache)
@@ -460,6 +474,11 @@ def _details(media, surf, colour, w, h):
 
 _cart_dirs = [PROJECT_ROOT / "assets" / "carts"]      # (BUILT_IN_CARTS, below)
 _templates: dict = {}
+_sizes: dict = {}      # media -> (w, h) of its cart picture read from the PNG's header, or None: no picture (picture_size)
+# Each cart folder listed once, and each file's stat read once, until the folders change (owner 2026-12-03, SP perf.log after a game:
+# a stat per shape per folder, cold, took 1.3 s of one frame on a shape-shuffled shelf)
+_listed: dict = {}     # folder -> {lower-case name: name} of its files
+_stats: dict = {}      # path -> (size, mtime_ns), or None: not there
 
 
 def set_cart_dirs(dirs) -> None:
@@ -467,8 +486,35 @@ def set_cart_dirs(dirs) -> None:
     global _cart_dirs
     _cart_dirs = [Path(d) for d in dirs]
     _templates.clear()
+    _sizes.clear()
     _template_scaled.clear()
     _standins.clear()
+    _listed.clear()
+    _stats.clear()
+
+
+def _in_folder(folder: Path, name: str) -> Path | None:
+    """`folder / name` when that file is there (any case, as on the card's exFAT), from one listing of the folder."""
+    names = _listed.get(folder)
+    if names is None:
+        try:
+            with os.scandir(folder) as it:
+                names = {e.name.lower(): e.name for e in it if e.is_file()}
+        except OSError:
+            names = {}
+        _listed[folder] = names
+    real = names.get(name.lower())
+    return folder / real if real else None
+
+
+def _stat(path: Path):
+    if path not in _stats:
+        try:
+            st = path.stat()
+            _stats[path] = (st.st_size, st.st_mtime_ns)
+        except OSError:
+            _stats[path] = None
+    return _stats[path]
 
 
 # -- stand-in carts (2026-11-22) ------------------------------------------------------------
@@ -487,11 +533,8 @@ def _standin_key(media: str, short: str, height: int) -> str:
     parts = [str(STANDIN_VERSION), media, short, str(height), "|".join(str(d) for d in _cart_dirs)]
     for folder in _cart_dirs:
         for name in (f"{media}.png", "carts.json"):
-            try:
-                st = (folder / name).stat()
-                parts.append(f"{folder / name}:{st.st_size}:{st.st_mtime_ns}")
-            except OSError:
-                parts.append(f"{folder / name}:-")
+            st = _stat(folder / name)
+            parts.append(f"{folder / name}:{st[0]}:{st[1]}" if st else f"{folder / name}:-")
     return hashlib.md5("|".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
@@ -537,6 +580,36 @@ def _fetch(key, path, done) -> None:
                 done()
             except Exception:  # noqa: BLE001 - a callback never ends the thread with an error
                 pass
+
+
+def standin_ready(media: str, short: str, height: int | None = None, cache_dir: Path | None = None) -> bool:
+    """That stand-in comes from memory or disk (no drawing): a stat at most."""
+    height = base_h(media) if height is None else height
+    if (media, short, height) in _standins:
+        return True
+    if not cache_dir:
+        return False
+    path = Path(cache_dir) / f"{media}-{short}-{_standin_key(media, short, height)}.rsc"
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+SLOT_FITS = 8   # default carts fitted into new slot sizes per frame on a mixed shelf (a screen's worth; one resize each: 0.04-0.5 ms on the PC,
+                # est. 1-10 ms on the SP); past that: empty, the cart a frame later
+
+
+def fit_into(base: pygame.Surface, w: int, q: int, dim: bool) -> pygame.Surface:
+    """`base` scaled to fit a w x q slot (its own proportions), centred, standing on the slot's bottom; the rest clear."""
+    k = min(w / base.get_width(), q / base.get_height())
+    size = (max(1, round(base.get_width() * k)), max(1, round(base.get_height() * k)))
+    small = pygame.transform.smoothscale(base, size)
+    if dim:
+        small.fill((150, 150, 158), special_flags=pygame.BLEND_RGB_MULT)
+    surf = pygame.Surface((w, q), pygame.SRCALPHA)
+    surf.blit(small, ((w - size[0]) // 2, q - size[1]))
+    return surf
 
 
 def standin(media: str, short: str, height: int | None = None, cache_dir: Path | None = None) -> pygame.Surface:
@@ -603,18 +676,63 @@ def own_shapes(folder: Path) -> list:
                   if p.suffix.lower() == ".png" and p.is_file() and cart_spec(folder, p.stem))
 
 
+def _candidates(media: str):
+    """(path, spec) of each folder's picture for `media` that has a usable label area, in the order template() tries them."""
+    for folder in _cart_dirs:
+        path = _in_folder(folder, f"{media}.png")
+        if path is None:
+            continue
+        spec = cart_spec(folder, media)
+        if not spec:
+            continue
+        yield path, spec
+
+
+PNG_HEAD = bytes((137, 80, 78, 71, 13, 10, 26, 10))
+
+
+def png_size(path) -> tuple | None:
+    """(width, height) from a PNG's header (its first 24 bytes), without decoding the picture; None when it isn't a PNG."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+    except OSError:
+        return None
+    if len(head) < 24 or head[:8] != PNG_HEAD or head[12:16] != b"IHDR":
+        return None
+    w, h = struct.unpack(">II", head[16:24])
+    return (w, h) if w and h else None
+
+
+def picture_size(media: str) -> tuple | None:
+    """The size of the cart picture template() would draw for `media`, or None to draw the cart. A loaded picture's own size;
+    else read from the PNG's header of the same file: a shelf of mixed shapes reads every shape's aspect for its spacing, and
+    loading every picture for that cost 44 ms of the first frame on the PC (24 shapes, SP Shuffle bench 2026-12-02)."""
+    if media in _templates:
+        t = _templates[media]
+        return t[0].get_size() if t else None
+    if media in _sizes:
+        return _sizes[media]
+    found = None
+    for path, spec in _candidates(media):
+        try:
+            if len(tuple(float(v) for v in spec["label"])) != 4:
+                continue
+        except (ValueError, TypeError, KeyError):
+            continue
+        found = png_size(path)
+        if found:
+            break
+    _sizes[media] = found
+    return found
+
+
 def template(media: str):
     """(picture, label fractions, mode) for a cart picture, or None to draw the cart."""
     if media in _templates:
         return _templates[media]
     found = None
-    for folder in _cart_dirs:
-        path = folder / f"{media}.png"
-        if not path.is_file():
-            continue
-        spec = cart_spec(folder, media)
-        if not spec:
-            continue
+    for path, spec in _candidates(media):
         try:
             label = tuple(float(v) for v in spec["label"])
             if len(label) != 4:
@@ -631,9 +749,9 @@ def template(media: str):
 
 
 def media_aspect(media: str) -> float:
-    t = template(media)
-    if t:
-        return t[0].get_width() / t[0].get_height()
+    size = picture_size(media)            # (no picture loaded for it: SP Shuffle bench 2026-12-02)
+    if size:
+        return size[0] / size[1]
     return MEDIA.get(media, MEDIA["port"])[0]
 
 
@@ -673,9 +791,16 @@ REAL_MM = {
     "md": (109, 72), "sms": (108, 69), "hucard": (53, 84), "umd": (65, 64),        # UNSURE_MM
     "pico8": (51, 65), "port": (80, 120), "stream": (75, 120), "plain": (80, 80),    # OWN_MM
     "pcb": (170, 120),       # OWN_MM: a real board is ~240 mm wide, far beyond every cart; this keeps it beside the big carts
+    "atari": (80, 104),      # UNSURE_MM: as drawn (assets/shells/atari.json)
+    "s32x": (109, 80),         # UNSURE_MM: as drawn (assets/shells/s32x.json)
+    "ngpc": (44, 54),           # UNSURE_MM: as drawn (assets/shells/ngpc.json)
+    "lynx": (56, 40),           # UNSURE_MM: as drawn (assets/shells/lynx.json)
+    "wsc": (40, 50),            # UNSURE_MM: as drawn (assets/shells/wsc.json)
+    "vb": (50, 72),             # UNSURE_MM: as drawn (assets/shells/vb.json)
+    "neogeo": (172, 118),    # OWN_MM: the arcade board's area, as on the owner's sheet (2026-11-30); a real one is a little bigger
 }
-UNSURE_MM = frozenset({"md", "sms", "hucard", "umd"})        # no page we could read states the outer size
-OWN_MM = frozenset({"pico8", "port", "stream", "plain", "pcb"})       # our own shapes: a chosen size
+UNSURE_MM = frozenset({"md", "sms", "hucard", "umd", "atari", "s32x", "ngpc", "lynx", "wsc", "vb"})        # no page we could read states the outer size
+OWN_MM = frozenset({"pico8", "port", "stream", "plain", "pcb", "neogeo"})       # our own shapes: a chosen size
 DISC_MM = 120        # drawn at the full height; everything else follows from it
 REAL_FROM_MM = 80    # true scale from this size up; below it a gentler curve keeps small cards readable
 
@@ -774,13 +899,20 @@ def blank_cart(media: str, height: int) -> tuple:
 
 def tinted_cart(media: str, height: int, rgb, finish: str, blank=None) -> pygame.Surface:
     """The blank cart in that plastic, shared by every game (a copy is drawn on). `blank`: blank_cart's, when this is not the main thread."""
+    from . import shell_store
     from .shells import SHELLS, seed_of, tint, to_hex
     h = int(height)
+    key = (media, h, to_hex(rgb), finish)
 
     def make():
+        kept = shell_store.load(key)             # made before, kept on disk (owner's pick B, 2026-12-02)
+        if kept is not None:
+            return kept
         plain, rect = blank or blank_cart(media, h)
-        return tint(plain.copy(), rgb, finish, rect, seed=seed_of(media), media=media)
-    return SHELLS.get((media, h, to_hex(rgb), finish), make)
+        surf = tint(plain.copy(), rgb, finish, rect, seed=seed_of(media), media=media)
+        shell_store.save(key, surf)
+        return surf
+    return SHELLS.get(key, make)
 
 
 def render_from_template(media, label, title, short, height, shell=None, label_hue_=None):
@@ -930,9 +1062,16 @@ def label_choice(theme, game):
     if want and pick_applies(own, game, game.system.media):
         for kind, path in game.choices:
             if str(path) == want:
+                if kind == SHAPE_CART:
+                    if path == shape_cart(game):   # its real cart / disc for this shape, picked in the Editor
+                        return real_choice(game)
+                    continue
                 if kind == "cart" and other_shape(game):
                     return without_photo(game, path)
                 return ("compose", path) if kind == "hero" else (kind, path)   # "Logo on art" picked by its hero
+    real = real_choice(game) if CART_PHOTOS["on"] else None
+    if real is not None:                # shown as the shape of its real cart / disc picture (shapes.real_shape): that picture
+        return real
     for kind, path in game.choices:     # a picture of the whole cart wins (owner's wish)
         if kind == "cart" and other_shape(game):
             # ... of its own shape only: in another shape it would still be that cart. No other art: the cover of the
@@ -953,6 +1092,29 @@ def other_shape(game) -> bool:
     """The game was given another cart shape (shapes.py: Ports, Steam ...)."""
     base = getattr(getattr(game, "system", None), "_base", None)
     return base is not None and base.media != game.system.media
+
+
+def shape_cart(game, media: str | None = None):
+    """The photo of the real cart for `media` (default: the shape the game is shown as now), only when that is another
+    shape than its own: cartphotos/<system>/<id>/shape-<media>.png (library.py, owner 2026-12-07); else None."""
+    system = getattr(game, "system", None)
+    base = getattr(system, "_base", system)
+    media = media or getattr(system, "media", None)
+    if base is None or media is None or media == base.media:
+        return None
+    name = SHAPE_CART_PREFIX + media
+    return next((p for k, p in game.choices if k == SHAPE_CART and p is not None and Path(p).stem.casefold() == name), None)
+
+
+def real_choice(game, media: str | None = None):
+    """(kind, path) of shape_cart drawn exactly as that console's own shelf draws its Skraper picture, or None: on a cart
+    shape ("cart") the photo IS the cart, as the N64 shelf shows media/cartphotos (whole when its corners are see-through,
+    else its label cut onto our cart: ArtCache._base); on a disc shape ("label") the scan is printed whole on our drawn
+    disc, as a disc shelf shows a scan in labels/ (the GameCube shelf: render_from_template("gcdisc"))."""
+    path = shape_cart(game, media)
+    if path is None:
+        return None
+    return ("label" if (media or game.system.media) in DISC_MEDIA else "cart", path)
 
 
 def without_photo(game, photo=None, want=True):
@@ -1272,6 +1434,8 @@ class ArtCache:
     def __init__(self, base_limit: int = 160, scaled_limit: int = 260, theme=None, cache_dir=None):
         self.theme = theme  # for cart shell colours
         self.cache_dir = Path(cache_dir) if cache_dir else None  # fitted labels kept on disk
+        from . import shell_store            # tinted shells kept beside them (owner's pick B, 2026-12-02)
+        shell_store.use(self.cache_dir.parent / "shells" if self.cache_dir else None)
         self.base: OrderedDict = OrderedDict()
         self.scaled: OrderedDict = OrderedDict()
         self.base_limit, self.scaled_limit = base_limit, scaled_limit
@@ -1280,16 +1444,21 @@ class ArtCache:
         self.rest_size = None
         self.loader = LabelLoader(self._label)
         self.stickers = None             # game -> the stickers its cart wears (sticker_place.sides; the app sets it)
-        self.paused = False       # True while a game runs: the background work waits
+        self._paused = False      # True while a game runs: the background work waits (paused)
         self.keeper = None        # PC: how big the kept pictures may grow (pc/label_store.py)
         self.prepped = 0          # pictures prepared by start_prep (diagnostics)
         self._prep_games: list = []
         self._prep_done: set = set()
         self._prep_short = False  # some were left out: no room (keeper)
+        self._born = time.time()  # (_tidy_old_files: a .part file this run's label threads may be writing is newer)
+        self._labels_tidied = False   # (_tidy_labels: once a start)
         self.drawn_last = 0    # carts drawn / scaled during the current frame (perf.log)
         self.loaded_last = 0   # labels read on the main thread during the current frame
         self.tall = base_h()      # the Games size the kept pictures were drawn for
         self.built_last = 0    # carts built from their art during the current frame
+        self.made_last = 0     # stand-ins drawn (not read) during the current frame
+        self.fits_last = 0     # default carts fitted into a slot size during the current frame (mixed shelves)
+        self.mixed = False     # this frame's shelf has mixed shapes (shuffled / real-life sizes; shelf_fx sets it): one heavy job a frame
         self.standins = 0      # plain stand-in carts handed out, ever (handoff.Hold: a frame without one has all its art)
         self.focus = None      # the selected game's key: the one cart that may wait for its art
         self.placeholders: dict = {}
@@ -1297,8 +1466,20 @@ class ArtCache:
         self._stop = threading.Event()  # stop(): the background work ends
         self._gen = 0           # +1 at every clear / forget: a cart built before that is not used
 
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    @paused.setter
+    def paused(self, value: bool) -> None:
+        """A game runs: the background work waits, and nothing is written to the card (shell_store too)."""
+        from . import shell_store
+        self._paused = bool(value)
+        shell_store.PAUSED[0] = bool(value)
+
     def begin_frame(self) -> None:
-        self.drawn_last = self.loaded_last = self.built_last = 0
+        self.drawn_last = self.loaded_last = self.built_last = self.made_last = self.fits_last = 0
+        self.mixed = False
         MOVING_SMOOTH[0] = 1
         tall = base_h()
         if tall != self.tall:            # another Games size: everything anew at that size
@@ -1333,7 +1514,7 @@ class ArtCache:
             self._build_with(game, args)
             self.loader.request(args, urgent=focus)
             return False
-        return focus or self.built_last < 1
+        return focus or self.built_last + (self.made_last if self.mixed else 0) < 1
 
     def _shell_with(self, game, args) -> None:
         """The label's thread also makes the game's tinted shell, before it hands the label over (SP bench, 2026-11-24: 30 to 110 ms a colour, in
@@ -1382,6 +1563,44 @@ class ArtCache:
                     self._ahead.pop(next(iter(self._ahead)))
         self.loader.after[args] = ahead
 
+    def _slot_standin(self, game, q: int, dim: bool) -> pygame.Surface:
+        """On a mixed shelf, while this shape's own stand-in isn't made: the shelf's default cart (Ports: the Deck shell), fitted into
+        the slot, if it is at hand (owner, 2026-12-02); else, or past SLOT_FITS new fits this frame, an empty slot of the same size
+        (the spacing kept, nothing jumps; the cart appears once built). Never drawn anew here: at most a resize."""
+        from . import shapes
+        media = game.system.media
+        w = max(1, round(q * media_aspect(media)))
+        home = shapes.base_of(game.system)
+        key = ("slot", home.media, w, q, dim)
+        surf = self.placeholders.get(key)
+        if surf is not None:
+            return surf
+        base = self.placeholders.get(home.media)
+        if base is None and standin_ready(home.media, home.short, cache_dir=self._standin_dir()):
+            base = self.placeholders[home.media] = standin(home.media, home.short, cache_dir=self._standin_dir())   # memory / disk
+        if base is None or self.fits_last >= SLOT_FITS:
+            empty = ("empty", w, q)
+            surf = self.placeholders.get(empty)
+            if surf is None:
+                surf = self.placeholders[empty] = pygame.Surface((w, q), pygame.SRCALPHA)
+            return surf
+        self.fits_last += 1
+        surf = self.placeholders[key] = fast(fit_into(base, w, q, dim))
+        return surf
+
+    def build_now(self, game) -> bool:
+        """Build this cart now, its label read here if the label thread hasn't yet: the selected cart at a Shuffle's deal, so it shows
+        its new shape with its art in the first frame, never a stand-in (2026-12-02: a new shape needs its label anew, and the first
+        frame after the deal showed the selected cart blank). One cart: what the next frame would have built anyway."""
+        if game is None or self.paused or game.key in self.base:
+            return False
+        try:
+            self._base(game)
+        except Exception as exc:  # noqa: BLE001 - the frame draws it as before
+            log.debug("selected cart not built at the deal: %s", exc)
+            return False
+        return True
+
     def placeholder_base(self, media: str, short: str) -> bool:
         """Build the plain stand-in cart for this shape ahead of time (Systems page, while
         idle). Building it on a shelf's first frame cost 300-550 ms on the RG SP."""
@@ -1398,10 +1617,14 @@ class ArtCache:
         key = (game.system.media, q, dim)
         surf = self.placeholders.get(key)
         if surf is None:
-            base = self.placeholders.get(game.system.media)
+            media = game.system.media
+            base = self.placeholders.get(media)
             if base is None:
-                base = self.placeholders[game.system.media] = standin(
-                    game.system.media, game.system.short, cache_dir=self._standin_dir())
+                if self.mixed and not standin_ready(media, game.system.short, cache_dir=self._standin_dir()):
+                    if self.built_last + self.made_last >= 1 and game.key != self.focus:   # one heavy job a frame there; the selected never waits
+                        return self._slot_standin(game, q, dim)
+                    self.made_last += 1
+                base = self.placeholders[media] = standin(media, game.system.short, cache_dir=self._standin_dir())
             w = max(1, round(base.get_width() * q / base.get_height()))
             surf = pygame.transform.smoothscale(base, (w, q))
             if dim:
@@ -1532,8 +1755,9 @@ class ArtCache:
             st = path.stat()
         except OSError:
             return None
+        from . import label_fit                      # (a module already loaded: a dict lookup)
         key = hashlib.md5(f"{path}|{st.st_mtime_ns}|{st.st_size}|{w}x{h}|{system_id}|{cart_label}|"
-                          f"{self.LABEL_CACHE_VERSION}".encode("utf-8")).hexdigest()
+                          f"{self.LABEL_CACHE_VERSION}{label_fit.key_salt(system_id)}".encode("utf-8")).hexdigest()
         return self.cache_dir / f"{key}.rsc"
 
     @staticmethod
@@ -1605,17 +1829,142 @@ class ArtCache:
     def start_prep(self, games: list) -> None:
         """Fit every game's picture once and keep it in the cache, on a quiet background
         thread, so later visits read a small ready-made file. Does nothing for pictures
-        already cached. `paused` stops it while a game runs."""
+        already cached. `paused` stops it while a game runs. Nothing here reads the card: the thread tidies first (_tidy_old_files)."""
         self._prep_games = list(games)
         if getattr(self, "_prep_thread", None) is None and self.cache_dir is not None:
-            # the old PNG copies (cache version 1) and half-written files aren't used any more
-            try:
-                for old in list(self.cache_dir.glob("*.png")) + list(self.cache_dir.glob("*.part")):
-                    old.unlink(missing_ok=True)
-            except OSError:
-                pass
             self._prep_thread = threading.Thread(target=self._prep_run, name="art-prep", daemon=True)
             self._prep_thread.start()
+
+    PART_SLACK = 2.0     # s: FAT keeps a file's time in 2 s steps
+
+    def _tidy_old_files(self) -> None:
+        """The old PNG copies (cache version 1) and half-written files of an earlier run aren't used any more: removed, on the prep
+        thread (P3 B, 2026-12-05). Here start_prep listed the label cache folder twice on the main thread, at once on a cold boot
+        and 20 s after a game; on the SP's card that was most of the cold boot's 1.3 s "prep" start-up step. One listing now.
+        A .part file that one of this run's label threads may be writing (_write_raw: this process's id in its name, and newer
+        than this cache) is left alone."""
+        mine = f".{os.getpid()}-"
+        try:
+            with os.scandir(self.cache_dir) as entries:
+                for e in entries:
+                    if self._stop.is_set():
+                        return
+                    name = e.name
+                    if name.endswith(".part"):
+                        try:
+                            if mine in name and e.stat().st_mtime >= self._born - self.PART_SLACK:
+                                continue
+                        except OSError:
+                            continue                     # (gone meanwhile: replaced by its thread)
+                    elif not name.endswith(".png"):
+                        continue
+                    try:
+                        os.unlink(e.path)
+                    except OSError:
+                        pass                             # gone meanwhile, or held (Windows): the next start tries again
+        except OSError:
+            pass
+
+    # -- P4 (owner 2026-12-05: "unused + over 7 days unless it is used by another cart shape") ------------------------------
+    # Fitted labels whose key no game uses any more (a cache-version bump, re-scraped art, another label style) were never
+    # removed on the handheld: 2379 files, 465 MiB for 389 games on the SP. The PC's pc/label_store.Keeper tidies its own.
+    TIDY_LABELS = "on"       # "dry": one log line of what would go; "on": removed. On since the owner saw the SP's dry line (2026-12-05: 1700 files, 343 MB; "yes")
+    TIDY_DAYS = 7            # unused, and written more than this many days ago
+    TIDY_MAX = 1000          # removed at most per start (the rest next start)
+    TIDY_FAIL = 0.05         # more of the pictures than this unreadable: nothing is removed (a card hiccup, a folder not there)
+
+    @staticmethod
+    def _label_file(name: str) -> bool:
+        """A fitted label's name, as cache_path makes it: 32 hex digits + .rsc."""
+        return len(name) == 36 and name.endswith(".rsc") and all(ch in "0123456789abcdef" for ch in name[:32])
+
+    def _shaped(self, game) -> list:
+        """The game as every cart shape it can be shown in: its own, its shelf's and its Cart Editor's choices, every shape the
+        Cart Editor offers a game of its system (Shape Shuffle deals from those). Copies: the game itself is never changed."""
+        import copy
+        from . import shapes
+        base = shapes.base_of(game.system)
+        out = [game]
+        if not shapes.flexible(base.id):
+            return out                      # a console's own games never change shape
+        own, shelf = shapes.stored(self.theme, game.key, base.id) if self.theme is not None else (None, None)
+        every = {m for m, _ in shapes.choices_for(base)} | {base.media, own, shelf}
+        for media in sorted(m for m in every if m and m != game.system.media):
+            other = copy.copy(game)
+            other.system = shapes.system_in(base, media)
+            shapes._pictures_for(self.theme, other, media, media != base.media)     # (its best-fitting picture, as apply does)
+            out.append(other)
+        return out
+
+    def _today_files(self, games: list):
+        """(the label files today's games may show in any of their shapes, how many games have a picture, how many of those
+        pictures couldn't be read), or None when stopped."""
+        keep, pictured, unreadable = set(), 0, 0
+        for game in games:
+            if self._stop.is_set():
+                return None
+            for i, g in enumerate(self._shaped(game)):
+                args = self._label_args(g)
+                path = self.cache_path(*args) if args else None
+                if i == 0 and args:
+                    pictured += 1
+                    unreadable += path is None
+                if path is not None:
+                    keep.add(path.name)
+        return keep, pictured, unreadable
+
+    def _tidy_labels(self, games: list) -> None:
+        """P4: the label files no game uses in any shape, written over TIDY_DAYS days ago, out of CartShelf's own label cache
+        folder (that folder only: no subfolder, no link, no other name). On the prep thread after a full pass, never while a
+        game runs, at most TIDY_MAX a start. Not where a Keeper tidies (PC), nor where the labels' size follows the Games size
+        (scale.ART: another size's files would look unused)."""
+        from . import scale
+        if self.cache_dir is None or self.keeper is not None or scale.ART != scale.OLD or self.TIDY_LABELS not in ("dry", "on"):
+            return
+        today = self._today_files(games)
+        if today is None:
+            return
+        keep, pictured, unreadable = today
+        if pictured and unreadable > self.TIDY_FAIL * pictured:
+            log.info("label cache: not tidied (%d of %d games' pictures unreadable)", unreadable, pictured)
+            return
+        cutoff = time.time() - self.TIDY_DAYS * 86400
+        old, kept = [], 0
+        try:
+            with os.scandir(self.cache_dir) as entries:
+                for e in entries:
+                    if self._stop.is_set():
+                        return
+                    if not self._label_file(e.name) or not e.is_file(follow_symlinks=False):
+                        continue
+                    if e.name in keep:
+                        kept += 1
+                        continue
+                    st = e.stat(follow_symlinks=False)
+                    if st.st_mtime >= cutoff:
+                        kept += 1
+                        continue
+                    old.append((e.path, st.st_size))
+        except OSError as exc:
+            log.info("label cache: not tidied (%s)", exc)
+            return
+        mb = sum(size for _, size in old) / (1024 * 1024)
+        if self.TIDY_LABELS == "dry":
+            log.info("label cache: %d files (%.1f MB) would be removed; %d kept", len(old), mb, kept)
+            return
+        removed, freed = 0, 0
+        for path, size in old[:self.TIDY_MAX]:
+            while self.paused and not self._stop.is_set():      # a game started: the card is the game's
+                time.sleep(0.5)
+            if self._stop.is_set():
+                break
+            try:
+                os.unlink(path)
+                removed, freed = removed + 1, freed + size
+            except OSError:
+                pass
+        log.info("label cache: removed %d files (%.1f MB); %d kept%s", removed, freed / (1024 * 1024), kept,
+                 f"; {len(old) - removed} left for the next start" if len(old) > removed else "")
 
     def stop(self, timeout: float = 5.0) -> bool:
         """End the background picture work and wait (at most `timeout` s in all) for what is under way: the label threads' jobs,
@@ -1625,17 +1974,34 @@ class ArtCache:
         self._stop.set()
         from . import shapes
         shapes.save_now()                        # (the shape pictures' sizes: their timer writes into the data folder too)
-        ok = self.loader.stop(timeout)
+        from . import shell_store
+        shell_store.flush(min(shell_store.FLUSH_S, max(0.0, end - time.monotonic())))   # the kept shells' last-used days (owner's pick B)
+        ok = self.loader.stop(max(0.0, end - time.monotonic()))   # (all within `timeout`: Power off waits 2 s in all, power_safe.py)
         prep = getattr(self, "_prep_thread", None)
         if prep is not None and prep is not threading.current_thread():
             prep.join(max(0.0, end - time.monotonic()))
             ok = ok and not prep.is_alive()
         if not ok:
-            log.warning("pictures: background work still running after %.0f s", timeout)
+            log.warning("pictures: background work still running after %.1f s", timeout)
         return ok
+
+    def reopen(self) -> None:
+        """After stop(), when CartShelf goes on after all (a Power off / Restart that didn't happen, power_safe.reopen): the labels
+        load again and the start-up preparation goes on where it was."""
+        self._stop.clear()
+        with self.loader.lock:
+            self.loader.closed = False
+        prep = getattr(self, "_prep_thread", None)
+        if prep is not None and not prep.is_alive():
+            self._prep_thread = None
+            self.start_prep(self._prep_games)
 
     def _prep_run(self) -> None:
         import time as _time
+        while self.paused and not self._stop.is_set():   # (games first: a game that runs keeps the card)
+            _time.sleep(0.5)
+        if self.cache_dir is not None and not self._stop.is_set():
+            self._tidy_old_files()
         while not self._stop.is_set():
             games, done = self._prep_games, self._prep_done
             todo = None
@@ -1644,6 +2010,12 @@ class ArtCache:
                     todo = g
                     break
             if todo is None:
+                if not self._labels_tidied and games and not self.paused:     # P4: once a start, after a full pass
+                    self._labels_tidied = True
+                    try:
+                        self._tidy_labels(list(games))
+                    except Exception:      # noqa: BLE001 - tidying is never worth the thread
+                        log.exception("label cache: not tidied")
                 if self.keeper is not None and not self.paused:
                     try:
                         if not self.keeper.tidy() and self._prep_short and self.keeper.room():      # what was left out fits now

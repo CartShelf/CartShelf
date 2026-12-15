@@ -78,6 +78,85 @@ def cut_system_strip(img: pygame.Surface, system_id: str) -> pygame.Surface:
     return img.subsurface((cut, 0, w - cut, h)).copy()
 
 
+# US Genesis label scans (owner, 2026-12-05: "can the label be cropped to hide the genesis logo behind the cartshelf one?")
+# carry the label's own red "GENESIS" strip down the left: a tall red band with the white word in it, ending in a solid red
+# edge where the picture starts. CartShelf's cart draws its own red strip there, so the scan's is cut off. Found, never a
+# fixed share: EU / JP Mega Drive labels and early US ones (the black grid) have no band and stay as they are. Unsure = no cut.
+GENESIS_STRIP = ("megadrive", "genesis")
+GENESIS_KEY = "|gs1"       # part of these systems' label cache key (key_salt): a new rule here redraws only their labels
+_SW = 120                  # the scan is looked at this wide (one row of pixels a column, ~2 ms on the SP)
+_BAND = (0.06, 0.20)       # the band's width as a share of the label: narrower or wider is no band
+_EDGE = 3                  # columns of solid red at its right end (the strip's border)
+
+
+def _red(c) -> bool:
+    r, g, b = c[0], c[1], c[2]
+    return r >= 70 and g <= 0.55 * r and b <= 0.55 * r and abs(g - b) <= 0.25 * r     # red, dark red (worn): not orange
+
+
+def _text(c) -> bool:
+    r, g, b = c[0], c[1], c[2]
+    return min(r, g, b) >= 120 and max(r, g, b) - min(r, g, b) <= 60                  # the white (or worn grey) letters
+
+
+def _pink(c) -> bool:
+    r, g, b = c[0], c[1], c[2]
+    return r >= 130 and r >= max(g, b) + 30 and abs(g - b) <= 0.2 * r                 # letters' edges blended into red
+
+
+def genesis_strip(img: pygame.Surface) -> int:
+    """How many pixels wide the scan's red GENESIS strip is at its left edge, or 0 (no strip, or not sure)."""
+    w, h = img.get_size()
+    if w < 60 or h < 60 or not 0.8 <= w / h <= 1.6:
+        return 0
+    sh = max(12, round(h * _SW / w))
+    s = pygame.transform.smoothscale(to_rgba(img), (_SW, sh))
+    rows = range(round(sh * 0.06), round(sh * 0.94))
+    third = len(rows) // 3
+    most = round(_SW * _BAND[1]) + 4
+    red, band, text, top, low = [], [], [], [], []
+    for x in range(most):
+        px = [s.get_at((x, y)) for y in rows]
+        is_band = [_red(c) or _text(c) or _pink(c) for c in px]
+        n = len(px)
+        red.append(sum(map(_red, px)) / n)
+        band.append(sum(is_band) / n)
+        text.append(sum(map(_text, px)) / n)
+        top.append(sum(is_band[:third]) / third)
+        low.append(sum(is_band[-third:]) / third)
+    lo = round(_SW * _BAND[0])
+    for end in range(lo, round(_SW * _BAND[1]) + 1):        # the band is columns [0, end): solid red, then the picture
+        if red[end] >= 0.6 or any(red[x] < 0.6 for x in range(end - _EDGE, end)):
+            continue
+        after = sum(band[end + 1:end + 4]) / 3
+        if after > 0.5:                                       # no clear change to the picture: not a strip's edge
+            continue
+        span = range(0, end)
+        if (sum(band[x] for x in span) / end < 0.75 or min(band[x] for x in span) < 0.4
+                or sum(top[x] for x in span) / end < 0.7 or sum(low[x] for x in span) / end < 0.7):
+            return 0                                          # not tall and nearly solid from top to bottom
+        if sum(text[x] for x in span) / end < 0.04:
+            return 0                                          # red, but no letters in it: a red picture, left alone
+        return min(w // 4, math.ceil((end + 1) * w / _SW))   # (the column where it changes goes too)
+    return 0
+
+
+def cut_genesis_strip(img: pygame.Surface, system_id: str) -> pygame.Surface:
+    """A Genesis label scan without its own red GENESIS strip (see genesis_strip); anything else as it was."""
+    if system_id not in GENESIS_STRIP:
+        return img
+    cut = genesis_strip(img)
+    if not cut:
+        return img
+    w, h = img.get_size()
+    return img.subsurface((cut, 0, w - cut, h)).copy()
+
+
+def key_salt(system_id: str) -> str:
+    """Added to the label cache key (art.ArtCache.cache_path): only these systems' labels are drawn again."""
+    return GENESIS_KEY if system_id in GENESIS_STRIP else ""
+
+
 def trim_borders(img: pygame.Surface, tol: int = 16, limit: float = 0.2) -> pygame.Surface:
     """Remove plain-coloured edges (letterbox bars, scan margins)."""
     w, h = img.get_size()
@@ -150,6 +229,8 @@ def open_corners(img: pygame.Surface, share: float = 0.12, tol: int = 60) -> pyg
     see-through (flood within a small box, soft edge), so the cart's plastic shows there."""
     w, h = img.get_size()
     box = max(2, int(min(w, h) * share))
+    if min(w, h) <= int(box * 1.5):
+        return img             # too small for the corner samples (a 1x1 to 3x3 odd file): nothing to open, never an IndexError
     out = None
 
     def diff(a, b):
@@ -480,7 +561,7 @@ class Cover(tuple):
     art (never cut tighter)."""
 
 
-# Ports cartridges made by the older port cart maker: a 600x900 shell with the cover in the window (62, 84, 476, 700)
+# Ports cartridges made by ../steamgrid/make_carts.py: a 600x900 shell with the cover in the window (62, 84, 476, 700)
 PORT_COVER = Cover((62 / 600, 84 / 900, 476 / 600, 700 / 900))
 
 
@@ -510,7 +591,7 @@ def fit(img: pygame.Surface, w: int, h: int, system_id: str = "",
             label = pico8_label(img)
             if label is not None:
                 return pygame.transform.smoothscale(label, (w, h))
-        return whole_label(img, w, h)
+        return whole_label(cut_genesis_strip(img, system_id), w, h)
     if cart_label:
         return pygame.transform.smoothscale(_crop_to(crop_cart_photo(img, cart_label), w / h), (w, h))
     if system_id == "pico8":

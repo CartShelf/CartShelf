@@ -7,7 +7,7 @@ Adding a favourite keeps its hop and sparkles. Which builds have it: motion.MOVE
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from .record import record   # (not dataclasses: no exec() at import, 4b)
 
 import pygame
 
@@ -25,7 +25,7 @@ SIDE = (150, 150, 158)                # the side carts' dimming
 _cache: dict = {}
 
 
-@dataclass
+@record
 class Peel(motion.Timed):
     key: str = ""
     level: str = "full"

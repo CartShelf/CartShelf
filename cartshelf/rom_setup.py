@@ -1,4 +1,4 @@
-"""First-start ROM folder setup for the PC build (2026-11-22).
+"""First-start ROM folder setup for the PC build (owner-approved, 2026-11-22; needed for the friend build).
 
 The handheld never shows it (its ROMs are always /userdata/roms).
 

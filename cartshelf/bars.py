@@ -19,6 +19,7 @@ the one it always was.
 """
 from __future__ import annotations
 
+import os
 import random
 
 import pygame
@@ -345,13 +346,82 @@ def _hline(s, colour, y) -> None:
 BRIGHT_SPAN = 0.2   # the bright-speck map's full scale: a factor of 1.2 (two or three specks on one pixel)
 _grain_maps: dict = {}
 
+# The grain map kept on the card (SP timing 2026-12-03: 159 ms in every new process, so in every return after a handed-over game;
+# a bar itself is 11-13 ms and stays drawn in code): <DISK>/bars-grain-<W>x<H>-<key>.bin, the key from this file's own text, so a
+# change here makes it again. App sets DISK (not for headless runs); None = memory only.
+DISK = [None]
+_GRAIN_MAGIC = b"CSGRN1"
+
+
+def _grain_file(W: int, H: int):
+    folder = DISK[0]
+    if folder is None:
+        return None
+    try:
+        import hashlib
+        from pathlib import Path
+        src = Path(__file__).read_bytes()
+    except OSError:
+        return None
+    key = hashlib.sha256(src + repr((W, H, BRIGHT_SPAN)).encode("utf-8")).hexdigest()[:16]
+    return Path(folder) / f"bars-grain-{W}x{H}-{key}.bin"
+
+
+def _grain_load(W: int, H: int):
+    """(dark, bright) kept by an earlier start, or None."""
+    import struct
+    path = _grain_file(W, H)
+    if path is None:
+        return None
+    try:
+        data = path.read_bytes()
+        n = W * H * 3
+        head = len(_GRAIN_MAGIC) + 8
+        if not data.startswith(_GRAIN_MAGIC) or struct.unpack("<II", data[len(_GRAIN_MAGIC):head]) != (W, H) or len(data) != head + 2 * n:
+            return None
+        maps = []
+        for at in (head, head + n):
+            pic = pygame.Surface((W, H))                 # (the same kind of Surface as when it is made)
+            pic.blit(pygame.image.frombuffer(data[at:at + n], (W, H), "RGB"), (0, 0))
+            maps.append(pic)
+        return tuple(maps)
+    except (OSError, ValueError, struct.error, pygame.error):
+        return None
+
+
+def _grain_save(W: int, H: int, maps) -> None:
+    """Keep the grain map for the next start (whole or not at all); older ones of this size go."""
+    import struct
+    path = _grain_file(W, H)
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(exist_ok=True)              # (only cache/ in the data folder: one that is gone is never made again)
+        tobytes = getattr(pygame.image, "tobytes", None) or pygame.image.tostring     # (pygame-ce / classic pygame on the SP)
+        body = b"".join(tobytes(m, "RGB") for m in maps)
+        tmp = path.with_name(path.name + ".part")
+        tmp.write_bytes(_GRAIN_MAGIC + struct.pack("<II", W, H) + body)
+        from . import safe_fs
+        safe_fs.replace(tmp, path)                  # (retried while Windows holds it a moment)
+        for old in path.parent.glob(f"bars-grain-{W}x{H}-*.bin"):
+            if old != path:
+                old.unlink(missing_ok=True)
+    except (OSError, pygame.error) as exc:
+        import logging
+        logging.getLogger(__name__).warning("bar grain not kept: %s", exc)
+
 
 def _grain_map(W: int, H: int):
     """The plastic grain as two pictures (2026-11-22, SP: drawing it speck by speck was 77 % of an 8 s
     start-up): `dark`, a grey to multiply by (factor x 255 where specks darken, white elsewhere), and `bright`,
     a grey for how much specks lighten ((factor - 1) / BRIGHT_SPAN x 255, black elsewhere). The same specks as
-    before: seed 11, one per 6 real pixels, x0.94-1.06, a pixel hit twice gets both. Made once a size."""
+    before: seed 11, one per 6 real pixels, x0.94-1.06, a pixel hit twice gets both. Made once a size, then kept
+    on the card (DISK)."""
     maps = _grain_maps.get((W, H))
+    if maps is None:
+        maps = _grain_load(W, H)
+        if maps is not None:
+            _grain_maps[(W, H)] = maps
     if maps is None:
         rng = random.Random(11)
         factors: dict = {}
@@ -370,6 +440,7 @@ def _grain_map(W: int, H: int):
                 v = min(255, round(255 * (f - 1) / BRIGHT_SPAN))
                 bright.set_at((x, y), (v, v, v))
         maps = _grain_maps[(W, H)] = (dark, bright)
+        _grain_save(W, H, maps)
     return maps
 
 
@@ -622,27 +693,113 @@ def _shut(layers, sid):
     return slot_door.shut(layers, sid)
 
 
-def _old_layer(c, theme, fade_from, cart_w, name: str, y_off: int) -> None:
+# -- the memo: a bar half drawn again over the same pixels is put back in one copy ------------------------------------
+
+MEMO = [os.environ.get("CARTSHELF_BAR_CACHE", "") != "off"]    # "off": every frame blends the layers, as before
+HALO_ALPHA = 110
+
+
+class Memo:
+    """One half of the bar as last drawn: the pictures it blitted (in order, where, at what alpha), the pixels under
+    them before, and the pixels after. Drawn again with the same pictures at the same places over the same pixels, the
+    result can only be the same pixels: they are put back in one plain copy instead of blending every layer again.
+    (Owner-approved 2026-12-04, the second change from the SP frame-parts measurement: the bar's two halves were 4-6.6 ms
+    of every shelf frame on the RG SP, though on most of those frames they hadn't changed.)
+
+    Exact by its making, so nothing needs to tell it about a change: a new clock minute, battery level, charging, a
+    theme, a console colour, the text size, the Games size or the opening's width all give other pictures (each
+    picture is compared by identity: the memo holds the ones it used, so their ids can't be taken by new ones); a cart in
+    the slot, the background, desk stickers, a video behind, anything drawn under the bar shows in the pixels under it;
+    a clip on the canvas is part of the key.
+    Only a half drawn over a canvas without per-pixel alpha is kept (the shelf's canvas, the RG SP's screen)."""
+    __slots__ = ("key", "rect", "under", "out", "hits", "drawn")
+
+    def __init__(self):
+        self.key = self.rect = self.under = self.out = None
+        self.hits = self.drawn = 0
+
+    def draw(self, c, blits, keep: bool = True) -> bool:
+        """Blit `blits` [(picture, (x, y), alpha or None)] onto c in order, or put back the same result. True = put back."""
+        rect = _reach(c, blits) if keep and MEMO[0] and not c.get_flags() & pygame.SRCALPHA else None
+        if rect is None:
+            self.key = self.under = self.out = None
+            _blit_all(c, blits)
+            return False
+        key = (tuple(blits), tuple(c.get_clip()))          # (a clip drawn under keeps part of the bar out)
+        under = _pixels(c, rect)
+        if rect == self.rect and under == self.under and key == self.key:
+            c.blit(self.out, rect.topleft)
+            self.hits += 1
+            return True
+        _blit_all(c, blits)
+        self.key, self.rect, self.under, self.out = key, rect, under, c.subsurface(rect).copy()
+        self.drawn += 1
+        return False
+
+
+BACK, FRONT = Memo(), Memo()
+
+
+def _reach(c, blits):
+    """The part of c the blits touch, or None."""
+    area = None
+    for s, at, _ in blits:
+        r = pygame.Rect(at, s.get_size())
+        area = r if area is None else area.union(r)
+    if area is None:
+        return None
+    area = area.clip(c.get_rect())
+    return area if area.w > 0 and area.h > 0 else None
+
+
+def _pixels(c, rect) -> bytes:
+    """The canvas's pixels in `rect`, to compare. The bar's whole rows (x 0, the canvas's width): a plain copy of that
+    part of the canvas's memory (0.1 ms where converting them pixel by pixel took about as long as blending the bar)."""
+    if rect.x == 0 and rect.w == c.get_width():
+        pitch = c.get_pitch()
+        buf = c.get_buffer()                   # (the canvas stays locked while this is held: dropped before drawing)
+        try:
+            with memoryview(buf) as m:
+                return m[rect.y * pitch:rect.bottom * pitch].tobytes()
+        finally:
+            del buf
+    return pygame.image.tobytes(c.subsurface(rect), "RGB")
+
+
+def _blit_all(c, blits) -> None:
+    faded: dict = {}
+    for s, at, alpha in blits:
+        if alpha is not None:                  # (a text's halo: a copy at that alpha, made once per half)
+            k = (id(s), alpha)
+            if k not in faded:
+                faded[k] = s.copy()
+                faded[k].set_alpha(alpha)
+            s = faded[k]
+        c.blit(s, at)
+
+
+def _old_layer(c, theme, fade_from, cart_w, name: str, y_off: int) -> list:
     """While the bottom cross-fades (Renderer.bottom): the old console's layer under the new one."""
     old_sid, _, old_w = fade_from
     layers = bar_layers(theme, old_sid, cart_w, old_w, c.get_width())
     if layers:
         layer = _shut(layers, old_sid) if name == "shut" else layers[name]
-        c.blit(layer, (0, c.get_height() - layer.get_height() + y_off))
+        return [(layer, (0, c.get_height() - layer.get_height() + y_off), None)]
+    return []
 
 
 def draw_bar_back(c, theme, y_off: int = 0, system_id=None, cart_w=None, slot_w=None, fade_from=None, door=None) -> None:
     """The inside of the entry: drawn before the games. `fade_from` = (old system id, fade, its opening
     width) while the bottom changes to another console's (Renderer._fade_from)."""
     layers = bar_layers(theme, system_id, cart_w, slot_w, c.get_width())
-    if fade_from:
-        _old_layer(c, theme, fade_from, cart_w, "back", y_off)
+    blits = _old_layer(c, theme, fade_from, cart_w, "back", y_off) if fade_from else []
     if layers:
         back = _faded(layers["back"], fade_from[1]) if fade_from else layers["back"]
-        c.blit(back, (0, c.get_height() - back.get_height() + y_off))
+        blits.append((back, (0, c.get_height() - back.get_height() + y_off), None))
         if door is not None:
             from . import slot_door
-            slot_door.draw_back(c, layers, system_id, door, y_off)
+            blits += slot_door.back_blits(c, layers, system_id, door, y_off)
+    BACK.draw(c, blits, keep=not fade_from)          # (a cross-fade's faded copies are new each frame)
 
 
 def draw_bar_front(c, renderer, theme, level, charging, y_off: int = 0,
@@ -651,52 +808,51 @@ def draw_bar_front(c, renderer, theme, level, charging, y_off: int = 0,
     """The bar itself (in front of a cart going in), then battery and clock. `door`: the slot's (slot_door.state); `doors`: this build shows them."""
     w, h = c.get_size()
     layers = bar_layers(theme, system_id, cart_w, slot_w, w)
+    blits: list = []
     if layers:
         name = ("front" if door[1] > 0 else "shut") if door is not None else "plugged" if closed else "front"
         layer = _shut(layers, system_id) if name == "shut" else layers[name]
         bar_h, notch, light = layer.get_height(), layers["notch"], layers["text"]
         if fade_from:
-            _old_layer(c, theme, fade_from, cart_w, name if not doors else "shut", y_off)
+            blits += _old_layer(c, theme, fade_from, cart_w, name if not doors else "shut", y_off)
             layer = _faded(layer, fade_from[1])
-        c.blit(layer, (0, h - bar_h + y_off))
+        blits.append((layer, (0, h - bar_h + y_off), None))
         if door is not None and door[1] > 0:
             from . import slot_door
-            slot_door.draw_front(c, layers, system_id, door, y_off)
+            blits += slot_door.front_blits(c, layers, system_id, door, y_off)
         text_mid = layers.get("text_mid")
     else:
         bar_h, notch, light = P(BAR_H), P(DRAWN_NOTCH), LIGHT_TEXT
-        c.blit(drawn_bar(renderer, theme, w), (0, h - bar_h + y_off))
+        blits.append((drawn_bar(renderer, theme, w), (0, h - bar_h + y_off), None))
         text_mid = None
-    if flash > 0 and door is None:  # the click as a cart seats: a thin glow along the entry's edge
+    glowing = flash > 0 and door is None
+    if glowing:  # the click as a cart seats: a thin glow along the entry's edge
         glow = pygame.Surface((notch + P(24), P(10)), pygame.SRCALPHA)
         pygame.draw.ellipse(glow, (255, 244, 205, int(90 * flash)), glow.get_rect())
         pygame.draw.line(glow, (255, 250, 230, int(200 * flash)), (P(12), P(5)), (notch + P(12), P(5)), P(2))
-        c.blit(glow, (w // 2 - glow.get_width() // 2, h - bar_h + y_off - P(2)))
+        blits.append((glow, (w // 2 - glow.get_width() // 2, h - bar_h + y_off - P(2)), None))
     from .art import text
     mid = h - bar_h + (text_mid if text_mid else bar_h // 2 + P(4)) + y_off
     # a soft outline in the opposite colour keeps text readable on any plastic
     halo = (0, 0, 0) if sum(light) > 380 else (255, 255, 255)
 
     def outlined(size, words, at):
-        back = text(size, words, halo).copy()
-        back.set_alpha(110)
+        back = text(size, words, halo)
         for dx, dy in ((1, 1), (-1, 0), (1, 0), (0, -1)):
-            c.blit(back, (at[0] + P(dx), at[1] + P(dy)))
-        img = text(size, words, light)
-        c.blit(img, at)
-        return img
+            blits.append((back, (at[0] + P(dx), at[1] + P(dy)), HALO_ALPHA))
+        blits.append((text(size, words, light), at, None))
 
-    if quiet:   # a cart going in / coming out: just the slot, like slot
-        return
-    # owner, 2026-11-21 (layout B): the clock always bottom LEFT, the battery bottom right, on
-    # every screen, with or without the bar, so the clock never jumps between pages
-    clock = text(P(22), renderer.clock_text(), light)
-    outlined(P(22), renderer.clock_text(), (P(18), mid - clock.get_height() // 2))
-    if level is not None:
-        txt = text(P(22), f"{level}%", light)
-        x = w - P(18) - txt.get_width()
-        outlined(P(22), f"{level}%", (x, mid - txt.get_height() // 2))
-        # owner 2026-11-22: four segments, the lightning bolt inside while charging (battery_icon.py)
-        from .battery_icon import icon as battery_icon
-        bat = battery_icon(level, charging, light, layers.get("battery") if layers else None)
-        c.blit(bat, (x - P(8) - bat.get_width(), mid - bat.get_height() // 2))
+    if not quiet:   # (quiet: a cart going in / coming out: just the slot, like slot)
+        # owner, 2026-11-21 (layout B): the clock always bottom LEFT, the battery bottom right, on
+        # every screen, with or without the bar, so the clock never jumps between pages
+        clock = text(P(22), renderer.clock_text(), light)
+        outlined(P(22), renderer.clock_text(), (P(18), mid - clock.get_height() // 2))
+        if level is not None:
+            txt = text(P(22), f"{level}%", light)
+            x = w - P(18) - txt.get_width()
+            outlined(P(22), f"{level}%", (x, mid - txt.get_height() // 2))
+            # owner 2026-11-22: four segments, the lightning bolt inside while charging (battery_icon.py)
+            from .battery_icon import icon as battery_icon
+            bat = battery_icon(level, charging, light, layers.get("battery") if layers else None)
+            blits.append((bat, (x - P(8) - bat.get_width(), mid - bat.get_height() // 2), None))
+    FRONT.draw(c, blits, keep=not fade_from and not glowing)    # (their faded copies / glow are new each frame)

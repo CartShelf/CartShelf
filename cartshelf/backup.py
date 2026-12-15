@@ -57,7 +57,17 @@ NEEDS_RESCAN = ("custom_shelves.json", "rom_folders.json", "not_sure.json", "fou
 # every other *.json CartShelf names, and why it is not in a backup (a new one goes here or into FILES)
 LEFT_OUT = {
     "accounts.json": "log-ins: never in a backup",
+    "game.json": "the in-game menu's name line for the game starting now (ingame/kit.py): made again before every game",
+    "changes.json": "the in-game menu's edits for This game, applied once by CartShelf after the game (ingame/extras.py)",
+    "ach-fresh.json": "a fresher RetroAchievements list from the in-game menu, saved by CartShelf after the game (ingame/extras.py)",
+    "ach-now.json": "the in-game menu's achievements list for its drawing child (ingame/watcher.py): made again when needed",
+    "ach-refresh.json": "when the in-game menu last asked RetroAchievements (its pacing; ingame/watcher.py)",
+    "achievements.json": "port_achievements.py: kept in each port's own folder on the card (roms/ports/<port>/), not in the data folder",
+    ".options.json": "launch_options.py: a port's launch-settings declaration (<stem>.options.json), shipped with the port in roms/ports/.cartshelf/, not in the data folder",
     "cartshelf-backup.json": "the backup's own list of what is in it",
+    "store.json": "port_store.py: the private port store's list as last fetched (port_store/); fetched again with the key",
+    "installed.json": "port_store.py: which store version of each port is on this handheld's card (port_store/): this card's own",
+    "journal.json": "port_store.py: the last port update's roll-back list, beside the backed-up files it names (port_store/backup/)",
     "retroshelf-backup.json": "a backup's own list, in one made before the rename (2026-11-28): read, never made",  # RENAME-STEP2
     # this device's own: wrong or harmful on another one
     "known_games.json": "what this library's scans have seen; an older or foreign one would flood New Games",
@@ -68,6 +78,8 @@ LEFT_OUT = {
     "cores.json": "which cores ran on this device; restored elsewhere it would hide the missing-core question",
     "folder_help.json": "which folders were opened to emulators on this device",
     "android_out.json": "what was open when the app was left",
+    "index.json": "cache/shells/index.json: which kept cart shells were used when (shell_store.py); a cache, made again",
+    "set-aside.json": "update/set-aside.json: CartShelf versions that didn't start on this handheld (self_update.py); about this card's install, not the user's",
     "place.json": "handoff/place.json: where the user was while a game runs; read once when CartShelf comes back (handoff.py)",
     # a copy, or made again by itself
     "scan-report-games.json": "the game names of the last PC scan report; the next report writes it again",
@@ -79,6 +91,8 @@ LEFT_OUT = {
     "missing.json": "cache of covers that were not found",
     "progress.json": "RetroAchievements progress, fetched again after signing in",
     "hashes.json": "cache of game file hashes",
+    "storage.json": "cache/storage.json: the last count of what fills this card (storage_view.py); counted again",
+    "storage-games.json": "cache/storage-games.json: the biggest game files of that count (Free up space); counted again",
     # not settings in the data folder
     "carts.json": "ships with the cart pictures",
     "build.json": "ships inside the Android app",

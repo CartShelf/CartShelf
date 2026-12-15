@@ -3,7 +3,7 @@
     python3 -m cartshelf.diagnostics
 
 Run by "CartShelf Diagnostics" in Ports (device/knulli/CartShelf Diagnostics.sh),
-which appends this output to system/retroshelf/diagnostics.txt.  [RENAME-STEP2]
+which appends this output to system/cartshelf/diagnostics.txt (system/retroshelf on a card not moved yet).
 
 It changes nothing: games are never launched (dry run is forced), nothing is
 saved, and the insert animation is played without starting a game. Each part
@@ -813,7 +813,7 @@ def profile(app, pygame):
     start = text.find("ncalls")
     lines = (text[start:] if start >= 0 else text).splitlines()
     for line in lines:
-        if "time.wait" not in line and "event.wait" not in line:   # the idle waits
+        if not any(w in line for w in ("time.wait", "event.wait", "event.peek", "time.sleep")):   # the idle waits (rest.wait_for_event)
             print(line)
     press(pygame.K_ESCAPE)
     run(0.5)
@@ -873,7 +873,7 @@ def main() -> int:
         bench_open_all(app, pygame)      # after the others: it forgets every drawn cart
         memory()
         perf_log(cfg)
-        message(app, pygame, "Diagnostics finished.", "The report is in system/retroshelf/diagnostics.txt")  # RENAME-STEP2
+        message(app, pygame, "Diagnostics finished.", "The report is in system/cartshelf/diagnostics.txt")
         time.sleep(2.5)
         pygame.quit()
     print("\n== SUMMARY")

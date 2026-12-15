@@ -33,7 +33,7 @@ from pathlib import Path
 HELD = Path("/var/run/volume-button.held")
 # written by CartShelf's volume-key.sh on every MENU + volume press (uptime, 1/100 s)
 BRIGHTNESS_MARK = Path("/var/run/cartshelf-brightness-key")
-OLD_BRIGHTNESS_MARK = Path("/var/run/retroshelf-brightness-key")   # an older volume-key.sh writes only this one: read when the new one isn't there  # RENAME-STEP2
+OLD_BRIGHTNESS_MARK = Path("/var/run/retroshelf-brightness-key")   # an older volume-key.sh writes only this one: read when the new one isn't there  # OLD-NAME
 # written by CartShelf's volume-key.sh each time one of the four volume keys is let go (2026-11-28). A quick tap's held
 # file lives only ~50 ms now (volume-key.sh lets volume-button go at once), shorter than a check: this one stays.
 KEY_UP = Path("/var/run/cartshelf-volume-key.up")
@@ -268,6 +268,7 @@ class LevelWatcher:
         self.key_up = key_up
         self.sleep = sleep
         self.latest = None
+        self.on_post = None   # called (this thread) when a new level is shown: App ends a resting wait (rest.wake)
         self.paused = False   # while a game runs
         self._stop = False
         self.thread = None
@@ -312,6 +313,8 @@ class LevelWatcher:
     def _post(self, kind: str, value) -> None:
         if value is not None:
             self.latest = (kind, int(value), time.monotonic())
+            if self.on_post is not None:
+                self.on_post()
 
     def brightness_now(self):
         """Brightness in %, from the backlight itself when there is one. Not from

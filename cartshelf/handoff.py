@@ -30,7 +30,12 @@ Memory (the "game memory" line): the stay-open way logs CartShelf's own memory b
 is gone while the game runs, so it logs MemAvailable on the way back: place.json's "mem" (just before CartShelf closed) and the
 loop's result "avail" (kB, just before the game started).
 
-It happens only when every gate is open (`mode`): the setting (cfg.game_memory "exit"), the loop's CARTSHELF_HANDOFF=1, the handheld,
+Per game (owner 2026-12-01: "keep it running behind globally ... and then on sts2 ... a game setting for that game"): START > This
+game > While playing, Default / Close CartShelf / Stay open, saved in config.json "game_memory_games" (game key -> "exit" / "stay";
+Default = no entry); `chosen` = the game's own choice, else the global one. The loop always starts CartShelf ready for a handoff, so
+a game set to Close CartShelf is handed over even when the global setting is Stay open.
+
+It happens only when every gate is open (`mode`): the setting (`chosen`: the game's, else cfg.game_memory, "exit"), the loop's CARTSHELF_HANDOFF=1, the handheld,
 no dry run, no handoff-off file (the loop writes it when CartShelf didn't come back), and no background job (`busy`: those would be cut
 off). Otherwise the game runs inside CartShelf as before, with game_memory.free (option #1)."""
 from __future__ import annotations
@@ -42,7 +47,7 @@ import shlex
 import struct
 import threading
 import time
-from dataclasses import dataclass
+from .record import record   # (not dataclasses: no exec() at import, 4b)
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -55,10 +60,15 @@ FRAME_MAGIC = b"CSF2"
 READY_FRAMES = 2          # live frames in a row without a stand-in cart: the shelf is there, the picture goes
 HOLD_MAX = 3.0            # s: the picture never stays longer (a cart whose art never comes)
 FADE = 0.2                # s: the picture fades into the live shelf
+REHEARSE = (0.2, 0.45, 0.7, 0.95)   # points of the eject drawn once behind the picture before it goes (`rehearse`; owner 2026-12-02:
+                                    # the eject's first frames took 0.35-0.5 s each on the SP; what they make is made unseen)
 OFF = "handoff-off"       # the loop: CartShelf didn't come back after a game; launches stay inside until a newer app
 PREP_AFTER = 20.0         # s after a start after a game: the art preparation begins
-JOB_THREADS = {"quiet-rescan", "rescan", "device-job", "moonlight-pair", "trash-look", "art-download"}
+JOB_THREADS = {"quiet-rescan", "rescan", "device-job", "moonlight-pair", "trash-look", "art-download",
+               "cartshelf-update", "knulli-update"}   # self_update / knulli_check (2026-12-01)
 SETTING = [("exit", "Close CartShelf"), ("stay", "Stay open")]
+CHOICES = ("exit", "stay")
+GAMES = "game_memory_games"   # config.json: game key -> "exit" / "stay", this game's own While playing (START > This game)
 SETTING_HELP = {"exit": "While a game runs, CartShelf closes so the game gets all the memory, and opens again where you were "
                         "(a few seconds).",
                 "stay": "CartShelf stays open behind the game and is back at once; it lets go of what it can while the game runs."}
@@ -68,11 +78,38 @@ def folder(cfg) -> Path:
     return Path(cfg.data_dir) / FOLDER
 
 
-def mode(cfg, environ=None) -> str:
-    """"exit" when this launch may hand the game to the loop, else "stay"."""
+def game_choice(cfg, game) -> str:
+    """This game's own While playing: "exit", "stay", or "" (Default: the global setting)."""
+    own = getattr(cfg, GAMES, None)
+    key = getattr(game, "key", None)
+    got = own.get(key) if isinstance(own, dict) and isinstance(key, str) else None
+    return got if got in CHOICES else ""
+
+
+def chosen(cfg, game=None) -> str:
+    """What While playing says for this game: its own choice, else the global one ("exit" / "stay")."""
+    got = game_choice(cfg, game) if game is not None else ""
+    if got:
+        return got
+    value = getattr(cfg, "game_memory", "exit")
+    return value if value in CHOICES else "exit"
+
+
+def set_game(cfg, game, value: str) -> None:
+    """This game's While playing: "exit" / "stay", or "" = Default (its entry goes)."""
+    from .config import save_setting
+    own = getattr(cfg, GAMES, None)
+    own = {k: v for k, v in own.items() if isinstance(k, str) and k != game.key and v in CHOICES} if isinstance(own, dict) else {}
+    if value in CHOICES:
+        own[game.key] = value
+    save_setting(cfg, GAMES, own)
+
+
+def mode(cfg, environ=None, game=None) -> str:
+    """"exit" when this launch (of `game`, None = the global setting only) may hand the game to the loop, else "stay"."""
     from . import game_memory
     env = os.environ if environ is None else environ
-    if getattr(cfg, "game_memory", "exit") != "exit" or env.get("CARTSHELF_HANDOFF") != "1":
+    if chosen(cfg, game) != "exit" or env.get("CARTSHELF_HANDOFF") != "1":
         return "stay"
     if getattr(cfg, "dry_run", False) or getattr(cfg, "demo", False) or not game_memory.handheld(cfg):
         return "stay"
@@ -113,6 +150,15 @@ def uptime() -> float | None:
         return float(Path("/proc/uptime").read_text(encoding="ascii").split()[0])
     except (OSError, ValueError, IndexError):
         return None
+
+
+def since_end(record, now_up=None) -> float | None:
+    """ms from the handed-over game's end (the loop's result) to now, or None when either is unknown (start_steps.py's first step)."""
+    end = ((record or {}).get("result") or {}).get("end")
+    now_up = uptime() if now_up is None else now_up
+    if end is None or now_up is None:
+        return None
+    return 1000 * max(0.0, now_up - end)
 
 
 def _script(cmd) -> str:
@@ -221,7 +267,7 @@ def after_game(cfg, environ=None):
     return {"place": place, "result": result} if isinstance(place, dict) else None
 
 
-@dataclass
+@record
 class Hold:
     """The picture the player left, over the live shelf until that is ready (App._held; `over` each frame)."""
     pic: object                     # pygame.Surface
@@ -231,6 +277,7 @@ class Hold:
     fade_at: float | None = None    # when the live shelf took over
     clean: int = 0                  # live frames in a row without a stand-in cart
     eject: tuple | None = None      # (game key, seconds): the eject, started when the picture goes
+    rehearsed: bool = False         # the eject drawn once behind the picture (`rehearse`)
 
 
 def _read_frame(path: Path, size, stamp):
@@ -289,6 +336,11 @@ def over(app, standins: int, now: float | None = None) -> None:
         if why is None:
             app.canvas.blit(h.pic, (0, 0))
             return
+        if why == "ready" and h.eject is not None and not h.rehearsed:
+            h.rehearsed = True
+            rehearse(app, h.eject)          # behind the picture: this frame still shows it, the next one lets go
+            app.canvas.blit(h.pic, (0, 0))
+            return
         let_go(app, why, now)
         h = app._held
         if h is None:
@@ -299,6 +351,31 @@ def over(app, standins: int, now: float | None = None) -> None:
         return
     h.pic.set_alpha(max(0, min(255, round(255 * (1 - k)))))
     app.canvas.blit(h.pic, (0, 0))
+
+
+def rehearse(app, eject) -> int:
+    """Draw the eject at REHEARSE points once, under the picture (which is put back over the canvas after): the cart at its slot sizes,
+    the bar sliding, whatever those frames make for the first time is made now, unseen, so the eject itself runs smoothly (owner
+    2026-12-02, picked D: on the SP its first two frames took 0.35-0.5 s each). Nothing stays: the animation clock and the effects are
+    put back. Returns the frames drawn."""
+    key, secs = eject
+    if not getattr(app.cfg, "animations", True) or app.mode != "shelf" or app.game is None or app.game.key != key:
+        return 0
+    from . import slot_show
+    t, drawn = app.t, 0
+    fx = app.fx.add("eject", t - slot_show.SEATED * secs, secs, key=key, played=slot_show.depth())
+    try:
+        for p in REHEARSE:
+            app.t = fx.start + p * secs
+            app._render_live()
+            drawn += 1
+    except Exception:  # noqa: BLE001 - a head start must never stop the way back
+        log.exception("after the game: the eject not drawn ahead")
+    finally:
+        app.t = t
+        if fx in app.fx.items:
+            app.fx.items.remove(fx)
+    return drawn
 
 
 def let_go(app, why: str, now: float | None = None) -> None:
@@ -406,6 +483,35 @@ def memory(place, result) -> None:
         log.info("game memory: %.0f MB -> %.0f MB available for the game (CartShelf closed while it ran)", before, avail / 1024)
 
 
+SHOWN = "first-frame"   # written at the first frame after a game: the start loop stops waiting for it (its FIRST_FRAME_S)
+
+
+def loop_waits(environ=None):
+    """None, unless the start loop started us after a game: then it waits for our first frame, whether or not the game's record can be
+    read. Returned: the loop's file in RAM to write then (CARTSHELF_FIRST_FRAME, /tmp/cartshelf_first_frame; "" from an older loop)."""
+    env = os.environ if environ is None else environ
+    if env.get("CARTSHELF_AFTER_GAME") != "1":
+        return None
+    return env.get("CARTSHELF_FIRST_FRAME", "")
+
+
+def shown(cfg, ram: str = "") -> bool:
+    """At the first frame of a start after a game (loop_waits): tell the start loop CartShelf came back (owner 2026-12-03: after
+    StS2's 20:01 end CartShelf hung before its first frame, until a power-off). Also with no readable record: without it the loop
+    would end a CartShelf that is fine. Two places, either one counts: `ram` (/tmp: written even with the card full or read-only)
+    and DATA/handoff/SHOWN. True when at least one was written."""
+    done = False
+    for path in ([Path(ram)] if ram else []) + [folder(cfg) / SHOWN]:
+        try:
+            if path.parent == folder(cfg):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("1\n", encoding="utf-8")
+            done = True
+        except OSError as exc:
+            log.warning("after the game: %s not written: %s", path, exc)
+    return done
+
+
 def first_frame(app, record) -> None:
     """perf.log / cartshelf.log: how long the way back took, from the game's end to CartShelf's first frame."""
     end_up, now_up = record["result"].get("end"), uptime()
@@ -426,3 +532,19 @@ def setting_item(app):
     item = Item("While playing", "choice", options=SETTING, get=lambda: getattr(cfg, "game_memory", "exit"), set=put,
                 help=SETTING_HELP.get(value, SETTING_HELP["exit"]))
     return item
+
+
+def game_item(app, game):
+    """START > This game > While playing (owner 2026-12-01): Default (the global setting, in its words) / Close CartShelf / Stay open,
+    for this game only. On the handheld only, as the global row."""
+    from .menus import Item
+    cfg = app.cfg
+    words = dict(SETTING)
+
+    def options():
+        return [("", f"Default: {words[chosen(cfg)]}")] + SETTING
+
+    def help_words():
+        return f"For this game only. Default follows System > Advanced > While playing (now: {words[chosen(cfg)]})."
+    return Item("While playing", "choice", options=options(), get=lambda: game_choice(cfg, game),
+                set=lambda v: set_game(cfg, game, v), help=help_words())

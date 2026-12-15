@@ -12,12 +12,21 @@
 # loop writes DATA/handoff-off (launches then stay inside CartShelf, as before this change) and starts it once more the old
 # way, without the game's record. If that fails too, the loop ends with its code and the caller starts EmulationStation.
 # A newer app (APP/main.py newer than handoff-off) tries the handoff again.
+# Never a hang either (owner 2026-12-03: after StS2's 20:01 end CartShelf hung before its first frame, until a power-off): after a
+# game the loop waits for CartShelf's first frame (it writes TMP/cartshelf_first_frame, in RAM, and DATA/handoff/first-frame;
+# either one counts) at most FIRST_FRAME_S, looking once a second until then and never after. With none by then it ends that
+# CartShelf and starts it once the old way, without the game's record; games are still handed over after that (a hang may be the
+# game's memory, not this version). A second hang since power-on writes handoff-off (as above). Before a game, it never waits.
 #
 # A game that hangs: Knulli's MENU + START double press (knulli-softreset -> knulli-es-swissknife --emukill) ends what runs
 # under emulatorlauncher, TERM then kill -9; run.sh is that emulatorlauncher, so this wait ends and CartShelf comes back.
 # DATA/handoff/playing holds the loop's pid while it waits for a game; game-exit-key.sh (Knulli's key service, on every
 # MENU + START press) then leaves DATA/handoff/exit-pressed. A game that ends with an error after such a press was closed on
 # purpose: the result says "forced=1" (CartShelf comes back as after a normal quit, no message) and the plain retry is skipped.
+#
+# The in-game menu (owner, 2026-12-01: a tap of MENU in a game opens CartShelf's menu in front of it): while the game runs, the loop
+# also runs its watcher (APP/cartshelf/ingame/watcher.py, plain python3: it reads the pad and draws only when MENU is tapped) and
+# stops it when the game ends. A menu's "Quit game" leaves DATA/handoff/exit-pressed, as MENU + START does. No watcher file: as before.
 #
 # Nothing here keeps the handheld awake: the loop only waits for its child. Volume / brightness keys, the Wi-Fi watcher and
 # Knulli's power handling run on their own, as before. The paths below can be changed for tests (tests/test_handoff_loop.py).
@@ -27,12 +36,78 @@ PY=${CARTSHELF_PYTHON:-python3}
 PROC=${CARTSHELF_PROC:-/proc}
 TMP=${CARTSHELF_TMP:-/tmp}
 COME_BACK_S=${CARTSHELF_COME_BACK_S:-20}
+FIRST_FRAME_S=${CARTSHELF_FIRST_FRAME_S:-60}
+WATCH=${CARTSHELF_WATCH:-}          # tests: a fake watcher; else "$PY -m cartshelf.ingame.watcher"
+DMESG=${CARTSHELF_DMESG:-dmesg}     # tests: a fake kernel log
+LAYER_OFF=${CARTSHELF_LAYER_OFF:-}  # tests: a fake "layer --off"; else "$PY -S -m cartshelf.ingame.layer --off"
+LEFTOVERS=${CARTSHELF_LEFTOVERS:-}  # tests: a fake; else "$PY -S -m cartshelf.ingame.leftovers TOKEN"
 H="$DATA/handoff"
 OFF="$DATA/handoff-off"
+SHOWN="$TMP/cartshelf_first_frame"   # CartShelf's first frame after a game (in RAM: it can be written with the card full or read-only)
+HUNG="$TMP/cartshelf_hung"           # a hang after a game since power-on (the second one turns the handoff off)
 LOG="$DATA/boot.log"
 
 log() {
 	echo "$(date '+%F %T') $*" >> "$LOG"
+}
+
+watch_start() {   # the in-game menu's watcher beside the game (none when the app has none)
+	wpid=""
+	[ -f "$APP/cartshelf/ingame/watcher.py" ] || return 0
+	if [ -n "$WATCH" ]; then
+		"$WATCH" --data "$DATA" < /dev/null > /dev/null 2>&1 &
+	else
+		"$PY" -S -m cartshelf.ingame.watcher --data "$DATA" < /dev/null > /dev/null 2>&1 &   # -S: no site packages (less memory)
+	fi
+	wpid=$!
+}
+
+watch_stop() {   # TERM: the watcher always gives the game, the pad and the screen back first
+	local rc
+	[ -n "$wpid" ] || return 0
+	kill "$wpid" 2>/dev/null
+	wait "$wpid" 2>/dev/null
+	rc=$?
+	wpid=""
+	# It ends 0 after a TERM. Anything else (kill -9, the OOM killer) may have left the menu's hardware layer on over the screen:
+	# switch it off (layer.py: only ch0 lyr0, never the screen's own layer; nothing when it is already off).
+	if [ "$rc" != 0 ] && [ -f "$APP/cartshelf/ingame/layer.py" ]; then
+		log "in-game watcher ended with $rc: hardware layer off"
+		if [ -n "$LAYER_OFF" ]; then
+			"$LAYER_OFF" < /dev/null > /dev/null 2>&1
+		else
+			"$PY" -S -m cartshelf.ingame.layer --off < /dev/null > /dev/null 2>&1
+		fi
+	fi
+}
+
+leftovers() {   # the game's processes still running after it ended (its own mark, CARTSHELF_GAME, in their environment):
+	# TERM, then kill -9 after 2 s (leftovers.py; G3 2026-12-04: SlayTheSpire2 outlived its game with 422 MB, re-parented to init).
+	# Never CartShelf, this loop, SSH or Knulli's services. One line in the log when it ended anything.
+	local out
+	if [ -n "$LEFTOVERS" ]; then
+		out=$("$LEFTOVERS" "$1" < /dev/null 2>/dev/null)
+	elif [ -f "$APP/cartshelf/ingame/leftovers.py" ]; then
+		out=$("$PY" -S -m cartshelf.ingame.leftovers "$1" < /dev/null 2>/dev/null)
+	fi
+	[ -n "$out" ] && log "$out"
+	return 0
+}
+
+orphans() {   # $1 = CartShelf's exit code. After it ended with an error, a game it had started itself ("Stay open") may still run
+	# with no parent (gift SP 3, 2026-12-14: a crash during a RetroArch game left RetroArch running, then EmulationStation drew
+	# into the same screen: both mixed in blocks). Every process with a game mark (leftovers.py --any) is ended before anything
+	# else starts. Not after 0 (a normal close), 75/76 (handoff, update), 77 (another CartShelf runs, maybe its game) or 137/143
+	# (stopped on purpose: tests and installs let the game play on and CartShelf comes back after it).
+	local out
+	case "$1" in 0|75|76|77|137|143) return 0 ;; esac
+	if [ -n "$LEFTOVERS" ]; then
+		out=$("$LEFTOVERS" --any < /dev/null 2>/dev/null)
+	elif [ -f "$APP/cartshelf/ingame/leftovers.py" ]; then
+		out=$("$PY" -S -m cartshelf.ingame.leftovers --any < /dev/null 2>/dev/null)
+	fi
+	[ -n "$out" ] && log "CartShelf ended with $1: $out"
+	return 0
 }
 
 up() {
@@ -52,6 +127,52 @@ avail() {   # MemAvailable in kB (empty when unknown): what the game can get, wi
 	return 0
 }
 
+# The kernel's log around a game (owner 2026-12-03: StS2 ended with 247 = killed by signal 9 and no MENU + START press, then
+# CartShelf hung; the kernel's out-of-memory kill, if it was one, was gone after the reboot). Read once before the game (its last
+# "[seconds]" stamp) and once after it; nothing while it plays.
+kstamp() {
+	$DMESG 2>/dev/null | awk '/^\[ *[0-9]+\.[0-9]+\]/ { s = $0; sub(/^\[ */, "", s); sub(/\].*/, "", s); t = s }
+		END { print (t == "" ? 0 : t) }'
+}
+
+after_game_note() {   # $1 = kstamp before the game, $2 = its exit code: the memory left and the kernel's out-of-memory lines since
+	local m line
+	m=$(avail)
+	log "the game ended (exit $2)${m:+: $(( m / 1024 )) MB available}"
+	$DMESG 2>/dev/null | awk -v t0="$1" '/^\[ *[0-9]+\.[0-9]+\]/ { s = $0; sub(/^\[ */, "", s); sub(/\].*/, "", s)
+		if (s + 0 > t0 + 0 && tolower($0) ~ /out of memory|oom-kill|oom_reaper|killed process/) print }' | tail -n 4 |
+	while IFS= read -r line; do log "kernel during the game: $line"; done
+}
+
+start_cartshelf() {   # $1 = handoff, $2 = after a game. Sets hung=1 when, after a game, no first frame came within FIRST_FRAME_S
+	hung=0
+	if [ "$2" != 1 ]; then
+		CARTSHELF_HANDOFF=$1 CARTSHELF_AFTER_GAME=0 "$PY" main.py
+		return $?
+	fi
+	rm -f "$H/first-frame" "$SHOWN"
+	CARTSHELF_FIRST_FRAME="$SHOWN" CARTSHELF_HANDOFF=$1 CARTSHELF_AFTER_GAME=1 "$PY" main.py <&0 &
+	local pid=$! waited=0 n
+	while [ ! -e "$SHOWN" ] && [ ! -e "$H/first-frame" ] && kill -0 "$pid" 2>/dev/null; do
+		if [ "$waited" -ge "$FIRST_FRAME_S" ]; then
+			hung=1
+			log "CartShelf showed nothing within ${FIRST_FRAME_S} s after the game: ended it, starting it the old way"
+			kill "$pid" 2>/dev/null
+			for n in 1 2 3; do
+				kill -0 "$pid" 2>/dev/null || break
+				sleep 1
+			done
+			kill -9 "$pid" 2>/dev/null
+			wait "$pid" 2>/dev/null
+			return 1
+		fi
+		sleep 1
+		waited=$((waited + 1))
+	done
+	rm -f "$H/first-frame" "$SHOWN"
+	wait "$pid"
+}
+
 [ -f "$OFF" ] && [ "$APP/main.py" -nt "$OFF" ] && rm -f "$OFF" && log "a newer CartShelf: games are handed over again"
 
 rm -f "$H/playing" "$H/exit-pressed"      # (left by a power cut during a game)
@@ -60,16 +181,31 @@ cd "$APP" || exit 1
 while :; do
 	if [ -f "$OFF" ]; then handoff=0; else handoff=1; fi
 	began=$(up)
-	CARTSHELF_HANDOFF=$handoff CARTSHELF_AFTER_GAME=$after "$PY" main.py
+	start_cartshelf "$handoff" "$after"
 	code=$?
+	[ "$hung" = 1 ] || orphans "$code"
+	if [ "$hung" = 1 ]; then              # the old way once (no record: it may be what it hung on); later games as ever
+		mkdir -p "$H" && mv -f "$H/place.json" "$H/place.failed.json" 2>/dev/null
+		if [ -e "$HUNG" ]; then           # the second time since power-on: games stay inside CartShelf, as when it didn't come back
+			log "CartShelf hung after a game for the second time since power-on: games stay inside it from now on"
+			printf 'games stay inside CartShelf until a newer CartShelf is installed\n' > "$OFF"
+		else
+			echo 1 > "$HUNG"
+		fi
+		after=0
+		continue
+	fi
 	if [ "$code" = 75 ] && [ -f "$H/run.sh" ]; then
 		# a game handed over: run it, write down how it ended, bring CartShelf back
 		mem=$(avail)
+		k0=$(kstamp)
 		g0=$(up)
 		log "game handed over: CartShelf closed while it runs${mem:+ ($(( mem / 1024 )) MB available)}"
 		rm -f "$H/exit-pressed"
 		echo "$$" > "$H/playing"          # game-exit-key.sh: a MENU + START press during the game leaves exit-pressed
-		/bin/bash "$H/run.sh"
+		tok="$$-$(secs "$(up)")-$RANDOM"   # this game's mark, inherited by everything it starts (leftovers)
+		watch_start
+		CARTSHELF_GAME="$tok" /bin/bash "$H/run.sh"
 		gc=$?
 		g1=$(up)
 		forced=""
@@ -79,12 +215,15 @@ while :; do
 		fi
 		if [ "$gc" = 2 ] && [ $(( $(secs "$g1") - $(secs "$g0") )) -lt 5 ] && [ -f "$H/plain.sh" ] && [ -z "$forced" ]; then
 			log "emulatorlauncher refused the controller arguments: started without them"
-			/bin/bash "$H/plain.sh"
+			CARTSHELF_GAME="$tok" /bin/bash "$H/plain.sh"
 			gc=$?
 			g1=$(up)
 		fi
+		watch_stop                        # (after a Quit from the in-game menu it ends once its close sweep is done)
+		leftovers "$tok"
 		rm -f "$H/playing" "$H/exit-pressed"
 		printf 'code=%s start=%s end=%s%s%s\n' "$gc" "$g0" "$g1" "${mem:+ avail=$mem}" "$forced" > "$H/result.part" && mv -f "$H/result.part" "$H/result"
+		after_game_note "$k0" "$gc"
 		rm -f "$H/run.sh" "$H/plain.sh"
 		if [ -f "$H/remote" ]; then
 			printf 'exited %s\n' "$gc" > "$TMP/cartshelf_launch.result.tmp" && mv -f "$TMP/cartshelf_launch.result.tmp" "$TMP/cartshelf_launch.result"
@@ -96,10 +235,12 @@ while :; do
 		after=1
 		continue
 	fi
-	if [ "$after" = 1 ] && [ "$code" != 0 ] && [ "$code" != 75 ] && [ $(( $(secs "$(up)") - $(secs "$began") )) -lt "$COME_BACK_S" ]; then
+	# (76: CartShelf ends to restart into an update it staged; the start script does that, it isn't a failed return)
+	if [ "$after" = 1 ] && [ "$code" != 0 ] && [ "$code" != 75 ] && [ "$code" != 76 ] && [ $(( $(secs "$(up)") - $(secs "$began") )) -lt "$COME_BACK_S" ]; then
 		# CartShelf didn't come back after a game: never a black screen. The old way from now on, once more without the record.
 		log "CartShelf didn't start again after a game (exit $code): games stay inside it from now on; starting it the old way"
-		touch "$OFF"
+		# written, not touched: a plain touch on the SP's /userdata gives mtime 0 (2026-12-02), and main.py -nt it would always be true
+		printf 'games stay inside CartShelf until a newer CartShelf is installed\n' > "$OFF"
 		mkdir -p "$H" && mv -f "$H/place.json" "$H/place.failed.json" 2>/dev/null
 		after=0
 		CARTSHELF_HANDOFF=0 CARTSHELF_AFTER_GAME=0 "$PY" main.py

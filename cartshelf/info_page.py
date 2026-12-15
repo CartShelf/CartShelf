@@ -1,7 +1,8 @@
 """START > This game > Info (owner-approved 2026-11-22): one read-only card about the selected game.
 New module so app.py / menus.py only need a hook (see HOOKS). Both builds; nothing is written, nothing leaves the device.
 
-Shows: title, system, year, file name + size, play time / times started / last played (state.json "plays"), and flags
+Shows: title, system, year, file name + size, play time / times started / last played (state.json "plays"), last saved
+(last_save.py, 2026-12-05: "2 days ago, slot 3" / "none yet"; only where saves can be found), and flags
 (Favourite, Hidden, the custom folders it is in). Room for later: `status` (e.g. "Playing", "Beaten") and `stars`
 (0-5) are optional; when given they draw in the reserved band under the title, when None nothing is drawn and no
 gap is left. A game started by a link (Steam / Epic / Minecraft: LinkGame, `path` = an install folder) shows no file
@@ -107,8 +108,9 @@ def _file(game) -> tuple:
     return name, ""
 
 
-def build(game, state, folders=None, status=None, stars=None, now=None, details=True) -> dict:
-    """Everything the card shows, as words. `folders` = folders.load() (None = none)."""
+def build(game, state, folders=None, status=None, stars=None, now=None, details=True, saved=None) -> dict:
+    """Everything the card shows, as words. `folders` = folders.load() (None = none). `saved` = last_save's words
+    ("2 days ago, slot 3" / "none yet"), None = no row (a game whose saves can't be found)."""
     name, size = _file(game)
     key = game.key
     plays = (getattr(state, "plays", None) or {}).get(key) or {}
@@ -132,6 +134,8 @@ def build(game, state, folders=None, status=None, stars=None, now=None, details=
             rows.append(("Last played", ago))
     else:
         rows.append(("Play time", "not played yet"))
+    if saved is not None:
+        rows.append(("Last saved", saved))
     rows.append(("Flags", ", ".join(flags) if flags else "none"))
     rows.append(("Folders", ", ".join(in_folders) if in_folders else "none"))
     s = None if stars is None else max(0, min(MAX_STARS, int(stars)))
@@ -143,8 +147,13 @@ def build(game, state, folders=None, status=None, stars=None, now=None, details=
 def _from_app(app, game, details: bool) -> dict:
     from . import filters, folders
     status = filters.STATUS_NAMES.get(app.state.status.get(game.key, "")) or None
+    from . import last_save
+    try:
+        saved = last_save.for_game(app.cfg, game)
+    except Exception:  # noqa: BLE001 - a line on a card never stops it opening
+        saved = None
     return build(game, app.state, folders.load(app.cfg.data_dir), status=None if status == "None" else status,
-                 stars=app.state.stars.get(game.key), details=details)
+                 stars=app.state.stars.get(game.key), details=details, saved=saved)
 
 
 def edit_items(app, game) -> list:
@@ -252,9 +261,19 @@ def _lines(info: dict, size: int, width: int) -> list:
     return kept[key]
 
 
-def _rows(c, rows, x: int, y: int, width: int, label_w: int, label_size: int, value_size: int) -> int:
+ROW_PITCH, MIN_PITCH = 28, 22     # rows close up (to 22 at most) only when they wouldn't end above the hints
+
+
+def row_pitch(c, y: int, n: int) -> int:
+    """28 units apart, or less when n rows from y would run into the hints line (10 rows with the status band at
+    720x480: 26, 2026-12-05 "Last saved")."""
+    room = c.get_height() - Px(40) - y
+    return max(Px(MIN_PITCH), min(Px(ROW_PITCH), room // max(1, n)))
+
+
+def _rows(c, rows, x: int, y: int, width: int, label_w: int, label_size: int, value_size: int, pitch=None) -> int:
     """Label left, value right on a thin line like the menu lists; the y under the last one."""
-    pitch = Px(28)
+    pitch = pitch or Px(ROW_PITCH)
     for i, (label, value) in enumerate(rows):
         ry = y + i * pitch
         pygame.draw.line(c, TRACK, (x, ry + pitch - Px(4)), (x + width, ry + pitch - Px(4)), max(1, Px(1)))
@@ -374,12 +393,13 @@ def _band(c, info: dict, y: int) -> int:
 
 def _card_rows(c, info: dict, x: int, y: int, width: int, label_w: int, label_size: int, value_size: int) -> int:
     """The card's rows; the File row, chosen, is this game's file-name line (owner's pick A)."""
-    end = _rows(c, info["rows"], x, y, width, label_w, label_size, value_size)
+    pitch = row_pitch(c, y, len(info["rows"]))
+    end = _rows(c, info["rows"], x, y, width, label_w, label_size, value_size, pitch)
     spots = dict(info.get("edit") or ())
     at = next((i for i, (label, _) in enumerate(info["rows"]) if label == "File"), None)
     if "file" not in spots or at is None:
         return end
-    ry = y + at * Px(28)
+    ry = y + at * pitch
     bar = pygame.Rect(x - Px(6), ry - Px(1), width + Px(12), Px(25))
     if _chosen(info) == "file":
         pygame.draw.rect(c, CREAM, bar, border_radius=Px(6))

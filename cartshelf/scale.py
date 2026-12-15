@@ -17,19 +17,16 @@ the profile (or CARTSHELF_DRAW_SCALE on a PC, a developer switch while project B
 """
 from __future__ import annotations
 
-from typing import NamedTuple
+from collections import namedtuple
 
 import pygame
 
 S = 1.0
 
-
-class Art(NamedTuple):
-    """How tall carts (with their labels) and consoles are drawn once, in pixels, and the memory for the carts' pictures (0: only counts, as ever).
+# (collections.namedtuple, not typing.NamedTuple: the same tuple, and typing was 36 ms of every start on the SP; lean imports 2026-12-05)
+Art = namedtuple("Art", ("cart", "console", "mb"), defaults=(260, 220, 0), module=__name__)
+Art.__doc__ = """How tall carts (with their labels) and consoles are drawn once, in pixels, and the memory for the carts' pictures (0: only counts, as ever).
     A number of the build / device (profiles.art_for), not of S: a phone and a TV draw at the same S."""
-    cart: int = 260
-    console: int = 220
-    mb: int = 0
 
 
 OLD = Art()              # the handheld's: every picture word for word what it always was

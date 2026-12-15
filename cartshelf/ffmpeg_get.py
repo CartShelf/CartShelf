@@ -49,7 +49,7 @@ TIMEOUT = 30                    # seconds for each read; a stalled download ends
 CHUNK = 1 << 16
 FOLDER = "ffmpeg"
 CHOICE = "choice.json"
-NEW_HOME, OLD_HOME = "CartShelf", "RetroShelf"   # %APPDATA% folders after / before the rename  # RENAME-STEP2 (old name kept)
+NEW_HOME, OLD_HOME = "CartShelf", "RetroShelf"   # %APPDATA% folders after / before the rename  # OLD-NAME
 KEEP = ("ffmpeg.exe", ".dll")   # out of the zip's bin/: these only (no ffplay / ffprobe, nothing outside bin/)
 
 _ROOT: list = []                # set by the app (cfg.data_dir) or the helper (cards.pc_data())

@@ -41,7 +41,8 @@ def stats(values: list) -> tuple:
 
 
 SCREEN_STALL_MS = 250.0  # a frame whose showing alone took this long (and most of it) is a "screen stall"
-STALL_S = 0.5           # a frame still running after this long: the watchdog notes where the main thread is
+STALL_S = 0.3           # a frame still running after this long: the watchdog notes where the main thread is (0.5 until
+                        # 2026-12-02: the eject's ~0.5 s frames after a game ended before it looked, "no Python line seen")
 
 
 def where(frame, depth: int = 6) -> list:

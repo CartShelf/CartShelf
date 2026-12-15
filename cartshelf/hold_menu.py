@@ -115,7 +115,19 @@ def system_menu(app, shelf):
     items += file_names_row(app, shelf)              # "File names on <system>": inline (owner's pick A, 2026-11-28)
     if shelf.system is not None and shelf.system.id != add_system.ADD_ID and add_system.added_empty(app) is None:
         items.append(Item("Hide", action=lambda: add_system.set_hidden(app, shelf.system, True), close=True, help=add_system.HIDE_HELP))
-    return _menu(app, shelf.title, items, Hold(f"{n} game{'s' if n != 1 else ''}", None, True))
+    return _menu(app, shelf.title, items, Hold(f"{n} game{'s' if n != 1 else ''}{_size(app, shelf)}", None, True))
+
+
+def _size(app, shelf) -> str:
+    """ " · 4.1 GB" after a console's game count, from Storage's last finished count (System Information); "" before one,
+    and for shelves that aren't a console's own (manager's pick A, 2026-12-05: here, not on the Systems page drawn every
+    frame)."""
+    system = getattr(shelf, "system", None)
+    if system is None or shelf.id != system.id:
+        return ""
+    from . import storage_view
+    scan = storage_view.for_app(app)
+    return scan.system_words(system) if scan is not None else ""
 
 
 def sortable(app) -> bool:

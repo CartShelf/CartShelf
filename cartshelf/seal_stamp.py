@@ -11,7 +11,7 @@ Where it sits: sticker_place.py (owner, 2026-11-23: on the plastic, wholly insid
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from .record import record   # (not dataclasses: no exec() at import, 4b)
 
 import pygame
 
@@ -26,7 +26,7 @@ RANK = {"none": 0, "beaten": 1, "completed": 2, "mastered": 3}
 GOLD = (240, 190, 80)
 
 
-@dataclass
+@record
 class Stamp(motion.Timed):
     key: str = ""
     level: str = "full"

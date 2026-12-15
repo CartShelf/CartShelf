@@ -24,7 +24,7 @@ NAMES = {"port": "Deck (default)", "snes": "SNES", "nes": "NES", "n64": "N64", "
          "hucard": "HuCard", "pico8": "PICO-8", "disc": "PS1 disc", "cd": "CD", "umd": "UMD", "floppy": "Floppy",
          # the PC build's newer consoles (cart session, 2026-11-22; their art.MEDIA entries: PC/Lite session)
          "switchcard": "Switch game card", "dvd": "DVD / Blu-ray disc", "gcdisc": "GameCube mini-disc",
-         "n3dscard": "3DS game card", "pcb": "Arcade board"}
+         "n3dscard": "3DS game card", "pcb": "Arcade board", "atari": "Atari cart", "neogeo": "Neo Geo cart", "s32x": "32X cart", "ngpc": "NGPC cart", "lynx": "Lynx card", "wsc": "WonderSwan cart", "vb": "Virtual Boy cart"}
 ORDER = ("port", "snes", "nes", "n64", "md", "sms", "gb", "gbc", "gba", "nds", "hucard", "pico8", "switchcard",
          "disc", "cd", "dvd", "gcdisc", "umd", "floppy")
 
@@ -100,12 +100,35 @@ def stored(theme, game_key: str, system_id: str):
     return (own if own in MEDIA else None), (shelf if shelf in MEDIA else None)
 
 
+def real_shape(game):
+    """With "Your own pictures" on (art.CART_PHOTOS): the shape of the real cart / disc picture this game has,
+    cartphotos/<system>/<id>/shape-<media>.png (library.SHAPE_CART; owner 2026-12-07: Ocarina of Time (PC) as a real N64
+    cart, the GameCube ports as GameCube discs); the first in ORDER when it has several. Else None."""
+    from .art import CART_PHOTOS, MEDIA
+    from .library import SHAPE_CART, SHAPE_CART_PREFIX
+    if not CART_PHOTOS["on"]:
+        return None
+    base = base_of(game.system).media
+    found = {str(p).replace("\\", "/").rsplit("/", 1)[-1].rsplit(".", 1)[0].casefold()[len(SHAPE_CART_PREFIX):]
+             for k, p in game.__dict__.get("_choices0", game.choices) if k == SHAPE_CART and p}
+    found = [m for m in found if m in MEDIA and m != base and offered(m)]
+    return min(found, key=lambda m: (ORDER.index(m) if m in ORDER else len(ORDER), m)) if found else None
+
+
+def auto_shape(theme, game) -> str:
+    """The shape a game has without a pick of its own: its real picture's (real_shape), else its shelf's, else its own."""
+    base = base_of(game.system)
+    return real_shape(game) or stored(theme, game.key, base.id)[1] or base.media
+
+
 def shape_for(theme, game) -> str:
     base = base_of(game.system)
     if theme is None or not flexible(base.id):
         return base.media
     own, shelf = stored(theme, game.key, base.id)
-    media = own or shelf or base.media
+    if own and ((theme.cart_games or {}).get(game.key) or {}).get("shuffled"):
+        own = real_shape(game) or own                  # a real picture's shape wins over a shuffled one, not over a pick
+    media = own or real_shape(game) or shelf or base.media
     return "port" if media == PLAIN and not game.label else media      # a program without any picture: its name on the Deck
 
 
@@ -132,7 +155,6 @@ def bottom_of(theme, game):
     Cart Editor > Bottom can pick any console's instead, stored per game with the shape). A game in its
     own shape keeps its own system's bar (Dreamcast stays Dreamcast); a shaped game, or one whose system
     has no bar of its own (Steam's Deck), gets its shape's console's."""
-    from .bars import CONSOLE_BARS
     own = ((theme.cart_games or {}).get(game.key) or {}).get("bottom") if theme is not None else None
     if own in CONSOLE_BARS:
         return own
@@ -149,9 +171,9 @@ def system_in(base, media: str):
     key = (base.id, base.name, base.color, media)
     clone = _clones.get(key)
     if clone is None:
-        import dataclasses
-        clone = dataclasses.replace(base, media=media)
-        clone.__dict__["_base"] = base     # not a dataclass field: compare / repr / caches ignore it
+        from .record import replace
+        clone = replace(base, media=media)
+        clone.__dict__["_base"] = base     # not a field: compare / repr / caches ignore it
         _clones[key] = clone
     return clone
 
@@ -274,7 +296,7 @@ def best_choice(game, media: str):
     (e.g. a Steam game's wide header for a SNES cart, its tall cover for a DS card). None: keep the order."""
     import math
     from .art import BASE_H, label_size
-    pics = [(k, p) for k, p in game.__dict__.get("_choices0", game.choices) if p and k not in ("cart", "logo", "hero", "logoart", "square", "raw")]   # art.shape_pick has those
+    pics = [(k, p) for k, p in game.__dict__.get("_choices0", game.choices) if p and k not in ("cart", "logo", "hero", "logoart", "square", "raw", "shapecart")]   # art.shape_pick has those (shapecart: art.shape_cart)
     if len(pics) < 2:
         return None
     lw, lh = label_size(media, BASE_H)      # (its shape: the same at every Games size)

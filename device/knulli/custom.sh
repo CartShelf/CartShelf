@@ -2,7 +2,8 @@
 # CartShelf: start at power-on instead of Knulli's EmulationStation menu.
 #
 # Installed as /userdata/system/custom.sh (the games card's system/custom.sh);
-# Knulli runs it at the end of every boot with "start" (from S99userservices).
+# Knulli runs it at the end of every boot with "start" (from S99userservices), and with "stop" at shutdown (the volume is saved,
+# then the games card is flushed: flush_card).
 #
 # How (2026-11-19, read from Knulli Scarab's /etc/init.d/S31emulationstation):
 #  EmulationStation's boot script does nothing when knulli.conf has
@@ -26,31 +27,134 @@
 # What happened at each boot is written to system/cartshelf/boot.log (system/retroshelf/ before the rename).
 # It also starts device/knulli/wifi-wake.sh: Wi-Fi switched off and on once when it is stuck after a wake.
 
-# CartShelf can live in two places: installed as a PortMaster port
-# (roms/ports/cartshelf/app) or by tools/install_to_card.py / install_to_sp.py (system/cartshelf/app).
-# Use whichever copy is newer. A card from before the rename (2026-11-28) has them under retroshelf/:
-# still found; its settings stay in system/retroshelf until a CartShelf-named copy is installed.
-APP=
-for d in /userdata/roms/ports/cartshelf/app /userdata/system/cartshelf/app \
-	/userdata/roms/ports/retroshelf/app /userdata/system/retroshelf/app; do  # OLD-NAME: retroshelf/ = before the rename
-	[ -f "$d/main.py" ] || continue
-	if [ -z "$APP" ] || [ "$d/main.py" -nt "$APP/main.py" ]; then
-		APP=$d
+# >>> update guard: the same lines in custom.sh and CartShelf.sh (tests/test_update_guard.py checks they match)
+# CartShelf's own update (cartshelf/self_update.py, owner 2026-12-01) stages a new version in $DATA/app.new (.ready inside when it
+# is complete and checked). Here, before a start: app -> app.prev, app.new -> app, and $DATA/update/trial says "NEW from OLD".
+# The new version writes $DATA/update/ok-NEW once it has drawn its start-up screen. If it ends with an error before that, the
+# previous version is put back and started (roll_back), and only if that fails too does EmulationStation come, after the screen
+# CartShelf drew ahead for this (show_fail; cartshelf/fail_screen.py: plain framebuffer bytes, no Python needed).
+# CartShelf ends with 76 to be started again after an update is staged (CARTSHELF_SWAP=1 tells it this script does that).
+U=${CARTSHELF_USERDATA:-/userdata}          # (tests point it at a folder)
+guard_log() {
+	echo "$(date '+%F %T') $*" >> "$DATA/boot.log" 2>/dev/null
+}
+
+# CartShelf can live in two places: installed as a PortMaster port (roms/ports/cartshelf/app) or by tools/install_to_card.py /
+# install_to_sp.py (system/cartshelf/app). Use whichever copy is newer. A card from before the rename (2026-11-28) has them under
+# retroshelf/: still found; its settings stay in system/retroshelf until a CartShelf-named copy is installed.
+pick_app() {
+	APP=
+	for d in "$U/roms/ports/cartshelf/app" "$U/system/cartshelf/app" \
+		"$U/roms/ports/retroshelf/app" "$U/system/retroshelf/app"; do  # OLD-NAME: retroshelf/ = before the rename
+		[ -f "$d/main.py" ] || continue
+		if [ -z "$APP" ] || [ "$d/main.py" -nt "$APP/main.py" ]; then
+			APP=$d
+		fi
+	done
+	[ -n "$APP" ] || APP=$U/system/cartshelf/app
+	case "$APP" in
+		*/cartshelf/app) DATA=$U/system/cartshelf ;;
+		*) DATA=$U/system/retroshelf ;;  # OLD-NAME: an app from before the rename keeps its old settings folder
+	esac
+}
+
+# A file's time set to now. Never a plain `touch` on /userdata: on the SP's exFAT-through-FUSE it gives mtime 0 (2026-12-02), and
+# pick_app chooses the copy with the newer main.py.
+stamp_now() {
+	touch -d "@$(date +%s)" "$1"
+}
+
+swap_update() {
+	local h=$DATA new old
+	# a swap cut short (power off): never left without a CartShelf
+	if [ ! -d "$h/app" ] && [ ! -f "$h/app.new/.ready" ] && [ -d "$h/app.prev" ]; then
+		mv "$h/app.prev" "$h/app" && guard_log "update: a swap was cut short; the previous CartShelf is back"
 	fi
-done
-[ -n "$APP" ] || APP=/userdata/system/cartshelf/app
-case "$APP" in
-	*/cartshelf/app) DATA=/userdata/system/cartshelf ;;
-	*) DATA=/userdata/system/retroshelf ;;  # OLD-NAME: an app from before the rename keeps its old settings folder
-esac
-OLD_DATA=/userdata/system/retroshelf  # OLD-NAME: the settings folder before the rename
+	[ -f "$h/app.new/.ready" ] || return 0
+	new=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$h/app.new/.ready")
+	old=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$h/app/cartshelf/__init__.py" 2>/dev/null)
+	[ -n "$new" ] || { guard_log "update: app.new has no version: left as it is"; return 0; }
+	if [ -d "$h/app" ]; then
+		rm -rf "$h/app.prev"
+		mv "$h/app" "$h/app.prev" || { guard_log "update: couldn't move the current CartShelf aside: not updated"; return 0; }
+	fi
+	if ! mv "$h/app.new" "$h/app"; then
+		[ -d "$h/app.prev" ] && mv "$h/app.prev" "$h/app"
+		guard_log "update: couldn't put CartShelf $new in place: not updated"
+		return 0
+	fi
+	rm -f "$h/app/.ready"
+	stamp_now "$h/app/main.py"                 # newer than a PortMaster copy: this one starts
+	mkdir -p "$h/update"
+	echo "$new from ${old:-none}" > "$h/update/trial"
+	guard_log "update: CartShelf $new in place (${old:-no system copy} kept as app.prev)"
+	pick_app
+}
+
+# $1: CartShelf's exit code. True when the new version failed before its start-up screen and the previous one is back.
+roll_back() {
+	local h=$DATA new
+	[ -f "$h/update/trial" ] || return 1
+	new=$(cut -d' ' -f1 "$h/update/trial")
+	if [ -f "$h/update/ok-$new" ]; then        # it had started fine before: not the update's fault
+		rm -f "$h/update/trial"
+		return 1
+	fi
+	rm -rf "$h"/app.broken-*
+	mv "$h/app" "$h/app.broken-$new" 2>/dev/null
+	if [ -d "$h/app.prev" ]; then
+		mv "$h/app.prev" "$h/app" && stamp_now "$h/app/main.py"
+	fi
+	rm -f "$h/update/trial"
+	echo "$new didn't start (exit $1)" > "$h/update/fell-back"
+	guard_log "update: CartShelf $new didn't start (exit $1): the previous version is back (app.broken-$new kept)"
+	pick_app
+	return 0
+}
+
+# Before a start: a token for this start, written INTO update/.start. Never file times: /userdata is exFAT through FUSE on the SP,
+# and a new empty file touched there got mtime 0 (2026-12-02), so "ok newer than .start" was always true. CartShelf copies the
+# token into update/ok-<version> once it has drawn its start-up screen (self_update.mark_ok); started_ok compares contents.
+mark_start() {
+	mkdir -p "$DATA/update" 2>/dev/null || return 0
+	START_TOKEN="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)-$$-$RANDOM$RANDOM"
+	printf '%s\n' "$START_TOKEN" > "$DATA/update/.start"
+}
+
+started_ok() {
+	local token f
+	token=$(cat "$DATA/update/.start" 2>/dev/null)
+	[ -n "$token" ] || return 1
+	for f in "$DATA"/update/ok-*; do
+		[ -f "$f" ] && [ "$(cat "$f" 2>/dev/null)" = "$token" ] && return 0
+	done
+	return 1
+}
+
+# $1 update|knulli: the screen CartShelf drew ahead, straight onto the framebuffer, for CARTSHELF_FAIL_WAIT (12) s. Nothing (and no
+# wait) when the file is missing or isn't the framebuffer's size.
+show_fail() {
+	local f="$DATA/fail-$1.bgrx" fb=${CARTSHELF_FB_SYS:-/sys/class/graphics/fb0} w h bpp
+	[ -s "$f" ] || return 0
+	w=$(cut -d, -f1 "$fb/virtual_size" 2>/dev/null); h=$(cut -d, -f2 "$fb/virtual_size" 2>/dev/null)
+	bpp=$(cat "$fb/bits_per_pixel" 2>/dev/null)
+	[ -n "$w" ] && [ -n "$h" ] && [ -n "$bpp" ] || return 0
+	[ "$(wc -c < "$f")" = "$((w * h * bpp / 8))" ] || return 0
+	cat "$f" > "${CARTSHELF_FB:-/dev/fb0}" 2>/dev/null || return 0
+	guard_log "CartShelf couldn't start: showed its note ($1) before EmulationStation"
+	sleep "${CARTSHELF_FAIL_WAIT:-12}"
+}
+# <<< update guard
+
+pick_app
+OLD_DATA=$U/system/retroshelf  # OLD-NAME: the settings folder before the rename
 
 # Once, after the rename (2026-11-28): the settings, art and caches of system/retroshelf are copied into
 # system/cartshelf. Copied, never moved: the old folder stays as it was. Files already there are kept, except
 # the settings files themselves, which are taken when the old copy is newer (CartShelf saves them as it quits).
 # Big folders are best copied before the restart (the SP operator does it); then this only fills in what is new.
 move_settings() {
-	[ "$DATA" = /userdata/system/cartshelf ] || return 0
+	[ "$DATA" = "$U/system/cartshelf" ] || return 0
 	[ -d "$OLD_DATA" ] || return 0
 	[ -e "$DATA/.moved-from-retroshelf" ] && return 0  # OLD-NAME
 	mkdir -p "$DATA" || return 1
@@ -70,19 +174,21 @@ move_settings() {
 }
 LOG="$DATA/boot.log"
 ES=$(ls /etc/init.d/S*emulationstation* 2>/dev/null | head -n 1)
+KB=${CARTSHELF_KNULLI_BIN:-/usr/bin}        # Knulli's settings tools (tests: fakes)
+T=${CARTSHELF_TMP:-/tmp}
 
 log() {
 	echo "$(date '+%F %T') $*" >> "$LOG"
 }
 
 setting() {
-	/usr/bin/knulli-settings-get system.es.atstartup 2>/dev/null
+	"$KB/knulli-settings-get" system.es.atstartup 2>/dev/null
 }
 
 # EmulationStation starts at boot again (Knulli's default)
 es_at_boot() {
 	if [ "$(setting)" = "0" ]; then
-		/usr/bin/knulli-settings-set system.es.atstartup 1 && log "EmulationStation will start at power-on again"
+		"$KB/knulli-settings-set" system.es.atstartup 1 && log "EmulationStation will start at power-on again"
 	fi
 }
 
@@ -115,10 +221,128 @@ fall_back() {
 	exit 0
 }
 
+# RetroArch's network commands only from the handheld itself (device/knulli/ra-firewall.sh, 2026-12-01): RetroArch listens on
+# every interface. The rule isn't stored, so it is added at every boot; first thing, also when CartShelf is turned off
+# (a knulli.conf line from before still turns the commands on). No rule: the line is turned off ("no rule, no line").
+ra_guard() {
+	fw="$APP/device/knulli/ra-firewall.sh"
+	[ -f "$fw" ] || return 0
+	if /bin/sh "$fw" ensure; then
+		log "RetroArch's network commands: only from the handheld (firewall rule)"
+	elif [ "$(/usr/bin/knulli-settings-get global.retroarch.network_cmd_enable 2>/dev/null)" = "true" ]; then
+		/usr/bin/knulli-settings-set global.retroarch.network_cmd_enable false \
+			&& log "no firewall rule: RetroArch's network commands turned off"
+	fi
+}
+
+# The volume the user chose, back after a reboot (2026-12-02, owner: "Yes, fix it"). Knulli's S27audioconfig stop saves
+# `knulli-audio getSystemVolume` into knulli.conf at shutdown; when that prints nothing (read on the SP 2026-12-02), audio.volume is
+# saved blank and the next boot starts at 80, a muted SP too.
+# 2026-12-04: the first fix put back $DATA/volume.last, which CartShelf wrote when IT changed the volume. Knulli's volume keys, its
+# menu, an emulator's script and others change it too, so volume.last fell behind: the SP was at 0 and started at a stale 85.
+# Now the volume is read from the sound system itself at shutdown (save_volume, on "stop": Batocera's S99userservices runs
+# custom.sh stop at shutdown, first of the stop scripts, so before S27audioconfig's save; to be checked on Knulli) into
+# $DATA/volume.shutdown, and used once at the next boot. The sink is already muted then (knulli-shutdown): its level still reads. A BLANK stored volume with that reading:
+# put back, stored and live. Blank with no reading (it couldn't be read, a power cut, stop not run): 0, never louder than the user
+# had it (owner keeps it muted for the cat: failing quiet beats failing loud). A stored value: left alone. Either way the reading
+# is used up, so an old one is never taken at a later boot.
+KA=${CARTSHELF_KNULLI_AUDIO:-knulli-audio}
+SAVED_VOLUME="$DATA/volume.shutdown"
+volume_now() {   # the live volume 0-100 from the sound system, or nothing; a few tries (it can answer nothing for a moment)
+	local v try
+	for try in 1 2 3; do
+		v=$("$KA" getSystemVolume 2>/dev/null | sed -n 's/^[^0-9]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+		if [ -n "$v" ]; then
+			[ "$v" -gt 100 ] && v=100
+			echo "$v"
+			return 0
+		fi
+		[ "$try" = 3 ] || sleep 0.3
+	done
+	return 1
+}
+save_volume() {
+	local v
+	rm -f "$SAVED_VOLUME"
+	if v=$(volume_now); then
+		printf '%s\n' "$v" > "$SAVED_VOLUME.tmp" && mv -f "$SAVED_VOLUME.tmp" "$SAVED_VOLUME"
+		log "shutdown: the volume is $v"
+	else
+		log "shutdown: the volume couldn't be read (a blank save will start at 0)"
+	fi
+}
+restore_volume() {
+	local stored v=""
+	local why="as it was at shutdown"
+	stored=$("$KB/knulli-settings-get" audio.volume 2>/dev/null)
+	if [ -f "$SAVED_VOLUME" ]; then
+		read -r v < "$SAVED_VOLUME" 2>/dev/null
+		rm -f "$SAVED_VOLUME"                      # one boot only
+	fi
+	[ -z "$stored" ] || return 0
+	case "$v" in
+		''|*[!0-9]*) v=999 ;;
+	esac
+	if [ "$v" -gt 100 ]; then
+		v=0
+		why="not read at shutdown, so quiet"
+	fi
+	"$KB/knulli-settings-set" audio.volume "$v" && "$KA" setSystemVolume "$v" > /dev/null 2>&1
+	log "audio.volume was saved blank at the last shutdown: set to $v, $why (it would have started at 80)"
+}
+
+# The games card's metadata really on the card before Knulli's halt (owner 2026-12-05, "Yes, check + harden"; Knulli's shutdown read
+# by the SP operator). /userdata is exFAT through FUSE (mount.exfat-fuse); after rcK, Knulli's inittab runs `umount -a -r -f`, which
+# can abort the FUSE daemon with directory entries and the cluster bitmap still unwritten, and its only sync (knulli-shutdown's)
+# runs before rcK. fuse-exfat's fsync writes all of those for the whole card and fsyncs the device (its source, v1.2.8 to master),
+# so here, last thing in "stop" (S99userservices: first of the stop scripts, for EVERY shutdown, Knulli's menu too): sync, then
+# one fsync of a CartShelf file on the card. When CartShelf asked for this power off / restart itself (its flag in $T), it is
+# closing: wait (CARTSHELF_EXIT_WAIT, 5 s at most) until its lock is free, so what it wrote last is flushed too.
+flush_card() {
+	local wait=0
+	{ [ -e "$T/shutdown.please" ] || [ -e "$T/restart.please" ]; } && wait=${CARTSHELF_EXIT_WAIT:-5}
+	log "shutdown: flushing the card"
+	sync
+	python3 -c '
+import os, sys, time
+data, wait = sys.argv[1], float(sys.argv[2])
+end = time.monotonic() + wait
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+lock = os.path.join(data, "cartshelf.lock")
+while fcntl is not None and os.path.exists(lock) and time.monotonic() < end:
+    with open(lock, "a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            pass
+    time.sleep(0.2)
+getattr(os, "sync", lambda: None)()
+for p in (os.path.join(data, "state.json"), data):
+    try:
+        fd = os.open(p, os.O_RDONLY)
+    except OSError:
+        continue
+    try:
+        os.fsync(fd)
+        sys.exit(0)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+sys.exit(1)
+' "$DATA" "$wait" 2>/dev/null || { log "shutdown: the card flush didn't work (plain sync only)"; sync; }
+}
+
 case "$1" in
 start)
+	ra_guard
+	restore_volume
 	[ -f "$DATA/disable" ] && { es_at_boot; start_es; exit 0; }
-	[ "$DATA" = /userdata/system/cartshelf ] && [ ! -e "$DATA/.moved-from-retroshelf" ] && [ -f "$OLD_DATA/disable" ] \
+	[ "$DATA" = "$U/system/cartshelf" ] && [ ! -e "$DATA/.moved-from-retroshelf" ] && [ -f "$OLD_DATA/disable" ] \
 		&& { es_at_boot; start_es; exit 0; }  # OLD-NAME: turned off before the rename
 	move_settings && log "settings in $DATA"
 	# Wi-Fi back after the handheld wakes up (device/knulli/wifi-wake.sh): it only sleeps between checks, so it never
@@ -127,8 +351,12 @@ start)
 		/bin/bash "$APP/device/knulli/wifi-wake.sh" run "$DATA" > /dev/null 2>&1 < /dev/null &
 		log "Wi-Fi wake watcher started"
 	fi
+	swap_update                                 # an update CartShelf staged (or a swap cut short): before anything else
 	[ -f "$APP/main.py" ] || fall_back "CartShelf not found"
-	python3 -c "import pygame" 2>/dev/null || fall_back "python3 or pygame missing"
+	if ! python3 -c "import pygame" 2>/dev/null; then
+		show_fail knulli                        # the note CartShelf drew ahead: a Knulli update changed Python / pygame
+		fall_back "python3 or pygame missing"
+	fi
 	(
 		if [ "$(setting)" = "0" ]; then
 			log "starting CartShelf (EmulationStation is off at power-on)"
@@ -149,53 +377,80 @@ start)
 		cd "$APP" || fall_back "CartShelf folder unreadable"
 		# Started from boot, CartShelf (and the games it starts) would get HOME=/ and no
 		# language settings; EmulationStation's games get these. With HOME=/ PortMaster
-		# ports can't find PortMaster and fail with exit 127.
+		# ports can't find PortMaster and fail with exit 127 (UFO 50, 2026-11-19).
 		export HOME=/userdata/system LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 XDG_RUNTIME_DIR=/var/run SDL_NOMOUSE=1
+		export CARTSHELF_SWAP=1                 # CartShelf ends with 76 to be started again after it staged an update
 		. /etc/profile.d/dbus.sh 2>/dev/null
-		# through the start loop when it is there: it runs a game CartShelf handed over and starts CartShelf again (handoff.py)
-		if [ -f "$APP/device/knulli/cartshelf-loop.sh" ]; then
-			/bin/bash "$APP/device/knulli/cartshelf-loop.sh" "$APP" "$DATA" >> "$DATA/console.log" 2>&1 &
-		else
-			python3 main.py >> "$DATA/console.log" 2>&1 &
-		fi
-		RS=$!
-		# CartShelf is up after a few seconds: from now on, skip EmulationStation at boot
-		(
-			sleep 8
-			if kill -0 "$RS" 2>/dev/null && [ "$(setting)" != "0" ]; then
-				/usr/bin/knulli-settings-set system.es.atstartup 0 \
-					&& log "CartShelf runs: EmulationStation won't start at power-on any more"
+		first=1
+		while :; do
+			swap_update
+			cd "$APP" || fall_back "CartShelf folder unreadable"
+			mark_start
+			# through the start loop when it is there: it runs a game CartShelf handed over and starts CartShelf again (handoff.py)
+			if [ -f "$APP/device/knulli/cartshelf-loop.sh" ]; then
+				/bin/bash "$APP/device/knulli/cartshelf-loop.sh" "$APP" "$DATA" >> "$DATA/console.log" 2>&1 &
+			else
+				python3 main.py >> "$DATA/console.log" 2>&1 &
 			fi
-		) &
-		# 2026-11-19: once, EmulationStation was back on screen while CartShelf ran, and a
-		# second CartShelf got started from Ports. For the first minute, stop it again
-		# if it reappears.
-		(
-			for _ in $(seq 1 60); do
-				kill -0 "$RS" 2>/dev/null || exit 0
-				if pidof emulationstation >/dev/null 2>&1; then
-					log "EmulationStation came back while CartShelf runs: stopping it again"
-					stop_es
-				fi
-				sleep 1
-			done
-		) &
-		wait "$RS"
-		code=$?
-		# powering off / restarting from CartShelf (Knulli's own flag files): the
-		# shutdown stops CartShelf, don't bring EmulationStation up in its place
-		if [ -e /tmp/shutdown.please ] || [ -e /tmp/restart.please ]; then
-			log "CartShelf closed for power off / restart"
-			# still on a minute later: the shutdown didn't happen, never leave a black screen
-			sleep 60
-			rm -f /tmp/shutdown.please /tmp/restart.please
-			log "still on a minute after power off / restart: starting EmulationStation"
-			start_es
-			exit 0
-		fi
+			RS=$!
+			if [ "$first" = 1 ]; then
+				first=0
+				# CartShelf is up after a few seconds: from now on, skip EmulationStation at boot
+				(
+					sleep 8
+					if kill -0 "$RS" 2>/dev/null && [ "$(setting)" != "0" ]; then
+						"$KB/knulli-settings-set" system.es.atstartup 0 \
+							&& log "CartShelf runs: EmulationStation won't start at power-on any more"
+					fi
+				) &
+				# 2026-11-19: once, EmulationStation was back on screen while CartShelf ran, and a
+				# second CartShelf got started from Ports. For the first minute, stop it again
+				# if it reappears.
+				(
+					for _ in $(seq 1 60); do
+						kill -0 "$RS" 2>/dev/null || exit 0
+						if pidof emulationstation >/dev/null 2>&1; then
+							log "EmulationStation came back while CartShelf runs: stopping it again"
+							stop_es
+						fi
+						sleep 1
+					done
+				) &
+			fi
+			wait "$RS"
+			code=$?
+			if [ "$code" = 76 ]; then
+				log "CartShelf restarts into the update it staged"
+				continue
+			fi
+			# powering off / restarting from CartShelf (Knulli's own flag files): the
+			# shutdown stops CartShelf, don't bring EmulationStation up in its place
+			if [ -e "$T/shutdown.please" ] || [ -e "$T/restart.please" ]; then
+				log "CartShelf closed for power off / restart"
+				# still on a minute later: the shutdown didn't happen, never leave a black screen
+				sleep "${CARTSHELF_FLAG_WAIT:-60}"
+				rm -f "$T/shutdown.please" "$T/restart.please"
+				log "still on a minute after power off / restart: starting EmulationStation"
+				start_es
+				exit 0
+			fi
+			# an update that ended with an error before its start-up screen: the previous version, once
+			if [ "$code" != 0 ] && ! started_ok && roll_back "$code"; then
+				log "starting the previous CartShelf again"
+				continue
+			fi
+			break
+		done
 		log "CartShelf closed (exit $code): starting EmulationStation"
-		[ "$code" != 0 ] && es_at_boot   # it crashed: don't rely on it at the next power-on
+		if [ "$code" != 0 ]; then
+			es_at_boot   # it crashed: don't rely on it at the next power-on
+			started_ok || show_fail update      # it never got as far as its start-up screen: the note, then EmulationStation
+		fi
 		start_es
 	) &
+	;;
+stop)
+	save_volume
+	flush_card                                  # last: the volume reading and the log lines are flushed too
 	;;
 esac

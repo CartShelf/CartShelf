@@ -679,11 +679,12 @@ def draw_question(c, menu) -> None:
     for i, item in enumerate(menu.items):
         r = pygame.Rect(0, 0, Px(ASK_W), Px(ASK_H))
         r.center = (c.get_width() // 2, y + i * Px(ASK_PITCH))
-        ask_button(c, r, item.label, i == menu.sel, i == len(menu.items) - 1)
+        words = f"{item.label}:  <  {item.shown()}  >" if item.kind == "choice" else item.label   # a choice on the question (File sharing's time)
+        ask_button(c, r, words, i == menu.sel, i == len(menu.items) - 1)
         pointer.hit(r, "row", i)
     item = menu.items[menu.sel]
     help_line(c, item.help)
-    hints(c, [("B", "Cancel"), ("A", "Cancel" if menu.sel == 0 else "Do it")])
+    hints(c, [("B", "Cancel"), ("< >", "Change") if item.kind == "choice" else ("A", "Cancel" if menu.sel == 0 else "Do it")])
 
 
 def _row_hits(item, i, x, y, width, h) -> None:

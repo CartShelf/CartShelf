@@ -1,4 +1,4 @@
-"""Game streaming with Moonlight (2026-11-22; owner: play PC games such as a PC game on the RG SP).
+"""Game streaming with Moonlight (2026-11-22; owner: play PC games such as Queen's Domain on the RG SP).
 
 An OPTIONAL system. "Moonlight" is a shelf only after the user has paired the handheld with a PC that runs
 Sunshine (START > Accounts > Moonlight streaming); until then nothing here touches the shelves, the scan
@@ -28,7 +28,6 @@ import json
 import logging
 import os
 import re
-import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -116,8 +115,12 @@ def clean_host(text: str) -> str:
 
 # -- the client -----------------------------------------------------------------------------------------------
 
-def find_client(settings: dict | None = None, which=shutil.which, exists=os.path.isfile) -> str:
-    """The moonlight program: the saved override, `moonlight` on PATH, else Knulli's /usr/bin/moonlight. "" = none."""
+def find_client(settings: dict | None = None, which=None, exists=os.path.isfile) -> str:
+    """The moonlight program: the saved override, `moonlight` on PATH, else Knulli's /usr/bin/moonlight. "" = none.
+    `which`: shutil.which unless given (imported here, not at the top: a start loads this module; lean imports, 2026-12-05)."""
+    if which is None:
+        import shutil
+        which = shutil.which
     saved = (settings or {}).get("client") or ""
     if saved and exists(saved):
         return saved
@@ -301,6 +304,7 @@ def reachable(host: str, port: int = 47989, timeout: float = 1.5, connect=None) 
 def forget(data_dir) -> None:
     """Remove Moonlight: unpair locally (our keys and cache go), the shelf disappears. The PC keeps the paired
     client until the user removes it in Sunshine (the page says so)."""
+    import shutil
     d = Path(data_dir)
     shutil.rmtree(keydir(d), ignore_errors=True)
     for name in (APPS, SETTINGS):

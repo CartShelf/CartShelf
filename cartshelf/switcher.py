@@ -21,7 +21,7 @@ Nothing is ever written; launching goes through the app's normal play path (same
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from .record import record   # (not dataclasses: no exec() at import, 4b)
 
 MAX_GAMES = 6
 HOLD_S = 0.5
@@ -31,7 +31,7 @@ SWIPE_STEP = 90        # px (handheld units) of a horizontal drag per card
 EASE = 14.0            # per second: how fast .pos follows .index
 
 
-@dataclass
+@record
 class Entry:
     game: object
     secs: int = 0

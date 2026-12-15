@@ -1,0 +1,109 @@
+{
+ "name": "Atari 2600 / 7800 cart (drawn in code, owner's pick A 2026-11-30: grip ridges on top; generic, no names or logos)",
+ "media": "atari",
+ "size_mm": [
+  80.0,
+  104.0
+ ],
+ "px_per_mm": 4,
+ "colour": "#1b1b1e",
+ "style": "moulded",
+ "shading": {
+  "strength": 1.0,
+  "light": 1.9,
+  "dark": 0.7,
+  "darker": 0.45,
+  "gradient": 0,
+  "bevel_inset": 0.25,
+  "bevel_light": 0.5,
+  "bevel_dark": 0.75
+ },
+ "outline": {
+  "width": 0,
+  "k": 0.7
+ },
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 2.5
+  },
+  "tr": {
+   "type": "round",
+   "r": 2.5
+  },
+  "bl": {
+   "type": "round",
+   "r": 1.0
+  },
+  "br": {
+   "type": "round",
+   "r": 1.0
+  }
+ },
+ "side_steps": [
+  {
+   "y": 92.0,
+   "inset": 2.5,
+   "r": 0.6
+  }
+ ],
+ "panels": [],
+ "mode": "rect",
+ "grips": [
+  {
+   "x0": 4.0,
+   "x1": 76.0,
+   "width": 0.6,
+   "lip": 0.4,
+   "ys": [
+    4.0,
+    7.4,
+    10.8,
+    14.2,
+    17.6,
+    21.0,
+    24.4
+   ]
+  }
+ ],
+ "recess": {
+  "rect": [
+   5.0,
+   30.0,
+   70.0,
+   58.0
+  ],
+  "r": 1.2,
+  "depth": 0.5
+ },
+ "label": {
+  "rect": [
+   6.0,
+   31.0,
+   68.0,
+   56.0
+  ]
+ },
+ "marks": [
+  {
+   "type": "line",
+   "x0": 4.0,
+   "y0": 27.0,
+   "x1": 76.0,
+   "y1": 27.0,
+   "width": 0.5
+  }
+ ],
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 40.0,
+   "y": 97.5,
+   "size": 3.4,
+   "colour": "#6c6c72",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ]
+}

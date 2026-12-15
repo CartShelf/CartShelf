@@ -9,7 +9,9 @@ defaults and the presets (Classic, Midnight, ...) stay what they were.
 
 From the owner's RG SP (2026-11-21, manager's notes sp-theme/):
   theme   the "Desk" preset's values (it IS the owner's theme: desk scene, walnut, cartridge-bay bar per
-          console, warm amber highlight; wall / shelf at the classic values) + the Ports carts in blue.
+          console, warm amber highlight; wall / shelf at the classic values). The Ports carts were blue here until
+          2026-12-02 (owner: "why is the default ports color blue? make it black pls"): now as drawn, the Deck's
+          black; theme.Theme.load takes that blue off an install that still has it (PORTS_BLUE).
           NOT the owner's per-game cart colours (tied to their own games).
   desk    the two stickers on the owner's desk (code-drawn stickers, desk_look.py).
   config  start on the Systems page, large carts on the games shelf.
@@ -30,14 +32,13 @@ log = logging.getLogger(__name__)
 SETTINGS_FILES = ("config.json", "state.json", "theme.json", "desk.json", "folders.json")
 
 THEME = {"preset": "desk", "scene": "desk", "desk_wood": "walnut", "bar_mode": "carts", "bar_style": "system",
-         "accent_mode": "custom", "accent_hue": 38, "accent_sat": 70, "accent_val": 85,
-         "cart_systems": {"ports": {"colour": "#2f6fd8", "finish": "solid"}}}
+         "accent_mode": "custom", "accent_hue": 38, "accent_sat": 70, "accent_val": 85}
 STICKERS = [{"sticker": "alien", "x": 432, "y": 144, "angle": 0, "peel": False},
             {"sticker": "star5", "x": 88, "y": 120, "angle": 0, "peel": False}]
 CONFIG = {"start_on": "home", "games_zoom": "large"}
 
 
-MOVED = ".moved-from-retroshelf"   # pc/data_move.MARKER: a folder moved from the name before is never new, whatever is (not) in it  # RENAME-STEP2
+MOVED = ".moved-from-retroshelf"   # pc/data_move.MARKER: a folder moved from the name before is never new, whatever is (not) in it  # OLD-NAME
 
 
 def is_new(data_dir) -> bool:

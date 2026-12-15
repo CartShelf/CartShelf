@@ -15,15 +15,14 @@ import glob
 import logging
 import os
 import re
-import shutil
 import subprocess
-import xml.etree.ElementTree as ET
 from pathlib import Path
+# (shutil and xml.etree: inside the functions that use them; lean imports, 2026-12-05: a start loads this module, few starts need them)
 
 log = logging.getLogger(__name__)
 
 # Knulli "Scarab" (2026) calls its settings file knulli.conf (same keys as Batocera's
-# batocera.conf, which older Knulli and Batocera use). Checked on a real card 2026-11-19.
+# batocera.conf, which older Knulli and Batocera use). Checked on the owner's card 2026-11-19.
 DEVICE_CONFS = (Path("/userdata/system/knulli.conf"), Path("/userdata/system/batocera.conf"))
 
 
@@ -39,6 +38,7 @@ def light_raw(percent: int) -> int:
 
 def helper(name: str) -> str:
     """A system helper command: knulli-<name> on newer Knulli, else batocera-<name>."""
+    import shutil
     for cmd in (f"knulli-{name}", f"batocera-{name}"):
         if shutil.which(cmd):
             return cmd
@@ -115,6 +115,7 @@ class BatoceraConf:
 
 def parse_es_cores(path: Path) -> dict:
     """{system id: [(emulator, core), ...]} from an es_systems.cfg, default first."""
+    import xml.etree.ElementTree as ET
     try:
         root = ET.parse(path).getroot()
     except (ET.ParseError, OSError):
@@ -139,6 +140,7 @@ def parse_es_cores(path: Path) -> dict:
 class Device:
     def __init__(self, data_dir: Path, live: bool):
         self.live = live
+        self.data_dir = Path(data_dir)
         self.conf = BatoceraConf(device_conf() if live else data_dir / "batocera.conf")
         self._cores = None
 
@@ -190,7 +192,7 @@ class Device:
         return max(0, min(100, int(m.group()))) if m else None
 
     def set_brightness(self, value: int) -> None:
-        value = max(5, value)  # never fully black
+        value = max(1, value)  # never fully black: 1 % is the dimmest step (owner, 2026-12-01; was 5 %)
         if not self.set_backlight(value):
             self.run(helper("brightness"), str(min(value, 99)))    # (its 100 % = raw 255 = 78 % on the RG SP: see set_backlight)
         self.conf.set("display.brightness", value)
@@ -210,6 +212,7 @@ class Device:
                 return True
             except (OSError, ValueError):
                 pass
+        import shutil
         if shutil.which("brightness"):
             # the RG SP (no /sys/class/backlight): Knulli's own program, raw 0-254. Not knulli-brightness: at 100 % it asks for
             # 255, which `brightness set` turns into 200 (78 %) (SP operator, 2026-11-28; owner: "Fix it")
@@ -261,6 +264,7 @@ class Device:
         return "unknown (not on Knulli)"
 
     def free_space(self, folder: Path) -> str:
+        import shutil
         try:
             usage = shutil.disk_usage(folder if folder.exists() else folder.parent)
         except OSError:

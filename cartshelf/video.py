@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import subprocess
 import sys
 import threading
@@ -46,6 +45,7 @@ def ffmpeg(fetched: bool = True) -> str | None:
     env = os.environ.get("CARTSHELF_FFMPEG")
     if env and getattr(sys, "frozen", False) and Path(env).is_file():
         return env
+    import shutil          # here, not at the top: app.py imports video at every start, only this lookup needs shutil (lean imports, 2026-12-05: ~21 ms on the SP with its zlib / bz2 / lzma)
     found = shutil.which("ffmpeg")
     if found:
         return found
@@ -60,6 +60,65 @@ def ffmpeg(fetched: bool = True) -> str | None:
         if ffmpeg_get.in_use():
             return ffmpeg_get.installed()
     return None
+
+
+_LIVE: set = set()        # every Player whose ffmpeg may be running or starting (stop_all)
+_CLOSED = [False]          # stop_all() ran for a game: a Player still starting kills its ffmpeg the moment it exists
+SIGNATURE = ("-stream_loop", "rawvideo", "-pix_fmt")    # our ffmpeg's command line (sweep): every one of these in it
+
+
+def stop_all() -> int:
+    """Games first (SP 2, 2026-12-10: a preview ffmpeg ran beside a big port): every video snap of ours ends now, one still starting
+    too, and any leftover of ours that lost its Player (sweep). Returns how many were stopped. Never raises."""
+    n = 0
+    _CLOSED[0] = True
+    for p in list(_LIVE):
+        try:
+            if not p._stopped or p.proc is not None:
+                n += 1
+            p.stop()
+        except Exception:  # noqa: BLE001 - the game starts anyway
+            pass
+    return n + sweep()
+
+
+def reopen() -> None:
+    """After the game: video snaps may start again."""
+    _CLOSED[0] = False
+
+
+def sweep(proc: str = "/proc", me: int | None = None, kill=None) -> int:
+    """Linux only: kill ffmpeg processes with our command line (SIGNATURE) whose parent is CartShelf (this process) or nobody
+    (pid 1: left by an earlier CartShelf). Returns how many. Never raises."""
+    if not os.path.isdir(proc):
+        return 0
+    import signal
+    me = os.getpid() if me is None else me
+    kill = kill or os.kill
+    n = 0
+    try:
+        pids = [d for d in os.listdir(proc) if d.isdigit()]
+    except OSError:
+        return 0
+    for d in pids:
+        try:
+            with open(os.path.join(proc, d, "cmdline"), "rb") as f:
+                argv = f.read(4096).split(b"\0")
+            if not argv or not os.path.basename(argv[0]).startswith(b"ffmpeg"):
+                continue
+            words = b" ".join(argv).decode("utf-8", "replace")
+            if not all(w in words for w in SIGNATURE):
+                continue
+            with open(os.path.join(proc, d, "stat"), encoding="utf-8", errors="replace") as f:
+                ppid = int(f.read().rsplit(")", 1)[1].split()[1])
+            if ppid not in (me, 1):
+                continue
+            kill(int(d), getattr(signal, "SIGKILL", 9))
+            n += 1
+            log.info("video snap: a leftover ffmpeg (pid %s, parent %s) ended", d, ppid)
+        except (OSError, ValueError, IndexError):
+            continue
+    return n
 
 
 def size_for(behind: bool) -> tuple:
@@ -106,6 +165,10 @@ class Player:
         self._stopped = False
         if self.cmd is None:
             return
+        if _CLOSED[0]:                 # a game is starting / running: no snap now
+            self._stopped = True
+            return
+        _LIVE.add(self)
         # starting ffmpeg (a fork of a ~270 MB process) and reaping it are slow on the RG SP, and they
         # happen while browsing: both run on this thread, never the drawing one (2026-11-22, SP
         # perf.log: 74-365 ms "still" frames while moving between games)
@@ -120,10 +183,14 @@ class Player:
         except OSError as exc:
             log.warning("video snap not started: %s", exc)
             self._stopped = True
+            _LIVE.discard(self)
             return
         self.proc = proc
-        if self._stopped:              # stopped while it was starting
+        if self._stopped or _CLOSED[0]:    # stopped while it was starting (or a game began meanwhile)
+            self._stopped = True
+            self.proc = None
             _reap(proc)
+            _LIVE.discard(self)
             return
         self._read()
 
@@ -180,7 +247,8 @@ class Player:
         self._stopped = True
         proc, self.proc = self.proc, None
         if proc is None:
-            return
+            return                     # (still starting: _run kills it the moment it exists, and leaves _LIVE then)
+        _LIVE.discard(self)
         try:
             proc.kill()
         except OSError:

@@ -65,17 +65,19 @@ def clear() -> None:
     _cache.clear()
 
 
-def warm(placements=()) -> None:
+def warm(placements=(), every: bool = True) -> None:
     """Build every sticker (flat and peeled), the sheet tiles, the logo and the stickers' current
     turns ahead of time (Renderer.warm_up): on the RG SP the Desk Editor's first frame and the first
     shelf frame after a game cost 74-365 ms building them (perf.log 2026-11-22; PC 7.7 ms).
     Everything here is a plain SRCALPHA surface (never converted to the screen's format), so it
-    stays valid across the screen being reopened for a game and is NOT cleared then."""
-    for name in STICKERS:
+    stays valid across the screen being reopened for a game and is NOT cleared then.
+    every=False (after a game, the first frame): only the placed stickers' turns; the editor's pieces come later."""
+    for name in STICKERS if every else ():
         sticker(name)
         sticker(name, True)
         _keep(("tile", name, scale.S), lambda n=name: pygame.transform.smoothscale(sticker(n), (P(52), P(52))))
-    _keep(("logo", scale.S), lambda: logo.draw(0.26))
+    if every:
+        _keep(("logo", scale.S), lambda: logo.draw(0.26))
     for p in placements or ():
         if poster.is_poster(p.sticker):         # (its picture is opened when it's first drawn)
             continue
@@ -117,9 +119,28 @@ def _own(name: str):
     return (None, None) if pic is None else (id(pic), pic)
 
 
+LIGHT_EDGE = 0.8            # an own sticker whose rim is at least this share near-white already has its own die-cut edge
+
+
+def own_edge(pic: pygame.Surface) -> bool:
+    """Whether an own sticker's picture already has its own light die-cut edge, so it gets no second border (owner, 2026-12-05: Gumbo's
+    white outline got an extra one). Its rim (each shown pixel next to a see-through one or the picture's side) is at least LIGHT_EDGE
+    near-white: every channel 200 or more. Mask work only: no pixel loop."""
+    shows = pygame.mask.from_surface(pic)
+    inner = shows
+    for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        inner = inner.overlap_mask(shows, d)
+    rim = shows.copy()
+    rim.erase(inner, (0, 0))
+    n = rim.count()
+    light = pygame.mask.from_threshold(pic, (228, 228, 228, 255), (29, 29, 29, 255))     # 200..255 in each channel
+    return n > 0 and rim.overlap_area(light, (0, 0)) >= LIGHT_EDGE * n
+
+
 def sticker(name: str, peel: bool = False) -> pygame.Surface | None:
     """One sticker, unrotated, with its die-cut border (and folded corner when peeled). An own sticker (own_stickers.py): its picture
-    fitted to a built-in's size with the same border, made once; None when its file is gone."""
+    fitted to a built-in's size with the same border, made once; None when its file is gone. One with its own light edge (own_edge)
+    gets no second border: it's fitted to a bordered built-in's whole size instead."""
     if own_stickers.is_own(name):
         tag, pic = _own(name)
         if pic is None:
@@ -127,8 +148,12 @@ def sticker(name: str, peel: bool = False) -> pygame.Surface | None:
 
         def made():
             w, h = pic.get_size()
-            k = art_side() / max(w, h)
-            return _bordered(pygame.transform.smoothscale(pic, (max(1, round(w * k)), max(1, round(h * k)))), peel)
+            edged = own_edge(pic)
+            k = (art_side() + (2 * P(BORDER_W) if edged else 0)) / max(w, h)
+            art = pygame.transform.smoothscale(pic, (max(1, round(w * k)), max(1, round(h * k))))
+            if edged:
+                return _fold(art) if peel else art
+            return _bordered(art, peel)
         return _keep(("sticker", name, tag, bool(peel), scale.S), made)
 
     def make():

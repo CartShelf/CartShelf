@@ -242,18 +242,32 @@ def shut(layers: dict, sid) -> pygame.Surface:
     return s
 
 
-def draw_back(c, layers: dict, sid, door, y_off: int) -> None:
+def back_blits(c, layers: dict, sid, door, y_off: int) -> list:
+    """The door's part behind the cart: [(picture, (x, y), None)] (bars.py draws them, through its memo)."""
     kind, o = door
     got = back(sid, layers["notch"], kind, o)
-    if got is not None:
-        s, above = got
-        y = c.get_height() - layers["front"].get_height() + y_off - above
-        c.blit(s, (c.get_width() // 2 - layers["notch"] // 2, y))
+    if got is None:
+        return []
+    s, above = got
+    y = c.get_height() - layers["front"].get_height() + y_off - above
+    return [(s, (c.get_width() // 2 - layers["notch"] // 2, y), None)]
+
+
+def front_blits(c, layers: dict, sid, door, y_off: int) -> list:
+    """After the bar's open front (a shut door is `shut`): [(picture, (x, y), None)]."""
+    kind, o = door
+    s = front(sid, layers["notch"], kind, o)
+    if s is None:
+        return []
+    return [(s, (c.get_width() // 2 - layers["notch"] // 2, c.get_height() - layers["front"].get_height() + y_off), None)]
+
+
+def draw_back(c, layers: dict, sid, door, y_off: int) -> None:
+    for s, at, _ in back_blits(c, layers, sid, door, y_off):
+        c.blit(s, at)
 
 
 def draw_front(c, layers: dict, sid, door, y_off: int) -> None:
     """After the bar's open front (a shut door is `shut`)."""
-    kind, o = door
-    s = front(sid, layers["notch"], kind, o)
-    if s is not None:
-        c.blit(s, (c.get_width() // 2 - layers["notch"] // 2, c.get_height() - layers["front"].get_height() + y_off))
+    for s, at, _ in front_blits(c, layers, sid, door, y_off):
+        c.blit(s, at)

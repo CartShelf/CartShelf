@@ -1,6 +1,6 @@
 # CartShelf on a Knulli handheld
 
-**This is a beta: expect bugs.** Check the zip against the release's SHA-256 list ([how](CODE_SIGNING.md#check-a-download)).
+**This is a beta: expect bugs.** Check the zip against the release's checksum, `cartshelf.zip.sha256` ([how](CODE_SIGNING.md#check-a-download)).
 
 Made for **Knulli** and tested on one device, the RG SP. Others are untested. Back up your card first.
 No games, BIOS files or emulators are included.

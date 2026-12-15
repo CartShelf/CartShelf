@@ -25,9 +25,13 @@ HOLD = 1.5                # seconds
 LOOK = 0.1                # a plan that takes longer shows "Looking..." (200 .cue games: about a second on a PC)
 LISTED = 4                # files shown at once; up / down scrolls
 ROWS = 6                  # games a Trash page shows
-# Builds it is switched on for: the PC first (owner, 2026-11-23). The SP ("lite") and Android stay off until each has had its
-# real check (the SP: a real move on its card; Android: its touch pages, a TV remote, a move on a phone and a card)
-ON = ("pc",)
+# Builds it is switched on for: the PC first (owner, 2026-11-23); the SP ("lite") since its real move on its card passed
+# (tools/dev/sp_trash_check.py, 10/10, 2026-12-05). Android stays off until its real check (its touch pages, a TV remote, a move
+# on a phone and a card)
+ON = ("pc", "lite")
+# Builds with the trash but no "Move to trash..." row on a game's menu or hold sheet: the SP (owner's pick A, 2026-12-05: "Trash via
+# Storage only", its game menu stays at 7 rows). There a game goes to the trash from Storage > Free up space; the Trash pages as elsewhere.
+NO_GAME_ROW = ("lite",)
 RED, GREY, DIM, BOX, GROUND = (222, 84, 74), (172, 172, 180), (150, 150, 158), (30, 30, 38), (18, 18, 24)
 
 
@@ -62,10 +66,11 @@ def roots(app) -> list:
 
 
 def row(app, game) -> list:
-    """This game's last row, or none: not on a custom folder's shelf (that page is full), not in a locked kiosk."""
+    """This game's last row, or none: not on a custom folder's shelf (that page is full), not in a locked kiosk, not on the SP
+    (NO_GAME_ROW: Free up space there)."""
     from .menus import Item
     shelf = app.shelf if app.mode == "shelf" else None
-    if not enabled(app) or not romdelete.offered(game) or not app.kiosk.allows("hide_game") \
+    if not enabled(app) or _build(app) in NO_GAME_ROW or not romdelete.offered(game) or not app.kiosk.allows("hide_game") \
             or (shelf is not None and shelf.id.startswith("folder-")):
         return []
     name, where = ("Move to trash...", "CartShelf's trash") if uses_trash(app) else \
@@ -96,6 +101,7 @@ class Confirm:
         self.rect = pygame.Rect(0, 0, 0, 0)     # the button's place (a finger / the mouse holds it)
         self.done = None                # the toast's words once it was done
         self.ahead = None               # called every frame of the hold (bin_drop.ahead)
+        self.back = None                # once done: the page to show (Free up space comes back), else none
 
     # -- buttons
 
@@ -235,6 +241,11 @@ def _tick(app, page: Confirm, now: float) -> bool:
     if page.done is not None:
         app.page = None
         app.menu = None
+        if page.back is not None:
+            try:
+                app.menu = page.back()
+            except Exception:  # noqa: BLE001 - the move is done; a page that can't come back is only closed
+                log.exception("trash: page after")
         app.renderer._backdrop = None
         app.notify(page.done, 4)
         page.done = None
@@ -260,7 +271,7 @@ def _forget(app, game) -> None:
         app.mode = "home"
 
 
-def ask_move(app, game) -> None:
+def ask_move(app, game, back=None) -> None:
     """Looks which files it would be (on its own thread: that only reads) and opens the confirm page."""
     why = romdelete.busy(app)
     if why:
@@ -291,7 +302,7 @@ def ask_move(app, game) -> None:
         if isinstance(got[0], romdelete.Refused):
             app.notify(str(got[0]), 5)
         else:
-            _confirm_move(app, game, got[0])
+            _confirm_move(app, game, got[0], back)
         return False
 
     if got:
@@ -317,7 +328,7 @@ def _move_title(app, game) -> str:
     return f"Move {game.title} to {'the trash' if uses_trash(app) else 'the Recycle Bin'}?"
 
 
-def _confirm_move(app, game, plan) -> None:
+def _confirm_move(app, game, plan, back=None) -> None:
     trash = uses_trash(app)
     where = "the trash" if trash else "the Recycle Bin"
     size = fmt_size(plan.size)
@@ -343,6 +354,7 @@ def _confirm_move(app, game, plan) -> None:
                    files=[(plan.relative(f).rsplit("/", 1)[-1], fmt_size(f.size)) for f in reversed(plan.files)],
                    total=f"{n} file{'s' if n != 1 else ''}, {size}", lines=lines)
     page.ahead = lambda: bin_drop.ahead(app, game)
+    page.back = back
     show(app, page)
 
 

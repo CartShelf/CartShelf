@@ -10,7 +10,7 @@ import colorsys
 import json
 import logging
 import os
-from dataclasses import asdict, dataclass, field, fields
+from .record import asdict, field, fields, record   # (not dataclasses: no exec() at import, 4b)
 from pathlib import Path
 
 from . import safe_fs
@@ -34,7 +34,7 @@ WOOD_NAMES = [("oak", "Oak"), ("walnut", "Walnut"), ("maple", "Maple"), ("ebony"
               ("white", "White paint"), ("slate", "Slate"), ("custom", "Custom colour")]
 
 
-@dataclass
+@record
 class Theme:
     preset: str = "classic"
     bg_mode: str = "system"         # "system": each system's own colour; "custom": one colour
@@ -71,30 +71,62 @@ class Theme:
     console_systems: dict = field(default_factory=dict)   # console colours per system (console_colours.py)
     cart_shuffle: dict = field(default_factory=dict)      # the carts of all systems shuffled (cart_shuffle.py); {} = not
     shuffle_bar: dict = field(default_factory=dict)       # the bar before a shuffle of shapes switched it on (studio.bars_on); {} = it didn't
+    done: list = field(default_factory=list)              # one-time changes already made to this file (load: PORTS_BLUE)
     path: Path | None = field(default=None, repr=False, compare=False)
 
     # -- storage --------------------------------------------------------------
 
     @classmethod
-    def load(cls, path: Path, handheld: bool = False) -> "Theme":
-        """`handheld`: the SP's build. Its real shelf starts Off (SP bench 2026-11-26: too slow there); one the user chose stays."""
+    def load(cls, path: Path | str, handheld: bool = False) -> "Theme":
+        """`handheld`: the SP's build. Its real shelf starts Off (SP bench 2026-11-26: too slow there); one the user chose stays.
+        `path` may be text too (tools, tests): kept as a Path, which save() needs (SP install check 2026-12-02)."""
+        path = Path(path)
         theme = cls(path=path)
         if handheld:
             theme.wall_shelf = "off"
         try:
             raw = safe_fs.read_json(path, keeps=True)
         except FileNotFoundError:
+            theme.done = [PORTS_BLUE]                 # nothing to take off: a blue picked from now on is the user's
             return theme
         except (OSError, ValueError) as exc:
             log.error("theme.json unreadable, using the default: %s", exc)
             return theme
+        from . import old_paths
+        raw, moved = old_paths.remap(raw, Path(path).parent)       # pictures saved in the folder of the old name (2026-11-30)
         names = {f.name for f in fields(cls)} - {"path"}
         for key, value in raw.items():
             if key in names:
                 setattr(theme, key, value)
         # slot's bar art was replaced by CartShelf's own bay (2026-11-20)
         theme.bar_style = {"slot_dark": "bay_dark", "slot_light": "bay_light"}.get(theme.bar_style, theme.bar_style)
+        changed = theme._ports_black()
+        if moved:
+            old_paths.said("theme.json", moved, old_paths.old_folder(Path(path).parent))
+        if moved or changed:
+            theme.save()
         return theme
+
+    def _ports_black(self) -> bool:
+        """Once per theme.json (owner 2026-12-02, "make it black"): the Ports carts' blue that first_run wrote into new installs
+        goes, so they show as drawn (the Deck's black). Only that exact colour and finish, only once: a colour picked for Ports,
+        then or later, stays (a later pick of the same blue too: this is marked done). True when it took the blue off."""
+        if not isinstance(self.done, list):
+            self.done = []
+        if PORTS_BLUE in self.done:
+            return False
+        self.done.append(PORTS_BLUE)
+        entry = (self.cart_systems or {}).get("ports")
+        if not (isinstance(entry, dict) and entry.get("colour") == FIRST_RUN_BLUE and entry.get("finish") == "solid" and "hsv" not in entry):
+            return False
+        rest = {k: v for k, v in entry.items() if k not in ("colour", "finish")}
+        systems = dict(self.cart_systems)
+        if rest:
+            systems["ports"] = rest
+        else:
+            systems.pop("ports")
+        self.cart_systems = systems
+        return True
 
     def save(self) -> None:
         if self.path is None:
@@ -177,7 +209,9 @@ PRESETS = {
                  "accent_val": 60},
 }
 # a preset keeps the cart and console colours, and the bottom bar with its colour (owner, 2026-11-25: picking a theme had switched it off)
-KEPT = ("path", "cart_systems", "cart_games", "console_systems", "cart_shuffle", "shuffle_bar", "bar_mode", "bar_style", "bar_hue", "bar_sat", "bar_val")
+PORTS_BLUE = "ports_black_2026_12_02"     # Theme.done: the built-in Ports blue was looked for (Theme._ports_black)
+FIRST_RUN_BLUE = "#2f6fd8"
+KEPT = ("path", "done", "cart_systems", "cart_games", "console_systems", "cart_shuffle", "shuffle_bar", "bar_mode", "bar_style", "bar_hue", "bar_sat", "bar_val")
 PRESET_NAMES = [("classic", "Classic wood"), ("desk", "Desk"), ("midnight", "Midnight"), ("arcade", "Arcade"),
                 ("pastel", "Pastel"), ("mono", "Mono"), ("handheld", "Pocket green"),
                 ("custom", "Custom")]

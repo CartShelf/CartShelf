@@ -5,7 +5,8 @@
 ## Today: the unsigned beta
 
 - Windows shows no maker for it, and Windows or a virus scanner may warn about it or block it.
-- Every release has a list, `SHA256SUMS.txt`, with the checksum of each Windows and handheld file.
+- Every release has its checksums: a list, `SHA256SUMS.txt`, with the checksum of each Windows and handheld file, or, in a
+  handheld-only release, `cartshelf.zip.sha256` beside the zip.
 - A checksum shows that your download is the file in the release. It does not say who made it, and it is not a signature.
 
 ### Check a download
@@ -14,7 +15,7 @@ Windows (PowerShell), then compare with the list:
 
     Get-FileHash .\NAME-OF-THE-FILE -Algorithm SHA256
 
-Linux: `sha256sum -c --ignore-missing SHA256SUMS.txt`
+Linux: `sha256sum -c --ignore-missing SHA256SUMS.txt` (handheld-only release: `sha256sum -c cartshelf.zip.sha256`)
 
 ## Planned for Windows: SignPath Foundation
 

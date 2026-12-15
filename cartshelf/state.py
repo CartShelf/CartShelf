@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from dataclasses import asdict, dataclass, field
+from .record import asdict, field, record   # (not dataclasses: no exec() at import, 4b)
 from pathlib import Path
 
 from . import safe_fs
@@ -26,7 +26,7 @@ def played_text(secs: int) -> str:
     return f"{h} h {m} min played" if m else f"{h} h played"
 
 
-@dataclass
+@record
 class State:
     favorites: list = field(default_factory=list)
     recents: list = field(default_factory=list)

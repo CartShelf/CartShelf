@@ -1,6 +1,6 @@
 """Device profiles: which build is running and what its screen, folders and launcher are (2026-11-22).
 
-One codebase, two builds (see ../retroshelf-pc-lite-plan.md):  [RENAME-STEP2]
+One codebase, two builds (see ../retroshelf-pc-lite-plan.md, a notes file of that name):
   "lite"  the handheld build (Knulli). Only the Anbernic RG SP exists now; other Anbernic /
           Retroid Pocket devices become new entries in PROFILES, nothing else.
   "pc"    the Windows build that also launches Steam / Epic / Minecraft (Mac / Linux later).
@@ -13,13 +13,13 @@ Values here are only DEFAULTS: config.json and command-line flags still win in l
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from .record import record   # (not dataclasses: no exec() at import, 4b)
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
-@dataclass(frozen=True)
+@record(frozen=True)
 class Profile:
     name: str
     build: str                 # "lite" | "pc" | "android"
@@ -58,6 +58,15 @@ ANDROID = Profile("android", "android", Path("/storage/emulated/0/ROMs"), Path("
                   dry_run=False, fullscreen=True, width=0, height=480, launcher="android", draw_scale=1.5)
 
 PROFILES = {p.name: p for p in (RG34XX_SP, DESKTOP_DEV, PC, ANDROID)}
+
+CARD_DATA, OLD_CARD_DATA = "cartshelf", "retroshelf"   # OLD-NAME: the settings folder before the rename (2026-11-28)
+
+
+def card_data(root) -> Path:
+    """A handheld card's CartShelf folder, seen from a PC (`root` = the card, or /userdata): system/cartshelf, or on a card the
+    handheld hasn't moved yet (its device scripts copy the old folder once, 83f185a) system/retroshelf. Neither: the new one."""
+    new, old = Path(root) / "system" / CARD_DATA, Path(root) / "system" / OLD_CARD_DATA
+    return new if new.is_dir() or not old.is_dir() else old
 
 
 def art_for(prof) -> tuple:

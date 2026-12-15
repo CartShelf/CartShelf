@@ -1,0 +1,142 @@
+"""Rest mode: a still handheld screen nobody touches costs almost nothing (2026-12-10).
+
+Why: the gift SPs sat at a still menu at 35-47 % CPU (screen off, nobody there) and ran warmer into every game. The loop
+still woke 15 times a second: the selected cart's bob drew the whole shelf each time, the prefetch ran every frame (1-82 ms at
+480 MHz in SP 2's perf.log), and the redraw module's safety probe drew a full frame every second.
+
+What it does, on the handheld build only (the PC and Android keep their own idle rates):
+- REST_S (30 s) after the last press (any event, a game's return), App.at_rest turns on: the bob stops (the cart settles, one frame),
+  a video snap stops (its still label stays), and while nothing else moves or fades the loop wakes REST_FPS times a second.
+  Anything that moves (a toast, an effect, a level card, the shelf name, a search caret, a loading screen) keeps its own rate.
+- A press ends it at once: the wait looks for it every POLL_REST_S, so the first frame comes as quickly as ever.
+- The level card (volume / brightness keys are read by osd.LevelWatcher, not as pygame events) wakes the wait itself (wake()).
+- The cart prefetch stops PREFETCH_S after the last press (everything near is ready by then; it can't spin all night).
+- The redraw module's safety probe waits up to PROBE_MAX s between looks while resting (1 s otherwise), and its state read
+  (~380 values, ~40 ms at 480 MHz) runs every READ_S; the clock / battery / status / screen values are still compared every wake.
+- A game CartShelf didn't start (an SSH test run, a script) holds the screen: CartShelf rests at once and its video snap stops, so
+  no preview ffmpeg (~29 MB) and no prefetch run beside the game (SP 2, 2026-12-10: ffmpeg beside a big port broke its memory margin).
+  Looked for every FOREIGN_EVERY s on the device (foreign_game: a process outside CartShelf's own tree with a game path).
+- On every still screen (resting or not), the wait for a press sleeps between looks (wait_for_event): pygame.event.wait(timeout)
+  looks for events every millisecond (pygame's own loop around SDL_PumpEvents + SDL_Delay(1)), ~1,000 pumps a second, the "wait"
+  that cost real CPU on the SP. Now ~125 a second (50 resting); a press is seen within POLL_S (8 ms, under one 60 Hz frame).
+"""
+from __future__ import annotations
+
+import os
+import threading
+import time
+
+REST_S = 30.0        # seconds without a press before the screen rests (= idle heat's IDLE_STILL_S, owner's "Stop when idle" 2026-12-08)
+REST_FPS = 2         # loop wakes a second while resting and nothing moves
+PREFETCH_S = 60.0    # seconds after the last press the cart prefetch keeps going
+PROBE_MAX = 10.0     # redraw's safety probe: the longest gap while resting
+READ_S = 2.0         # redraw: while resting, the whole state read (values) at most this often; the cheap extras every wake
+POLL_S = 0.008       # a still screen looks for a press this often (see wait_for_event) ...
+POLL_REST_S = 0.02   # ... and while resting
+FOREIGN_EVERY = 5.0  # seconds between looks for a game CartShelf didn't start (device only)
+GAME_PATHS = ("/userdata/roms/",)    # a process with one of these in its command line is a game (emulatorlauncher -rom, a port's .sh)
+
+_WAKE = [None]       # (no longer posted: kept so drop_wakes stays harmless)
+_WOKEN = threading.Event()   # wake() sets it; wait_for_event ends on it
+
+
+def applies(app) -> bool:
+    """The handheld build (no mouse / touch pointer)."""
+    return getattr(app, "build", "lite") == "lite" and getattr(app, "pointer", None) is None
+
+
+def idle_s(app, now: float | None = None) -> float:
+    """Seconds since the last press / event (0 when unknown)."""
+    last = getattr(app, "last_press", None)
+    if last is None:
+        return 0.0
+    now = time.monotonic() if now is None else now
+    return max(0.0, now - last)
+
+
+def resting(app, now: float | None = None) -> bool:
+    return applies(app) and idle_s(app, now) >= REST_S
+
+
+def prefetch_allowed(app, now: float | None = None) -> bool:
+    return not applies(app) or idle_s(app, now) < PREFETCH_S
+
+
+def bob_t(app) -> float:
+    """The clock the selected cart's bob follows: frozen at its rest (offset 0) while resting."""
+    return 0.0 if getattr(app, "at_rest", False) else app.t
+
+
+def wait_for_event(seconds: float, poll: float = POLL_S, clock=time.monotonic, sleep=time.sleep) -> None:
+    """Until an event is queued or `seconds` pass, sleeping `poll` between looks (the events stay queued for the caller)."""
+    import pygame
+    end = clock() + seconds
+    while not pygame.event.peek():
+        if _WOKEN.is_set():                 # wake() from another thread (the level card): draw now
+            _WOKEN.clear()
+            return
+        left = end - clock()
+        if left <= 0:
+            return
+        sleep(min(poll, left))
+
+
+def foreign_game(proc: str = "/proc", me: int | None = None, paths=GAME_PATHS):
+    """The command line (shortened) of a running game that isn't CartShelf's own (not this process, not its children, e.g. the
+    video snap's ffmpeg reading a clip under /userdata/roms), or None. ~one small read per process; never raises."""
+    me = os.getpid() if me is None else me
+    try:
+        pids = [d for d in os.listdir(proc) if d.isdigit() and int(d) != me]
+    except OSError:
+        return None
+    ours = _ancestors(proc, me)      # what started CartShelf (PortMaster's roms/ports/CartShelf.sh) is no game
+    for d in pids:
+        try:
+            with open(os.path.join(proc, d, "cmdline"), "rb") as f:
+                argv = f.read(4096).replace(b"\0", b" ").decode("utf-8", "replace")
+        except OSError:
+            continue
+        if not any(p in argv for p in paths):
+            continue
+        ppid = _ppid(proc, int(d))
+        if ppid is None or ppid == me or int(d) in ours:
+            continue                   # ours (the video snap's ffmpeg, a device job; the script that started CartShelf)
+        return argv.strip()[:120]
+    return None
+
+
+def _ppid(proc: str, pid: int):
+    try:
+        with open(os.path.join(proc, str(pid), "stat"), encoding="utf-8", errors="replace") as f:
+            return int(f.read().rsplit(")", 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _ancestors(proc: str, pid: int) -> set:
+    out: set = set()
+    p = _ppid(proc, pid)
+    while p and p not in out and len(out) < 64:
+        out.add(p)
+        p = _ppid(proc, p)
+    return out
+
+
+def wake_type():
+    if _WAKE[0] is None:
+        import pygame
+        _WAKE[0] = pygame.event.custom_type()
+    return _WAKE[0]
+
+
+def wake() -> None:
+    """From any thread: end the main loop's wait now (something will need drawing). Never raises.
+    Only a flag, no pygame call: posting a pygame event from the level-card thread while the main thread drew a video
+    frame segfaulted CartShelf on SP 2 (2026-12-11 10:46, volume down during a shelf video; fault.log)."""
+    _WOKEN.set()
+
+
+def drop_wakes(events: list) -> list:
+    """The events without wake()'s own (it only ended the wait; what it was for draws by itself)."""
+    t = _WAKE[0]
+    return events if t is None else [e for e in events if e.type != t]

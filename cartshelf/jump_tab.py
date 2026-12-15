@@ -7,7 +7,7 @@ its words change, the time starts again. Any other press, another game or a page
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from .record import record   # (not dataclasses: no exec() at import, 4b)
 
 import pygame
 
@@ -22,7 +22,7 @@ TALL, WIDE, PAD, BEHIND = 44, 62, 12, 26          # handheld units: seen above t
 _cache: dict = {}
 
 
-@dataclass
+@record
 class Tab(motion.Timed):
     key: str = ""
     label: tuple = ("text", "")
