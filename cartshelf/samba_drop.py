@@ -19,6 +19,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import safe_fs
+
 log = logging.getLogger(__name__)
 
 SHARE = "Drop games here"
@@ -171,7 +173,7 @@ def apply(data_dir, folder, knulli_conf: str = KNULLI_CONF) -> bool:
         if not p.exists() or p.read_text("utf-8", "replace") != text:
             tmp = p.with_name(OURS + ".new")
             tmp.write_text(text, "utf-8")
-            os.replace(tmp, p)
+            safe_fs.replace(tmp, p)
     except OSError as exc:
         log.warning("drop share: %s", exc)
         return False

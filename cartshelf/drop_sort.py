@@ -27,7 +27,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import rom_sniff
+from . import rom_sniff, safe_fs
 
 log = logging.getLogger(__name__)
 
@@ -381,7 +381,7 @@ def write_log(base: Path, lines: list, when: float | None = None) -> None:
         body = (body + [f"{stamp}  {ln}" for ln in lines])[-LOG_LINES:]
         tmp = note.with_name(LOG + ".new")
         tmp.write_bytes("\r\n".join(list(HEADER) + body).encode("utf-8") + b"\r\n")
-        os.replace(tmp, note)
+        safe_fs.replace(tmp, note)
     except OSError as exc:
         log.warning("drop folder note: %s", exc)
 
@@ -402,7 +402,6 @@ class Watcher:
         self._bios = None
 
     def _load(self) -> dict:
-        from . import safe_fs
         try:
             got = safe_fs.read_json(self.state_path)
             return got if isinstance(got, dict) else {}
@@ -414,7 +413,7 @@ class Watcher:
         try:
             tmp = self.state_path.with_name(STATE + ".new")
             tmp.write_text(json.dumps(self.state, indent=1), "utf-8")
-            os.replace(tmp, self.state_path)
+            safe_fs.replace(tmp, self.state_path)
         except OSError as exc:
             log.warning("drop folder state: %s", exc)
 
