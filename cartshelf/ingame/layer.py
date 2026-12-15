@@ -30,7 +30,8 @@ import sys
 
 log = logging.getLogger(__name__)
 
-W, H = 720, 480                      # the SP's screen
+W, H = 720, 480                      # the RG SP's screen; another handheld's comes from its own screen layer (SCREEN)
+SCREEN = [None]                      # (w, h) of the screen layer as last read (Layer._check): the RG35XX SP's 640x480 (2026-12-15)
 CH, LYR, Z = 0, 0, 1                 # ours: free, above the screen
 SCREEN_CH, SCREEN_LYR = 1, 0         # the screen's own layer: never SET
 SET2, GET2 = 0x49, 0x4A              # DISP_LAYER_SET_CONFIG2 / GET_CONFIG2
@@ -64,8 +65,14 @@ def _cfg(ch: int = CH, lyr: int = LYR) -> bytearray:
     return b
 
 
-def pack_off(win=(0, 0, W, H)) -> bytearray:
+def screen_size() -> tuple:
+    """The screen's (w, h): as its layer read back at the last opening, else the RG SP's."""
+    return SCREEN[0] or (W, H)
+
+
+def pack_off(win=None) -> bytearray:
     """Gate (c)'s proven off: COLOR mode, enable 0, ch 0 lyr 0 (no buffer in it)."""
+    win = win or (0, 0) + screen_size()
     b = _cfg()
     struct.pack_into("<I", b, OFF["mode"], 1)
     struct.pack_into("<BBB", b, OFF["zorder"], Z, 1, 255)
@@ -165,14 +172,20 @@ class Layer:
     """One opening of the menu: a w x h BGRA (pre-multiplied) buffer on ch 0 lyr 0. `buf` is its memory: write rows there, then
     `show()`; later writes show at the next scan-out. Always `close()` (a `with` block does)."""
 
-    def __init__(self, kernel, w: int = W, h: int = H):
-        self.k, self.w, self.h = kernel, w, h
-        self.stride, self.size = w * 4, page_round(w * h * 4)
+    def __init__(self, kernel, w: int | None = W, h: int | None = H):
+        self.k = kernel
+        self._size(w, h)
         self.handle = self.fd = self.buf = None
         self.on = self.closed = False
 
+    def _size(self, w, h) -> None:
+        self.w, self.h = w, h
+        self.stride, self.size = ((w * 4, page_round(w * h * 4)) if w and h else (0, 0))
+
     @classmethod
-    def open(cls, w: int = W, h: int = H, kernel=None) -> "Layer":
+    def open(cls, w: int | None = None, h: int | None = None, kernel=None) -> "Layer":
+        """`w` x `h` = the picture; none given = the whole screen (as its own layer reads back: 720x480 on the RG SP, 640x480 on
+        the RG35XX SP)."""
         """Checks, then ALLOC + SHARE + mmap. Any failure: what was taken is given back and LayerError is raised."""
         try:
             k = kernel if kernel is not None else Kernel()
@@ -181,6 +194,8 @@ class Layer:
         lay = cls(k, w, h)
         try:
             lay._check()
+            if not (w and h):
+                lay._size(*screen_size())
             lay._alloc()
         except BaseException:
             lay.close()
@@ -189,8 +204,10 @@ class Layer:
 
     def _check(self) -> None:
         scr = get(self.k, SCREEN_CH, SCREEN_LYR)
-        if not (scr["enable"] and scr["mode"] == 0 and scr["screen_win"] == (0, 0, W, H)):
+        x, y, sw, sh = scr["screen_win"]
+        if not (scr["enable"] and scr["mode"] == 0 and (x, y) == (0, 0) and 320 <= sw <= 4096 and 320 <= sh <= 4096):
             raise LayerError(0, "the screen's layer doesn't read back as expected: %s" % scr)
+        SCREEN[0] = (sw, sh)
         if get(self.k)["enable"]:
             raise LayerError(0, "ch%d lyr%d is already on" % (CH, LYR))
 

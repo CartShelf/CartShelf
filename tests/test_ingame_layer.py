@@ -51,7 +51,8 @@ class FakeKernel:
             cfg[i] = 0
         struct.pack_into("<II", cfg, layer.OFF["channel"], ch, lyr)
         if (ch, lyr) == (layer.SCREEN_CH, layer.SCREEN_LYR):
-            struct.pack_into("<iiII", cfg, 8, 0, 0, 720, 480 if self.screen_ok else 240)
+            sw, sh = getattr(self, "screen", (720, 480))
+            struct.pack_into("<iiII", cfg, 8, 0, 0, sw, sh if self.screen_ok else 240)
             struct.pack_into("<II", cfg, 36, 720, 960)
             cfg[layer.OFF["enable"]] = 1
         else:
@@ -66,7 +67,8 @@ class FakeKernel:
             return -1
         if name == "alloc":
             length, align, mask, flags = struct.unpack_from("<QQII", buf, 0)
-            assert (length, align, mask, flags) == (layer.page_round(720 * 480 * 4), 4096, 1 << layer.CMA_ID, 0)
+            sw, sh = getattr(self, "screen", (720, 480))
+            assert (length, align, mask, flags) == (layer.page_round(sw * sh * 4), 4096, 1 << layer.CMA_ID, 0)
             h = 7 + len(self.handles)
             self.handles.add(h)
             self.buffers[("h", h)] = bytearray(length)
@@ -185,6 +187,15 @@ class Opening(unittest.TestCase):
         self.assertEqual(len(k.log), n)
         with self.assertRaises(layer.LayerError):
             lay.show()
+
+    def test_the_screen_size_comes_from_the_screen_layer(self):
+        """RG35XX SP (2026-12-15): its screen layer is 640x480; the menu's picture follows it (the RG SP stays 720x480)."""
+        k = FakeKernel()
+        k.screen = (640, 480)
+        lay = layer.Layer.open(kernel=k)
+        self.assertEqual((lay.w, lay.h, layer.screen_size()), (640, 480, (640, 480)))
+        lay.close()
+        layer.SCREEN[0] = None
 
     def test_refusals_take_nothing(self):
         for name, k in (("screen layer odd", FakeKernel(screen_ok=False)), ("ours already on", FakeKernel(ours_on=True))):
