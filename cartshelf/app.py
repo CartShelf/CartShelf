@@ -516,6 +516,16 @@ class App:
             video.sweep()                     # a preview ffmpeg an earlier CartShelf left behind (games first, 2026-12-10)
         if self.levels is not None:
             self.levels.on_post = rest.wake       # a volume / brightness card ends a resting wait at once (rest.py)
+        if on_device() and not headless and os.path.exists("/dev/disp"):
+            # the in-game menu's hardware layer: asked on a new board / screen (the first setup, a card moved to another
+            # handheld), in the background; the answer is kept in the data folder (ingame/layer.probe; owner 2026-12-15)
+            def _probe_layer(data=str(cfg.data_dir)):
+                try:
+                    from .ingame import layer as layer_mod
+                    layer_mod.probe(saved=os.path.join(data, layer_mod.SAVED_NAME))
+                except Exception as exc:          # noqa: BLE001 - the watcher asks again at the first opening
+                    log.warning("layer probe: %s", exc)
+            threading.Thread(target=_probe_layer, name="layer-probe", daemon=True).start()
         self._last_frame = time.perf_counter()
         self.at_rest = False                  # rest.py: no bob, no video snap, REST_FPS while nothing moves
         self._input_wait = rest.InputWait() if (rest.applies(self) and on_device() and not self._headless) else None   # resting: block on the buttons

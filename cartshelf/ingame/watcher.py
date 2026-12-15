@@ -744,7 +744,7 @@ class Watcher:
         refusals' mark, two stats; nothing imported."""
         if not setting_on(self.data) or not config_true(self.data, LAYER_KEY) or self._layer_fails() >= LAYER_FAILS_MAX:
             return False
-        if self.layer_open is None and not os.path.exists("/dev/disp"):
+        if self.layer_open is None and not (os.path.exists("/dev/disp") and self._layer_here()):
             return False
         if not os.path.exists(os.path.join(str(self.data), BAR_KIT)):
             if say:
@@ -1089,12 +1089,23 @@ class Watcher:
             if self.layer_open is not None:
                 lay = self.layer_open()
             else:
-                lay = layer.Layer.open() if os.path.exists("/dev/disp") else None
+                lay = layer.Layer.open() if self._layer_here(layer) else None
         except layer.LayerError as exc:
             self._layer_failed(exc)
             return None
         self.layer_split = (first, 1000 * (tj - ti), 1000 * (time.time() - tj))   # (D: open()'s timing line)
         return lay
+
+    def _layer_here(self, layer=None) -> bool:
+        """This handheld has a usable free layer (layer.probe: asked once per boot, the answer kept in /tmp). A "no" is said once
+        and means fb0 quietly: it is no failure (RG35XX SP and other Anbernics, 2026-12-15)."""
+        if layer is None:
+            from . import layer
+        got = layer.probe(saved=os.path.join(str(self.data), layer.SAVED_NAME))
+        if not got.get("ok") and not getattr(self, "_said_no_layer", False):
+            self._said_no_layer = True
+            log.info("layer: not on this handheld (%s): the in-game menu uses fb0", got.get("why"))
+        return bool(got.get("ok"))
 
     def _layer_fails(self) -> int:
         try:
@@ -1104,6 +1115,9 @@ class Watcher:
             return 0
 
     def _layer_failed(self, exc) -> None:
+        from . import layer
+        layer.forget(os.path.join(str(self.data), layer.SAVED_NAME))   # (the probe asks again at the next opening)
+        self._said_no_layer = False
         n = self._layer_fails() + 1
         try:
             with open(self.layer_fails, "w", encoding="ascii") as f:

@@ -168,6 +168,135 @@ def _set(kernel, cfg: bytearray) -> int:
     return kernel.disp(SET2, cfg)
 
 
+PROBE_FILE = "/tmp/cartshelf-layer-probe"   # without a data folder: this boot's answer (/tmp is emptied at power-on)
+SAVED_NAME = "layer-probe.json"             # in CartShelf's data folder: the answer for this board + screen (owner 2026-12-15)
+FB_SYS = "/sys/class/graphics/fb0"
+MODEL_FILES = ("/proc/device-tree/model", "/sys/firmware/devicetree/base/model")
+
+
+def _fb_size(fb_sys: str):
+    """fb0's visible size from sysfs ("U:640x480p-59" in modes), or None."""
+    try:
+        with open(os.path.join(fb_sys, "modes"), encoding="ascii", errors="replace") as f:
+            for line in f.read().split():
+                mode = line.split(":")[-1].split("p")[0].split("i")[0]
+                w, h = (int(v) for v in mode.split("x"))
+                return (w, h)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _fb_rotate(fb_sys: str) -> int:
+    try:
+        with open(os.path.join(fb_sys, "rotate"), encoding="ascii") as f:
+            return int(f.read().strip() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def fingerprint(fb_sys: str = FB_SYS, models=MODEL_FILES) -> str:
+    """The board and the screen: a saved answer is only used on the same ones (a card moved to another handheld probes again)."""
+    model = ""
+    for path in models:
+        try:
+            with open(path, "rb") as f:
+                model = f.read().replace(b"\0", b"").decode("utf-8", "replace").strip()
+            break
+        except OSError:
+            continue
+    fb = _fb_size(fb_sys)
+    return "%s|%s|rot%d" % (model or "?", "%dx%d" % fb if fb else "?", _fb_rotate(fb_sys))
+
+
+def probe(kernel=None, fb_sys: str = FB_SYS, saved: str | None = None, disp: str = "/dev/disp", models=MODEL_FILES) -> dict:
+    """Can this handheld show the in-game menu on a free hardware layer? (owner 2026-12-15: "so that it works right away, first
+    try" on other Anbernics; asked at CartShelf's start on a new board / screen, so at the first setup.) Nothing is assumed:
+    /dev/disp must exist, the screen's own layer must read back on, at 0,0 and as big as fb0's visible mode (a rotated or scaled
+    panel, e.g. a portrait panel turned in software, is not: fb0 for those), fb0 not rotated, then one real opening: ION buffer,
+    a fully transparent SET on, off, freed (nothing shows). {"ok": True, "w", "h"} or {"ok": False, "why"}, plus "key" (the
+    fingerprint). Kept in `saved` (CartShelf's data folder) for this board + screen, else in /tmp for this boot; `forget` drops it
+    after a later failure, so the next opening asks again."""
+    import json
+    path = saved or PROBE_FILE
+    key = fingerprint(fb_sys, models)
+    try:
+        with open(path, encoding="utf-8") as f:
+            got = json.load(f)
+        if isinstance(got, dict) and "ok" in got and got.get("key") == key:
+            return got
+    except (OSError, ValueError):
+        pass
+    got = dict(_probe(kernel, fb_sys, disp), key=key)
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(got, f)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    log.info("layer probe (%s): %s", key, "%dx%d free layer" % (got["w"], got["h"]) if got.get("ok") else "fb0: %s" % got.get("why"))
+    return got
+
+
+def forget(saved: str | None = None) -> None:
+    """A layer that failed after a good probe: ask again at the next opening."""
+    for path in (saved, PROBE_FILE):
+        if path:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
+def _probe(kernel, fb_sys: str, disp: str) -> dict:
+    if kernel is None and not os.path.exists(disp):
+        return {"ok": False, "why": "no %s (not an Allwinner display engine)" % disp}
+    try:
+        k = kernel if kernel is not None else Kernel()
+    except Exception as exc:                                 # noqa: BLE001
+        return {"ok": False, "why": "can't open the display engine: %s" % exc}
+    try:
+        scr = get(k, SCREEN_CH, SCREEN_LYR)
+    except Exception as exc:                                 # noqa: BLE001
+        _close_kernel(k)
+        return {"ok": False, "why": "the screen layer can't be read: %s" % exc}
+    x, y, sw, sh = scr["screen_win"]
+    fb = _fb_size(fb_sys)
+    why = None
+    if not (scr["enable"] and scr["mode"] == 0):
+        why = "the screen isn't on ch%d lyr%d as a buffer" % (SCREEN_CH, SCREEN_LYR)
+    elif (x, y) != (0, 0):
+        why = "the screen layer starts at %d,%d" % (x, y)
+    elif fb is not None and fb != (sw, sh):
+        why = "the screen layer is %dx%d but fb0 shows %dx%d (rotated or scaled panel)" % (sw, sh, fb[0], fb[1])
+    elif _fb_rotate(fb_sys):
+        why = "fb0 is rotated (%d)" % _fb_rotate(fb_sys)
+    if why:
+        _close_kernel(k)
+        return {"ok": False, "why": why}
+    try:
+        lay = Layer.open(kernel=k)                            # (refuses if ch0 lyr0 is in use, the size is odd, ION says no ...)
+    except LayerError as exc:
+        return {"ok": False, "why": str(exc)}
+    try:
+        lay.clear()
+        lay.show()
+        lay.off()
+    except Exception as exc:                                 # noqa: BLE001
+        lay.close()
+        return {"ok": False, "why": "a test opening failed: %s" % exc}
+    lay.close()
+    return {"ok": True, "w": sw, "h": sh}
+
+
+def _close_kernel(k) -> None:
+    try:
+        k.close()
+    except Exception:                                        # noqa: BLE001
+        pass
+
+
 class Layer:
     """One opening of the menu: a w x h BGRA (pre-multiplied) buffer on ch 0 lyr 0. `buf` is its memory: write rows there, then
     `show()`; later writes show at the next scan-out. Always `close()` (a `with` block does)."""
