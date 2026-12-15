@@ -81,7 +81,13 @@ def check_profile(profile, extra) -> dict:
         if profile == "android":            # its shelves are the systems with an emulator: RetroArch, as the other Android tests
             from cartshelf.android import launch
             launch.is_installed = lambda p, jni=None: p == "com.retroarch"
-        with mock.patch.object(rom_setup, "candidates", lambda: []):
+        # (the PC's "port" shape is a Steam game's: one made up, so it's the same on a PC without Steam)
+        from cartshelf import pc
+        from cartshelf.library import LinkGame
+        steam = next(s for s in systems.PC_SYSTEMS if s.id == "steam")
+        one = LinkGame(steam, Path("C:/x"), "Lantern Harbor", None, "steam:1234", uri="steam://rungameid/1234")
+        with mock.patch.object(rom_setup, "candidates", lambda: []), mock.patch.object(pc, "sources", lambda: [lambda: {"steam": [one]}]), \
+                mock.patch.object(pc, "installed_launchers", lambda: {"steam"}):
             app = App(load_config(str(roms), str(Path(tmp) / "data"), dry_run=True, windowed=True, profile=profile, **extra),
                       headless=True)
         r = app.renderer

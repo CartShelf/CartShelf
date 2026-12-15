@@ -264,7 +264,9 @@ class RowTests(unittest.TestCase):
         roms = Path(tmp.name, "gba")
         roms.mkdir()
         (roms / "A.gba").write_bytes(b"")
-        with mock.patch("cartshelf.pc.sources", return_value=[lambda: {"steam": games}]),                 mock.patch.dict(os.environ, {"CARTSHELF_PROFILE": profile}):
+        with mock.patch("cartshelf.pc.sources", return_value=[lambda: {"steam": games}]), \
+                mock.patch("cartshelf.pc.installed_launchers", return_value={"steam"}), \
+                mock.patch.dict(os.environ, {"CARTSHELF_PROFILE": profile}):
             app = App(config.load_config(tmp.name, str(Path(tmp.name, "data")), True, True, 1, False), headless=True)
         self.addCleanup(pygame.quit)
         return app

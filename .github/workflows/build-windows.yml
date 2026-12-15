@@ -77,7 +77,16 @@ jobs:
             if ((Get-FileHash "dist/demo-build/licence-texts/$($t[0])" -Algorithm SHA256).Hash -ne $t[2]) { throw "$($t[0]): wrong sha256" }
           }
       - name: Tests
-        run: dist/demo-build/venv-3.11.9/Scripts/python.exe tools/dev/test_brief.py
+        shell: pwsh
+        run: |
+          # Pillow draws a few tests' pictures only: in its own folder, so the programs built next never pick it up
+          "pillow==13.0.0 --hash=sha256:d7710eb676e9bb68965cb045be0d333b4c0d7f9dfbaa7fbf121385b1588683d3" | Out-File -Encoding ascii dist/test-requirements.txt
+          python -m pip install --target "$pwd\dist\test-packages" --require-hashes --only-binary :all: --no-deps -r dist/test-requirements.txt
+          if ($LASTEXITCODE) { throw "pip" }
+          $env:PYTHONPATH = "$pwd\dist\test-packages"
+          $env:TEMP = $env:TMP = $env:RUNNER_TEMP     # (the machine's own is a short 8.3 path, RUNNER~1)
+          dist/demo-build/venv-3.11.9/Scripts/python.exe tools/dev/test_brief.py
+          exit $LASTEXITCODE
       - name: Program (make_pc.py scans its own result)
         run: dist/demo-build/venv-3.11.9/Scripts/python.exe tools/make_pc.py
       - name: Scrape Helper
