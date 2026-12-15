@@ -30,10 +30,12 @@ REST_S = 30.0        # seconds without a press before the screen rests (= idle h
 REST_FPS = 2         # loop wakes a second while resting and nothing moves
 PREFETCH_S = 60.0    # seconds after the last press the cart prefetch keeps going
 PROBE_MAX = 10.0     # redraw's safety probe: the longest gap while resting
-READ_S = 2.0         # redraw: while resting, the whole state read (values) at most this often; the cheap extras every wake
+READ_S = 10.0        # redraw: while resting, the whole state read (values) at most this often; the cheap extras every wake
+                     # (r5: was 2 s; SP 3 perf.log 2026-12-10: each read 35-45 ms at 480 MHz, 15 of 60 resting wakes slow)
 POLL_S = 0.008       # a still screen looks for a press this often (see wait_for_event) ...
-POLL_REST_S = 0.02   # ... and while resting
+POLL_REST_S = 0.04   # ... and while resting (r5: was 0.02; only the press that ends the rest waits for it)
 FOREIGN_EVERY = 5.0  # seconds between looks for a game CartShelf didn't start (device only)
+FOREIGN_FULL = 60.0  # ... and between looks that read every process again (the others read only new ones)
 GAME_PATHS = ("/userdata/roms/",)    # a process with one of these in its command line is a game (emulatorlauncher -rom, a port's .sh)
 
 _WAKE = [None]       # (no longer posted: kept so drop_wakes stays harmless)
@@ -81,28 +83,63 @@ def wait_for_event(seconds: float, poll: float = POLL_S, clock=time.monotonic, s
         sleep(min(poll, left))
 
 
-def foreign_game(proc: str = "/proc", me: int | None = None, paths=GAME_PATHS):
+def foreign_game(proc: str = "/proc", me: int | None = None, paths=GAME_PATHS, seen: dict | None = None):
     """The command line (shortened) of a running game that isn't CartShelf's own (not this process, not its children, e.g. the
-    video snap's ffmpeg reading a clip under /userdata/roms), or None. ~one small read per process; never raises."""
+    video snap's ffmpeg reading a clip under /userdata/roms), or None. ~one small read per process; never raises.
+    `seen` (App keeps one): pid -> False for a process already found not to be a game, so each look reads only the processes
+    started since the last one (r5: SP 3 perf.log 2026-12-10, reading every process's command line was 58-79 ms at 792 MHz,
+    every 5 s). Pids that are gone are dropped from it."""
     me = os.getpid() if me is None else me
     try:
         pids = [d for d in os.listdir(proc) if d.isdigit() and int(d) != me]
     except OSError:
         return None
-    ours = _ancestors(proc, me)      # what started CartShelf (PortMaster's roms/ports/CartShelf.sh) is no game
+    if seen is not None:
+        for gone in set(seen) - set(pids):
+            del seen[gone]
+    ours = None
     for d in pids:
+        if seen is not None and d in seen:
+            continue
         try:
             with open(os.path.join(proc, d, "cmdline"), "rb") as f:
-                argv = f.read(4096).replace(b"\0", b" ").decode("utf-8", "replace")
+                args = f.read(4096).decode("utf-8", "replace").split("\0")
         except OSError:
             continue
-        if not any(p in argv for p in paths):
+        argv = " ".join(args)
+        if not is_game(args, paths):
+            if seen is not None:
+                seen[d] = False
             continue
+        if ours is None:
+            ours = _ancestors(proc, me)  # what started CartShelf (PortMaster's roms/ports/CartShelf.sh) is no game
         ppid = _ppid(proc, int(d))
         if ppid is None or ppid == me or int(d) in ours:
-            continue                   # ours (the video snap's ffmpeg, a device job; the script that started CartShelf)
+            continue                   # ours (the video snap's ffmpeg, a device job; the script that started CartShelf): looked at again
         return argv.strip()[:120]
     return None
+
+
+INTERPRETERS = ("sh", "bash", "ash", "dash", "busybox", "python", "python3")
+
+
+def is_game(args, paths=GAME_PATHS) -> bool:
+    """A game's command line: emulatorlauncher (argv[0] or its interpreter's script), a program under a game path, or a shell / Python
+    running a script under one (a port's .sh). Not a program that only names a game path as an argument: a test's key helper
+    (python3 -I -S .../cartshelf-operator/seq.py ... /userdata/roms/..., SP 1 2026-12-10, counted as a game and made CartShelf
+    rest), ffmpeg reading a video snap, a copy."""
+    args = [a for a in args if a]
+    if not args:
+        return False
+    if any("emulatorlauncher" in a for a in args[:2]):
+        return True
+    if any(args[0].startswith(p) for p in paths):
+        return True
+    name = os.path.basename(args[0])
+    if name.rstrip("0123456789.") not in INTERPRETERS:
+        return False
+    script = next((a for a in args[1:] if not a.startswith("-")), "")
+    return any(script.startswith(p) for p in paths)
 
 
 def _ppid(proc: str, pid: int):

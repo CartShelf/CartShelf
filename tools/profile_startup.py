@@ -2,7 +2,7 @@
 
     python tools/profile_startup.py [DATA_COPY] [--fresh] [--top N]
 
-DATA_COPY: a folder to use as the data dir (default: <scratch>/retroshelf-profile). The first  [RENAME-STEP2]
+DATA_COPY: a folder to use as the data dir (default: <scratch>/cartshelf-profile). The first
 run copies dev_data into it (its config.json points at your library and keeps
 the label cache); later runs reuse it, so caches built by the first run (tinted badges) count,
 like a second boot on the device. --fresh starts from a new copy. Prints App()'s time, then the
@@ -32,7 +32,7 @@ def main() -> int:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     top = int(sys.argv[sys.argv.index("--top") + 1]) if "--top" in sys.argv else 30
     args = [a for a in args if not a.isdigit()]
-    data = Path(args[0]) if args else Path(tempfile.gettempdir()) / "retroshelf-profile"  # RENAME-STEP2
+    data = Path(args[0]) if args else Path(tempfile.gettempdir()) / "cartshelf-profile"
     if "--fresh" in sys.argv and data.exists():
         shutil.rmtree(data)
     if not data.exists():

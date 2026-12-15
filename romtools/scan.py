@@ -272,7 +272,7 @@ def scan(root, role: str = "library", cache: Cache | None = None, progress=None,
         here = []
         for it in sorted(files, key=lambda i: i.name.casefold()):
             ext = identify.ext_of(it.name)      # ".p8.png" for PICO-8 carts, so plain ".png" is a picture
-            if ext in NOT_GAMES:
+            if identify.not_a_game(ext, fsys):         # (a .md is a game in a Mega Drive folder, text elsewhere)
                 out.not_games += 1
                 continue
             try:

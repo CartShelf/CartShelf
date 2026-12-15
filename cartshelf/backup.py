@@ -57,6 +57,7 @@ NEEDS_RESCAN = ("custom_shelves.json", "rom_folders.json", "not_sure.json", "fou
 # every other *.json CartShelf names, and why it is not in a backup (a new one goes here or into FILES)
 LEFT_OUT = {
     "accounts.json": "log-ins: never in a backup",
+    "lock-state.json": "press_lock.py: this boot's id and sleep clock at the last unlock; means nothing after a restore",
     "game.json": "the in-game menu's name line for the game starting now (ingame/kit.py): made again before every game",
     "changes.json": "the in-game menu's edits for This game, applied once by CartShelf after the game (ingame/extras.py)",
     "ach-fresh.json": "a fresher RetroAchievements list from the in-game menu, saved by CartShelf after the game (ingame/extras.py)",

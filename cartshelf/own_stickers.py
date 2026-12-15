@@ -56,7 +56,7 @@ def path(name: str) -> Path | None:
 
 
 def title(name: str) -> str:
-    """What the editor's header calls it: the file's name without its ending, - and _ as spaces ("gumbo-by-sister.png" -> "Gumbo by sister")."""
+    """What the editor's header calls it: the file's name without its ending, - and _ as spaces ("pebble-by-friend.png" -> "Pebble by friend")."""
     stem = Path(name[len(PREFIX):]).stem.replace("-", " ").replace("_", " ").strip()
     return (stem[:1].upper() + stem[1:]) if stem else "Sticker"
 

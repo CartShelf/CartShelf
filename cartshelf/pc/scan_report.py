@@ -1,5 +1,5 @@
 """<data_dir>/scan-report.txt after every scan (owner, 2026-11-25: "a log with just their game names and no absolute file paths saved ... so we know if
-the new scan works and what it found"). A friend sends it (README: Win+R, %APPDATA%\\RetroShelf). The last 3 are kept (scan-report.txt, -1, -2).  [RENAME-STEP2]
+the new scan works and what it found"). A friend sends it (README: Win+R, %APPDATA%\\CartShelf). The last 3 are kept (scan-report.txt, -1, -2).
 
 What is in it: CartShelf's version, the date, how long the scan took; per shelf the count and the games (a file's own name, never its folder; a game in
 an archive as "archive > game"); the emulators found, with their version when the program says it, and only the KIND of place they are in (Program

@@ -62,7 +62,7 @@ assets/music/
 Thumbs.db
 desktop.ini
 .DS_Store
-# ScreenScraper developer access: only ever in %APPDATA%\RetroShelfHelper or a build folder  # RENAME-STEP2
+# ScreenScraper developer access: only ever in %APPDATA%\CartShelfHelper or a build folder
 screenscraper-dev.json
 scrapehelper_dev.py
 

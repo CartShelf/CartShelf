@@ -203,7 +203,7 @@ def draw_notice(canvas, kiosk, keys: bool = False) -> None:
                             (17, "To unlock, hold these buttons:", GREY)], r.y + Px(78))
     _chips(canvas, kiosk.combo, r.centerx, y + Px(32))
     _lines(canvas, r, [(17, "then press START.", GREY)], y + Px(66))
-    _lines(canvas, r, [(15, "Choose other buttons in System > Advanced > Unlock buttons.", DIM),
+    _lines(canvas, r, [(15, "Other buttons: Kiosk mode > Unlock buttons.", DIM),
                        (16, "A  Got it", CREAM)], r.bottom - Px(72))
 
 

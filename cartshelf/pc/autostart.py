@@ -1,10 +1,10 @@
 """Start CartShelf when Windows starts: a per-user setting that is NEVER on unless the user switches it on
 (owner, 2026-11-22).
 
-On: one value in HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run, named "RetroShelf",  [RENAME-STEP2]
-holding the quoted path of the installed RetroShelf.exe. Off: that value is removed (and the uninstaller  [RENAME-STEP2]
+On: one value in HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run, named "CartShelf",
+holding the quoted path of the installed CartShelf.exe. Off: that value is removed (and the uninstaller
 removes it too). Nothing else ever writes it: no default, no first start, no migration, no installer task, no
-self-test. Only the frozen RetroShelf.exe can switch it on (a Python dev run would register python.exe).  [RENAME-STEP2]
+self-test. Only the frozen CartShelf.exe can switch it on (a Python dev run would register python.exe).
 The setting's state IS that registry value (nothing in config.json), so it can't drift.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 VALUE = "CartShelf"
-OLD_VALUE = "RetroShelf"                        # the value before the rename: moved to VALUE once (migrate)  # RENAME-STEP2
+OLD_VALUE = "RetroShelf"                        # the value before the rename: moved to VALUE once (migrate)  # OLD-NAME
 
 
 def _winreg():
@@ -28,7 +28,7 @@ def _winreg():
 
 
 def exe_path() -> Path | None:
-    """The running RetroShelf.exe, or None for a Python run (dev / tests)."""  # RENAME-STEP2
+    """The running CartShelf.exe, or None for a Python run (dev / tests)."""
     if getattr(sys, "frozen", False):
         return Path(sys.executable)
     return None
@@ -81,7 +81,7 @@ def set_on(on: bool, reg=None, exe: Path | None = None) -> None:
     if on:
         exe = exe or exe_path()
         if exe is None:
-            raise ValueError("Only from the installed RetroShelf.exe")  # RENAME-STEP2
+            raise ValueError("Only from the installed CartShelf.exe")
         with reg.CreateKey(reg.HKEY_CURRENT_USER, RUN_KEY) as k:
             reg.SetValueEx(k, VALUE, 0, reg.REG_SZ, f'"{exe}"')
         log.info("start with Windows: on (%s)", exe)

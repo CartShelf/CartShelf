@@ -68,5 +68,81 @@ class GrainTests(unittest.TestCase):
         self.assertEqual(a, pygame.image.tobytes(bars._body_layer(spec), "RGBA"))
 
 
+class KeptGrainTests(unittest.TestCase):
+    """The grain map kept on the card (SP timing 2026-12-03: 159 ms in every new process, so in every return after a game)."""
+
+    def setUp(self):
+        import tempfile
+        pygame.init()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name) / "cache"
+        bars.DISK[0] = self.folder
+        self.addCleanup(bars.DISK.__setitem__, 0, None)
+        bars._grain_maps.clear()
+        self.addCleanup(bars._grain_maps.clear)
+        self.H = bars.LAYER_H
+
+    def bodies(self):
+        return [pygame.image.tobytes(bars._body_layer(spec), "RGBA") for spec in (bars.CONSOLE_BARS["gba"], bars.CONSOLE_BARS["snes"])]
+
+    def test_made_once_then_read_back_the_same_without_the_maths(self):
+        made = self.bodies()
+        files = list(self.folder.glob("bars-grain-720x*.bin"))
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0].stat().st_size, len(bars._GRAIN_MAGIC) + 8 + 2 * 720 * self.H * 3)
+        bars._grain_maps.clear()                                            # a new process
+        from unittest import mock
+        with mock.patch.object(bars.random, "Random", side_effect=AssertionError("made again")):
+            self.assertEqual(self.bodies(), made)                           # the same pixels, read back
+
+    def test_a_damaged_missing_or_other_size_file_makes_it_again(self):
+        made = self.bodies()
+        path = next(self.folder.glob("bars-grain-*.bin"))
+        for bad in (path.read_bytes()[:-1], b"CSGRN1" + b"\0" * 40, b""):
+            path.write_bytes(bad)
+            bars._grain_maps.clear()
+            self.assertEqual(self.bodies(), made)
+            self.assertEqual(path.stat().st_size, len(bars._GRAIN_MAGIC) + 8 + 2 * 720 * self.H * 3)   # written whole again
+        path.unlink()
+        bars._grain_maps.clear()
+        self.assertEqual(self.bodies(), made)
+        self.assertTrue(path.exists())
+
+    def test_a_change_to_bars_py_makes_it_again_and_the_old_one_goes(self):
+        self.bodies()
+        old = next(self.folder.glob("bars-grain-*.bin"))
+        from unittest import mock
+        real = Path.read_bytes
+        with mock.patch.object(Path, "read_bytes", lambda p: real(p) + (b"# changed" if p.name == "bars.py" else b"")):
+            bars._grain_maps.clear()
+            self.bodies()
+        now = [p.name for p in self.folder.glob("bars-grain-*.bin")]
+        self.assertEqual(len(now), 1)                                       # made again under a new key; the old one gone
+        self.assertNotEqual(now, [old.name])
+
+    def test_no_folder_memory_only_and_a_write_failure_is_quiet(self):
+        bars.DISK[0] = None
+        made = self.bodies()
+        self.assertFalse(self.folder.exists())
+        bars.DISK[0] = self.folder
+        self.folder.parent.joinpath("cache").write_text("a file where the folder should be")
+        bars._grain_maps.clear()
+        with self.assertLogs("cartshelf.bars", "WARNING"):
+            self.assertEqual(self.bodies(), made)
+
+    def test_the_app_keeps_it_only_outside_headless_runs(self):
+        import tempfile
+        from cartshelf.app import App
+        from cartshelf.config import load_config
+        with tempfile.TemporaryDirectory() as d:
+            roms = Path(d) / "roms"
+            (roms / "gb").mkdir(parents=True)
+            (roms / "gb" / "A.gb").write_bytes(b"x")
+            App(load_config(str(roms), str(Path(d) / "data"), dry_run=True, windowed=True), headless=True).renderer.art.stop(10.0)
+            self.assertIsNone(bars.DISK[0])
+            pygame.quit()
+
+
 if __name__ == "__main__":
     unittest.main()

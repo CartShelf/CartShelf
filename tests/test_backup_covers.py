@@ -55,9 +55,9 @@ class Covered(unittest.TestCase):
 
     def test_no_setting_is_mistaken_for_a_secret(self):
         """A config key or a state field that looked like a secret would silently be missing from every backup."""
-        import dataclasses
+        from cartshelf import record
         from cartshelf import config, state
-        keys = list(config._JSON_KEYS) + [f.name for f in dataclasses.fields(state.State)]
+        keys = list(config._JSON_KEYS) + [f.name for f in record.fields(state.State)]
         self.assertEqual([k for k in keys if backup.SECRET.search(k)], [])
 
 

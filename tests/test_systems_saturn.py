@@ -22,7 +22,10 @@ class SaturnTests(unittest.TestCase):
         sat = systems.BY_ID["saturn"]
         self.assertEqual(set(sat.extensions), {".cue", ".ccd", ".m3u", ".chd", ".iso", ".mds", ".zip", ".7z"})
         self.assertEqual(sat.media, "cd")
-        self.assertEqual(STAND_IN["saturn"], "ports")
+        self.assertNotIn("saturn", STAND_IN)                                 # its own console icon (owner's pick A, 2026-12-01)
+        root = Path(__file__).resolve().parent.parent / "assets"
+        for f in ("consoles_drawn/saturn.png", "console_shells/saturn.json"):
+            self.assertTrue((root / f).is_file(), f)
         self.assertIn("saturn", badges.COLOURS)
         self.assertIn("saturn", demo_games.GAMES)
         self.assertEqual(systems.SYSTEMS[-1].id, "ports")

@@ -245,7 +245,7 @@ class SpTests(Base):
         self.assertTrue(pygame.image.tobytes(c1, "RGB") != pygame.image.tobytes(c2, "RGB"))
 
     def test_systems_without_a_rom_folder_are_not_offered_and_the_bay_is_no_console(self):
-        from dataclasses import replace
+        from cartshelf.record import replace
         self.app.systems = (*self.app.systems, replace(add_system.system(), id="store", name="A store"))
         self.assertNotIn("store", [s.id for s in add_system.candidates(self.app)])
         self.assertIsNone(self.app.shelves[-1].system)           # search, own pictures, bars: nothing counts it as one

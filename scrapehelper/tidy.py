@@ -145,16 +145,18 @@ def in_use(card, theme, games: list) -> set:
 
 def _keep_more(card, keep: set) -> None:
     """Also in use: every current Choose-covers pick (scrapehelper_picks.json, also one still waiting for theme.json), and
-    the Cart Editor's choices on a card, which theme.json names by the handheld's path (/userdata/system/retroshelf/...)."""  # RENAME-STEP2
-    from .picks import HANDHELD_DATA, LEDGER, _load
+    the Cart Editor's choices on a card, which theme.json names by the handheld's path (/userdata/system/cartshelf/..., or the
+    old folder's: saved before the move, copied with it)."""
+    from .picks import HANDHELD_DATA, HANDHELD_OLD, LEDGER, _load
     for e in _load(Path(card.data) / LEDGER).values():
         if isinstance(e, dict) and isinstance(e.get("file"), str) and e["file"]:
             keep.add(os.path.normcase(os.path.abspath(Path(card.data) / e["file"])))
     theme = _load(Path(card.data) / "theme.json")
     for info in (theme.get("cart_games") or {}).values():
         label = info.get("label") if isinstance(info, dict) else None
-        if isinstance(label, str) and label.startswith(HANDHELD_DATA + "/"):
-            keep.add(os.path.normcase(os.path.abspath(Path(card.data) / label[len(HANDHELD_DATA) + 1:])))
+        for base in (HANDHELD_DATA, HANDHELD_OLD):
+            if isinstance(label, str) and label.startswith(base + "/"):
+                keep.add(os.path.normcase(os.path.abspath(Path(card.data) / label[len(base) + 1:])))
 
 
 def unused(card, theme, games: list) -> list:

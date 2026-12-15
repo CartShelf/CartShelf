@@ -1,4 +1,4 @@
-"""Game streaming with Moonlight (2026-11-22; owner: play PC games such as Queen's Domain on the RG SP).
+"""Game streaming with Moonlight (2026-11-22; owner: play PC games such as a PC game on the RG SP).
 
 An OPTIONAL system. "Moonlight" is a shelf only after the user has paired the handheld with a PC that runs
 Sunshine (START > Accounts > Moonlight streaming); until then nothing here touches the shelves, the scan

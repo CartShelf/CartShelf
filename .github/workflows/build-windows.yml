@@ -1,4 +1,4 @@
-# DRAFT, never run. Builds the Windows and handheld files from this repository on a GitHub-hosted machine.
+# Builds the Windows and handheld files from this repository on a GitHub-hosted machine.
 # No FFmpeg goes in: the program fetches it on first need, after the user says yes (docs/FFMPEG.md).
 # Started by hand only. Every outside input is pinned; a FILL_IN value makes the build stop.
 # sign: false (default) = the unsigned beta files, as before. sign: true = only once SignPath Foundation has accepted the
@@ -56,7 +56,7 @@ jobs:
         shell: pwsh
         run: |
           python -m venv --without-pip dist/demo-build/venv-3.11.9
-          python -m pip --python dist/demo-build/venv-3.11.9/Scripts/python.exe install --require-hashes --only-binary :all: --no-deps -r tools/requirements-build.txt
+          python -m pip --python "$pwd\dist\demo-build\venv-3.11.9\Scripts\python.exe" install --require-hashes --only-binary :all: --no-deps -r tools/requirements-build.txt
           if ($LASTEXITCODE) { throw "pip" }
       - name: pygame-ce's source archive (its licence texts go into the builds), by hash
         shell: pwsh
@@ -188,14 +188,37 @@ jobs:
           $s = Get-AuthenticodeSignature "dist/installer/$name"
           if ($s.Status -ne "Valid") { throw "the setup is not validly signed: $($s.Status)" }
           "setup signed by: $($s.SignerCertificate.Subject)"
-      - name: Release files under fixed names, with their .sha256 (refuses a zip with ffmpeg in it)
-        run: dist/demo-build/venv-3.11.9/Scripts/python.exe tools/release_files.py
-      - name: Handheld zip (no data folder = no screenshot)
-        run: dist/demo-build/venv-3.11.9/Scripts/python.exe tools/make_port.py
-      - name: SHA-256 list (made last, of the files as they are released)
+      - name: "Try the setup here: install, CartShelf's self-test, uninstall"
         shell: pwsh
         run: |
-          $f = @(Get-Item dist/CartShelf-PC.zip, dist/ScrapeHelper.zip, dist/cartshelf.zip) + @(Get-ChildItem dist/installer/*.exe)
+          $app = "$env:LOCALAPPDATA\Programs\CartShelf"
+          $p = Start-Process "dist\installer\CartShelf-PC-Setup-$env:APP_VERSION.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($p.ExitCode) { throw "setup: exit $($p.ExitCode)" }
+          foreach ($f in "CartShelf.exe", "ScrapeHelper\ScrapeHelper.exe", "LICENSE.txt", "CREDITS.md") {
+            if (-not (Test-Path "$app\$f")) { throw "not installed: $f" }
+          }
+          $v = (Get-Item "$app\CartShelf.exe").VersionInfo.ProductVersion
+          if ($v -ne $env:APP_VERSION) { throw "CartShelf.exe says $v, not $env:APP_VERSION" }
+          New-Item -ItemType Directory -Force try\data, try\roms\gba | Out-Null
+          [IO.File]::WriteAllBytes("$pwd\try\roms\gba\Test Game (USA).gba", (New-Object byte[] 1024))
+          $env:SDL_VIDEODRIVER = "dummy"; $env:SDL_AUDIODRIVER = "dummy"
+          $t = Start-Process "$app\CartShelf.exe" -ArgumentList "--selftest","--data","$pwd\try\data","--roms","$pwd\try\roms" -PassThru
+          if (-not $t.WaitForExit(300000)) { $t.Kill(); throw "self-test: no end after 5 minutes" }
+          Get-Content try\data\selftest.txt | Select-Object -Last 3
+          if ($t.ExitCode) { throw "self-test: exit $($t.ExitCode)" }
+          $u = Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait -PassThru
+          if ($u.ExitCode) { throw "uninstall: exit $($u.ExitCode)" }
+          Start-Sleep 5
+          if (Test-Path "$app\CartShelf.exe") { throw "the uninstaller left CartShelf.exe" }
+      - name: Handheld zip (no data folder = no screenshot)
+        run: dist/demo-build/venv-3.11.9/Scripts/python.exe tools/make_port.py
+      - name: Release files under fixed names, with their .sha256 (refuses a zip with ffmpeg in it)
+        run: dist/demo-build/venv-3.11.9/Scripts/python.exe tools/release_files.py
+      - name: SHA-256 list of the Windows files (made last, of the files as they are released)
+        shell: pwsh
+        run: |
+          # under the names they are released with; the handheld's zip has its own .sha256 in dist/release
+          $f = @(Get-Item dist/release/CartShelf-PC-Setup.exe, dist/release/CartShelf-PC.zip, dist/ScrapeHelper.zip)
           ($f | ForEach-Object { (Get-FileHash $_ -Algorithm SHA256).Hash.ToLower() + "  " + $_.Name }) -join "`n" | Set-Content -NoNewline -Encoding ascii dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

@@ -184,7 +184,7 @@ class SceneTests(unittest.TestCase):
         self.open("dreamcast")                  # the silver-CD systems as well
         self.assertTrue(r.bar_visible(app))
         self.open("ports")
-        self.assertFalse(r.bar_visible(app))    # a Ports box zooms forward: no bay at rest
+        self.assertTrue(r.bar_visible(app))     # the Deck goes into its bay like a DS cart (owner 2026-12-11)
         app.theme.bar_mode = "all"
         self.assertTrue(r.bar_visible(app))
         app.mode = "home"                       # never on the Systems page, whatever the setting (owner, 2026-11-23)

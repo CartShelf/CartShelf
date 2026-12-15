@@ -1,4 +1,4 @@
-"""retroshelf.log on the PC: started again at about MOST bytes, the one before kept as retroshelf.log.1 (friend report, 2026-11-28: a friend's  [RENAME-STEP2]
+"""cartshelf.log on the PC: started again at about MOST bytes, the one before kept as cartshelf.log.1 (friend report, 2026-11-28: a friend's
 log had grown to many MB). The handheld's log is written as ever (main.py uses this on the PC build only).
 
 Windows can't rename a file another program has open (a virus scanner, an editor, report_zip reading it for a moment): then this run goes on
@@ -9,7 +9,7 @@ import logging.handlers
 import os
 
 MOST = 1 << 20                     # about 1 MB, then a new file
-KEEP = 1                           # retroshelf.log.1: the file before  # RENAME-STEP2
+KEEP = 1                           # cartshelf.log.1: the file before
 
 
 class Handler(logging.handlers.RotatingFileHandler):

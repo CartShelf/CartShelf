@@ -30,11 +30,11 @@ from pathlib import Path
 from .. import safe_fs
 
 NOTE = "MOVED-TO-CartShelf.txt"
-MARKER = ".moved-from-retroshelf"                  # in the new folder: it was moved, so it is never a new install (first_run.is_new)  # RENAME-STEP2
+MARKER = ".moved-from-retroshelf"                  # in the new folder: it was moved, so it is never a new install (first_run.is_new)  # OLD-NAME
 SETTINGS = ("config.json", "state.json", "theme.json", "desk.json", "folders.json")   # (first_run's: what a used folder has)
-RENAMES = {"retroshelf.log": "cartshelf.log", "retroshelf.log.1": "cartshelf.log.1",  # RENAME-STEP2: the old names, as found
-           "RetroShelf-report.zip": "CartShelf-report.zip"}  # RENAME-STEP2
-SKIP = ("roms", "retroshelf.lock")                 # not copied: the ROM folder stays (config.json points to it); a lock is a run's  # RENAME-STEP2
+RENAMES = {"retroshelf.log": "cartshelf.log", "retroshelf.log.1": "cartshelf.log.1",  # OLD-NAME: the old names, as found
+           "RetroShelf-report.zip": "CartShelf-report.zip"}  # OLD-NAME
+SKIP = ("roms", "retroshelf.lock")                 # not copied: the ROM folder stays (config.json points to it); a lock is a run's  # OLD-NAME
 BUSY_S = 600.0
 LAST: dict = {}                                    # what the last move_once said, for the log once logging runs (log_last)
 
@@ -168,7 +168,7 @@ def move_once(old: Path, new: Path, skip=(), clock=time.time) -> str:
     return "moved"
 
 
-def run(old_name: str = "RetroShelf", new_name: str = "CartShelf", skip=SKIP) -> Path:  # RENAME-STEP2: the old name
+def run(old_name: str = "RetroShelf", new_name: str = "CartShelf", skip=SKIP) -> Path:  # OLD-NAME: the old name
     """The PC's data folder, moved when needed: the folder this start should use (the old one when the move didn't happen)."""
     old, new = appdata() / old_name, appdata() / new_name
     LAST.clear()

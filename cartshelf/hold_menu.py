@@ -178,7 +178,7 @@ def open_for(app, i: int) -> bool:
     return True
 
 
-OVER = ("menu", "page", "switcher", "resume_prompt", "studio", "search", "entry", "wizard", "desk_editor", "kiosk_screen", "combo_entry",
+OVER = ("menu", "page", "switcher", "resume_prompt", "studio", "search", "entry", "wizard", "desk_editor", "kiosk_screen", "combo_entry", "code_entry", "lock_shown",
         "loading", "scanning", "filter_pick", "_spin")
 
 

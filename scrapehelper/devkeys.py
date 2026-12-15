@@ -14,15 +14,15 @@ They're never written to the card or the helper's settings, and never logged.
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 
+from cartshelf.record import replace   # (Accounts is a record, not a dataclass: 4b)
 from cartshelf.scraper import Accounts
 
 from . import store
 
 DEV_FILE = "screenscraper-dev.json"
 _MASK = b"CartShelf-ScrapeHelper"
-_OLD_MASK = b"RetroShelf-ScrapeHelper"           # scrambled before the rename: still read (unscramble)  # RENAME-STEP2
+_OLD_MASK = b"RetroShelf-ScrapeHelper"           # scrambled before the rename: still read (unscramble)  # OLD-NAME
 
 
 def scramble(text: str) -> list:

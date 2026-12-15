@@ -37,7 +37,7 @@ STAGE = BUILD / "stage"
 OUT = DIST / "CartShelf-PC"
 ZIP = DIST / "CartShelf-PC.zip"
 # built here first and swapped in only at the very end (2026-11-22: a build once removed files from
-# dist/RetroShelf-PC while the owner had that RetroShelf.exe open; the names then)  # RENAME-STEP2
+# dist/RetroShelf-PC while the owner had that RetroShelf.exe open; the names then)  # OLD-NAME: history
 OUT_NEW = DIST / "CartShelf-PC.new"
 ZIP_NEW = DIST / "CartShelf-PC.zip.new"
 BUSY = 2   # exit code: dist/CartShelf-PC/CartShelf.exe is running

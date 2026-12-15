@@ -16,7 +16,7 @@ from romtools import identify
 
 
 class AtariTests(unittest.TestCase):
-    def test_on_every_build_with_stand_ins(self):
+    def test_on_every_build_with_their_own_art(self):
         for build in ("lite", "pc", "android"):
             ids = [s.id for s in systems.for_build(build)]
             self.assertIn("atari2600", ids, build)
@@ -24,9 +24,13 @@ class AtariTests(unittest.TestCase):
         a26, a78 = systems.BY_ID["atari2600"], systems.BY_ID["atari7800"]
         self.assertEqual(set(a26.extensions), {".a26", ".bin", ".zip", ".7z"})
         self.assertEqual(set(a78.extensions), {".a78", ".bin", ".zip", ".7z"})
-        self.assertEqual((a26.media, a78.media), ("sms", "sms"))          # stand-in until an Atari cart is drawn
+        self.assertEqual((a26.media, a78.media), ("atari", "atari"))      # one Atari cart for both (owner's pick A, 2026-11-30)
+        from pathlib import Path
+        root = Path(systems.__file__).resolve().parent.parent / "assets"
+        self.assertTrue((root / "carts" / "atari.png").is_file())
         for sid in ("atari2600", "atari7800"):
-            self.assertEqual(STAND_IN[sid], "ports")
+            self.assertNotIn(sid, STAND_IN)                                 # their own drawn console icons
+            self.assertTrue((root / "consoles_drawn" / f"{sid}.png").is_file())
             self.assertIn(sid, badges.COLOURS)
             self.assertIn(sid, demo_games.GAMES)
         self.assertEqual(systems.SYSTEMS[-1].id, "ports")

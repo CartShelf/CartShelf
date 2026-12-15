@@ -245,11 +245,11 @@ class Renderer:
         c.blit(veil, (0, 0))
 
     def warm_backdrop(self, app, rest) -> None:
-        """Makes the START menu's dimmed backdrop while the screen rests (App.step: once a rest is 1 s old), so the menu's
+        """Makes the START menu's dimmed backdrop while the screen rests (App.step: 1 s after the last press, nothing moving; the cart's bob and a status redraw don't count), so the menu's
         first frame finds it kept (beta speed fix 2026-12-06: making it was 66 ms of that frame on the RG SP, 149-158 ms in
         all). The same picture that frame would make (_dim_backdrop, on a copy of the canvas: same format); at most once
-        per rest (`rest`: redraw.rested), and only when the kept one doesn't fit this background and these stickers."""
-        if rest is getattr(self, "_warmed_rest", None) or app.menu is not None or app.mode not in ("home", "shelf"):
+        per quiet spell (`rest`: the last press's time), and only when the kept one doesn't fit this background and these stickers."""
+        if rest == getattr(self, "_warmed_rest", None) or app.menu is not None or app.mode not in ("home", "shelf"):
             return
         self._warmed_rest = rest
         bg = self.background(None if app.mode == "home" else app.shelf)
@@ -797,7 +797,7 @@ class Renderer:
     def bar_visible(self, app) -> bool:
         """The bottom bar: on every shelf, or only while a game that goes INTO the bay is selected:
         a cartridge (its slot) or a disc (its CD drive: owner, 2026-11-22, "the CD drive should
-        always show on disc systems"; PS1, PC Engine CD, Dreamcast). Ports boxes zoom instead.
+        always show on disc systems"; PS1, PC Engine CD, Dreamcast). The Deck too (owner 2026-12-11); a plain icon zooms instead.
         Never on the Systems page, whatever the setting (owner, 2026-11-23, every build)."""
         if app.mode == "home":
             return False

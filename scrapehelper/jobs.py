@@ -1,11 +1,11 @@
 """The helper's two background jobs. Both only write files on the card and update
 `progress` / `results` / `log`, so the window (or the command line) just polls them.
 
-PortsJob    roms/ports/*.sh -> system/retroshelf/cartphotos/ports/<stem>.png (SteamGridDB cover  [RENAME-STEP2]
+PortsJob    roms/ports/*.sh -> system/cartshelf/cartphotos/ports/<stem>.png (SteamGridDB cover
             in our own Deck-style shell). Credits go to cartphotos/ports/_credits.json.
 RetroJob    cartshelf.scraper.ScrapeJob (ScreenScraper > TheGamesDB > libretro) for the retro
             systems, plus video snaps from ScreenScraper (the only source here that has them)
-            into system/retroshelf/videos/<system>/<stem>.mp4.  [RENAME-STEP2]
+            into system/cartshelf/videos/<system>/<stem>.mp4 (a card's data folder: cards.Card.data).
 
 No Steam trailers: they belong to their publishers, and the store endpoint isn't part of
 Valve's documented Web API.

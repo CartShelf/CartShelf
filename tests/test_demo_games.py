@@ -101,7 +101,7 @@ class Names(unittest.TestCase):
     def test_every_one_has_its_label_and_there_are_no_others(self):
         want = {dg.picture(sid, t).name for sid, (_, titles) in dg.GAMES.items() for t in titles}
         self.assertEqual({f.name for f in dg.FOLDER.iterdir()}, want)
-        self.assertLess(sum(f.stat().st_size for f in dg.FOLDER.iterdir()), 2_000_000)   # 27 labels, 9 shapes (owner 2026-11-28: the 90s three)
+        self.assertLess(sum(f.stat().st_size for f in dg.FOLDER.iterdir()), 2_250_000)   # 30 labels, 10 shapes (owner 2026-11-28: the 90s three; board: Neo Geo, 2026-11-30)
 
     def test_a_label_has_about_the_shape_of_its_place(self):
         from cartshelf import art

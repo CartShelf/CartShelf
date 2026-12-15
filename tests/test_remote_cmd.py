@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pygame  # noqa: E402
 
 from cartshelf import remote_cmd  # noqa: E402
+from tests import temp_dirs  # noqa: E402
 
 
 class ParseTests(unittest.TestCase):
@@ -31,8 +32,7 @@ class ParseTests(unittest.TestCase):
 
 class ChannelTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.dir = Path(self.tmp.name)
+        self.dir = temp_dirs.own(self)        # (removed after the App's writers finish: temp_dirs)
         roms = self.dir / "roms"
         (roms / "gb").mkdir(parents=True)
         (roms / "gb" / "A.gb").write_bytes(b"x")
@@ -46,7 +46,10 @@ class ChannelTests(unittest.TestCase):
 
     def tearDown(self):
         pygame.quit()
-        self.tmp.cleanup()
+        scan = getattr(self.app, "_storage", None)
+        if scan is not None:                     # (the count's thread is done before its folder goes)
+            scan.stop()
+            scan.join(5)
 
     def send(self, text):
         (self.dir / remote_cmd.REQUEST).write_text(text, encoding="utf-8")
@@ -86,6 +89,50 @@ class ChannelTests(unittest.TestCase):
             self.assertIn("error diagnostics wrote no new report", self.send("diagnostics"))
         self.assertIn("error", self.send("diagnostics now"))
         self.assertIn("diagnostics", remote_cmd.COMMANDS)
+
+    def test_storage_opens_the_row_and_reads_the_count(self):
+        """Manager, 2026-12-04: the SP test of System Information > Storage over SSH, no presses."""
+        from cartshelf import art, menu_look
+        self.app._headless = False                       # (as on the handheld: headless runs have no breakdown)
+        from tests.test_storage_view import made_up_disk
+        made_up_disk(self)                               # (the disk's size and free space made up: never the real one)
+        self.assertIn("error the System Information page hasn't been opened", self.send("storage"))
+        (self.dir / "app").mkdir()
+        with mock.patch("cartshelf.config.PROJECT_ROOT", self.dir / "app"):    # not the real checkout (its dev_data's GBs
+            self.assertEqual(self.send("storage open"), "ok storage open")    # made the count outlast join(10), 2026-12-05)
+        roots = [p for p, _ in self.app._storage.roots]
+        self.assertTrue(all(Path(p).is_relative_to(self.dir) for p in roots), roots)
+        self.assertEqual(self.app.menu.title, "System Information")
+        self.assertEqual(self.app.menu.items[self.app.menu.sel].label, "Storage")
+        pygame.init()
+        art.reset_fonts()
+        menu_look.clear()
+        menu_look.draw(pygame.Surface((640, 480)), self.app.menu)          # a frame on screen starts the count
+        self.app._storage.join(10)
+        got = self.send("storage")
+        self.assertTrue(got.startswith("ok storage done page=yes chosen=yes words='As of "), got)
+        self.assertIn(" games=", got)
+        self.assertIn(" free=", got)
+        self.app.menu.sel = 0
+        self.assertIn("chosen=no", self.send("storage"))
+        self.app.menu = None
+        self.assertIn("page=no", self.send("storage"))
+        self.assertEqual(self.send("storage now"), "error storage takes no arguments or `open`")
+
+    def test_menu_profile_opens_start_and_writes_the_table(self):
+        out = self.dir / "menu_profile.txt"
+        with mock.patch.object(remote_cmd, "MENU_PROFILE", [str(out)]):
+            self.app.renderer._backdrop_kept = ("kept",)
+            got = self.send("menu-profile")
+            self.assertRegex(got, r"^ok menu-profile open \d+ ms draw \d+ ms -> ")
+            self.assertIsNotNone(self.app.menu)                       # left open, as the press would
+            self.assertNotEqual(self.app.renderer._backdrop_kept, ("kept",))    # forgotten first (then made again)
+            text = out.read_text(encoding="utf-8")
+            self.assertIn("ncalls", text)
+            self.assertIn("open_menu", text)
+            self.assertEqual(self.send("menu-profile"), "error close the menu first")
+            self.app.menu = None
+            self.assertEqual(self.send("menu-profile now"), "error menu-profile takes no arguments")
 
     def test_report_summary_reads_the_last_count_line(self):
         path = self.dir / "d.txt"

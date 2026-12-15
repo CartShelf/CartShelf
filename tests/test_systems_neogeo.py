@@ -16,12 +16,15 @@ from romtools import identify
 
 
 class NeoGeoTests(unittest.TestCase):
-    def test_on_every_build_with_the_arcade_board_standing_in(self):
+    def test_on_every_build_with_its_own_art(self):
         for build in ("lite", "pc", "android"):
             self.assertIn("neogeo", [s.id for s in systems.for_build(build)], build)
         ng = systems.BY_ID["neogeo"]
-        self.assertEqual((ng.media, set(ng.extensions)), ("pcb", {".zip", ".7z"}))
-        self.assertEqual(STAND_IN["neogeo"], "arcade")
+        self.assertEqual((ng.media, set(ng.extensions)), ("neogeo", {".zip", ".7z"}))     # its own cart (owner's pick A, 2026-11-30)
+        self.assertNotIn("neogeo", STAND_IN)                                                # and its own console icon
+        root = Path(__file__).resolve().parent.parent / "assets"
+        for f in ("carts/neogeo.png", "consoles_drawn/neogeo.png", "shells/neogeo.json", "console_shells/neogeo.json"):
+            self.assertTrue((root / f).is_file(), f)
         self.assertIn("neogeo", badges.COLOURS)
         self.assertEqual(systems.SYSTEMS[-1].id, "ports")
 

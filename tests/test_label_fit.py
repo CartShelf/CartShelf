@@ -125,6 +125,30 @@ class LabelCacheTests(unittest.TestCase):
             cache._label(big, 100, 90, "gba", None)              # another size: its own entry
             self.assertEqual(len(list((tmp / "cache").glob("*.rsc"))), 3)
 
+    def test_only_genesis_label_keys_change_every_other_key_is_byte_identical(self):
+        """Manager, 2026-12-05: the Genesis strip redraws only megadrive / genesis labels. Every other system's key is the
+        md5 of exactly the string it was before (same path, mtime, size and w x h), so no other label is drawn again."""
+        import hashlib
+        import tempfile
+        from cartshelf.art import ArtCache
+        from cartshelf.systems import SYSTEMS
+        with tempfile.TemporaryDirectory() as tmp:
+            pic = Path(tmp) / "label.png"
+            pygame.image.save(picture(40, 40), str(pic))
+            st = pic.stat()
+            cache = ArtCache(cache_dir=Path(tmp) / "cache")
+            ids = sorted({s.id for s in SYSTEMS} | {"genesis", ""})
+            self.assertGreater(len(ids), 30)
+            for sid in ids:
+                for cart_label in (None, label_fit.WHOLE, label_fit.EXACT, label_fit.LogoBox((1, 2, 30, 20))):
+                    before = hashlib.md5(f"{pic}|{st.st_mtime_ns}|{st.st_size}|120x90|{sid}|{cart_label}|"
+                                         f"{ArtCache.LABEL_CACHE_VERSION}".encode("utf-8")).hexdigest()
+                    now = cache.cache_path(pic, 120, 90, sid, cart_label).stem
+                    if sid in label_fit.GENESIS_STRIP:
+                        self.assertNotEqual(now, before, (sid, cart_label))      # drawn again, without the strip
+                    else:
+                        self.assertEqual(now, before, (sid, cart_label))
+
     def test_prep_fills_the_cache_in_the_background(self):
         import tempfile
         import time
@@ -275,6 +299,26 @@ class WholeLabelTests(unittest.TestCase):
         scan.fill((30, 90, 200, 255))
         self.assertIs(label_fit.open_corners(scan), scan)
 
+    def test_tiny_scans_never_raise(self):
+        """A beta tester's odd file (2026-12-05): open_corners read past a 1x1 to 3x3 picture's side (IndexError) in whole_label."""
+        for size in ((1, 1), (2, 2), (3, 3), (1, 40), (40, 1), (2, 3)):
+            img = picture(*size)
+            self.assertIs(label_fit.open_corners(img), img, size)                     # too small for the corner samples: as it is
+            self.assertEqual(label_fit.whole_label(img, 160, 100).get_size(), (160, 100), size)
+            for sid in ("nes", "megadrive", ""):
+                self.assertEqual(label_fit.fit(img, 160, 100, sid, label_fit.WHOLE).get_size(), (160, 100), (size, sid))
+        four = picture(4, 4, (240, 240, 236))
+        four.set_at((0, 0), (20, 20, 20, 255))
+        self.assertEqual(label_fit.open_corners(four).get_size(), (4, 4))             # 4 px and up: looked at as before
+
+    def test_see_through_scans_never_raise(self):
+        for size in ((1, 1), (2, 2), (3, 3), (40, 30), (200, 200)):
+            img = pygame.Surface(size, pygame.SRCALPHA)
+            img.fill((0, 0, 0, 0))
+            self.assertEqual(label_fit.open_corners(img).get_size(), size)
+            self.assertEqual(label_fit.whole_label(img, 160, 100).get_size(), (160, 100), size)
+            self.assertEqual(label_fit.fit(img, 160, 100, "gba", label_fit.WHOLE).get_size(), (160, 100), size)
+
     def test_nearly_the_same_shape_fills(self):
         scan = pygame.Surface((105, 100))
         scan.fill((10, 120, 10))
@@ -303,6 +347,99 @@ class CartPicturesSettingTests(unittest.TestCase):
             self.assertEqual(art.label_choice(theme, only_photo), ("text", None))
         finally:
             art.use_cart_photos(True)
+
+
+def us_genesis(w=360, h=300, band=45, letters=True, worn=False, title_at=None):
+    """A made-up US Genesis label scan: a picture, and down the left a red band with white letters, ending in solid red."""
+    s = pygame.Surface((w, h), pygame.SRCALPHA)
+    for x in range(0, w, 6):                                   # a busy picture (blues and greens, no red)
+        for y in range(0, h, 6):
+            s.fill((30 + (x * 7) % 90, 60 + (y * 5) % 120, 120 + (x + y) % 110, 255), (x, y, 6, 6))
+    red = (150, 35, 40) if worn else (214, 40, 44)
+    s.fill((*red, 255), (0, 0, band, h))
+    if letters:
+        for y in range(int(h * 0.12), int(h * 0.88), h // 9):  # "GENESIS" written down the band, white
+            s.fill((240, 240, 236, 255) if not worn else (160, 160, 158, 255), (band // 4, y, band // 2, h // 13))
+    if title_at is not None:                                   # a white title starting just after the band
+        s.fill((250, 250, 250, 255), (title_at, int(h * 0.1), w // 2, h // 8))
+    return s
+
+
+class GenesisStripTests(unittest.TestCase):
+    """US Genesis label scans lose their own red GENESIS strip (owner, 2026-12-05); nothing else is touched."""
+
+    @classmethod
+    def setUpClass(cls):
+        pygame.init()
+
+    def red_columns(self, img):
+        """How many of the left 30 columns are mostly red."""
+        return sum(self.red_share(img, x) > 0.5 for x in range(30))
+
+    def red_share(self, img, x):
+        h = img.get_height()
+        px = [img.get_at((x, y)) for y in range(h // 10, h - h // 10)]
+        return sum(label_fit._red(c) for c in px) / len(px)
+
+    def test_a_red_band_with_letters_is_cut_at_its_edge(self):
+        for worn in (False, True):
+            img = us_genesis(worn=worn)
+            cut = label_fit.genesis_strip(img)
+            self.assertTrue(45 <= cut <= 51, (worn, cut))                      # the band and its edge column, no more
+            out = label_fit.cut_genesis_strip(img, "megadrive")
+            self.assertEqual(out.get_size(), (360 - cut, 300))
+            self.assertLess(self.red_share(out, 0), 0.1)                       # no red strip left
+            self.assertEqual(label_fit.cut_genesis_strip(img, "genesis").get_size(), out.get_size())
+
+    def test_the_title_beside_it_is_never_cut(self):
+        img = us_genesis(title_at=60)
+        cut = label_fit.genesis_strip(img)
+        self.assertTrue(0 < cut <= 60, cut)
+
+    def test_whole_label_fit_has_no_red_strip_left(self):
+        before = label_fit.fit(us_genesis(), 240, 200, "snes", label_fit.WHOLE)          # (another system: as it was)
+        after = label_fit.fit(us_genesis(), 240, 200, "megadrive", label_fit.WHOLE)
+        self.assertGreaterEqual(self.red_columns(before), 3)
+        self.assertEqual(self.red_columns(after), 0)
+        self.assertEqual(after.get_size(), (240, 200))
+
+    def test_labels_without_the_band_are_untouched(self):
+        plain = us_genesis(band=0, letters=False)
+        jp = us_genesis(band=0, letters=False)                                # a JP / EU label: a dark top band
+        jp.fill((20, 20, 24, 255), (0, 0, 360, 48))
+        jp.fill((240, 240, 240, 255), (120, 14, 120, 20))                     # its white "MEGA DRIVE"
+        redsky = us_genesis(band=70, letters=False)                           # a red picture at the edge, no letters
+        sunset = us_genesis(band=0, letters=False)
+        for x in range(0, 90, 3):                                            # a red-to-orange sky across the left
+            sunset.fill((230, 40 + x, 30, 255), (x, 0, 3, 300))
+        short = us_genesis()
+        short.fill((30, 90, 170, 255), (0, 0, 45, 150))                      # red only half-way down: not a strip
+        wide = us_genesis(band=100)                                           # wider than a strip ever is
+        for name, img in (("plain", plain), ("jp", jp), ("red sky", redsky), ("sunset", sunset), ("short", short),
+                          ("wide", wide)):
+            self.assertEqual(label_fit.genesis_strip(img), 0, name)
+            self.assertIs(label_fit.cut_genesis_strip(img, "megadrive"), img, name)
+
+    def test_other_systems_and_other_art_kinds_never_look(self):
+        img = us_genesis()
+        self.assertIs(label_fit.cut_genesis_strip(img, "snes"), img)
+        self.assertIs(label_fit.cut_genesis_strip(img, ""), img)
+        out = label_fit.fit(img, 240, 200, "megadrive")                       # box art / screenshots: not a label scan
+        self.assertGreaterEqual(self.red_columns(out), 3)
+
+    def test_tiny_and_odd_shapes_never_break(self):
+        for size in ((1, 1), (3, 3), (10, 8), (59, 59), (400, 100), (100, 400)):
+            img = picture(*size)
+            self.assertEqual(label_fit.genesis_strip(img), 0, size)
+            self.assertIs(label_fit.cut_genesis_strip(img, "megadrive"), img, size)
+        for size in ((1, 1), (3, 3), (10, 8), (59, 59), (400, 100), (100, 400)):
+            self.assertEqual(label_fit.fit(picture(*size), 120, 100, "megadrive", label_fit.WHOLE).get_size(), (120, 100))
+
+    def test_only_these_systems_labels_are_drawn_again(self):
+        self.assertEqual(label_fit.key_salt("megadrive"), label_fit.GENESIS_KEY)
+        self.assertEqual(label_fit.key_salt("genesis"), label_fit.GENESIS_KEY)
+        for sid in ("snes", "gba", "", "mastersystem"):
+            self.assertEqual(label_fit.key_salt(sid), "", sid)
 
 
 if __name__ == "__main__":

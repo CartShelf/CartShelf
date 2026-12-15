@@ -241,9 +241,11 @@ def _gamelists(scan, out: list) -> None:
 def _no_art(scan, res: Result) -> None:
     from cartshelf import library
     base = Path(scan.base)
-    labels = base / "system" / "retroshelf" / "labels"  # RENAME-STEP2
-    if not (base / "system" / "retroshelf").is_dir():  # RENAME-STEP2
-        res.notes.append("CartShelf's own art folder (system\\retroshelf) isn't in this library: only "  # RENAME-STEP2
+    from cartshelf.profiles import card_data
+    data = card_data(base)                 # system/cartshelf, or a card's system/retroshelf not moved yet
+    labels = data / "labels"
+    if not data.is_dir():
+        res.notes.append("CartShelf's own art folder (system\\cartshelf) isn't in this library: only "
                          "gamelist.xml and Skraper's media folders were checked for art.")
     listing = library.Listing()
     for sid in sorted({e.system for e in scan.games() if e.system in BY_ID and e.system != "ports"}):

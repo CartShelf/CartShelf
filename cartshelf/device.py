@@ -22,7 +22,7 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 # Knulli "Scarab" (2026) calls its settings file knulli.conf (same keys as Batocera's
-# batocera.conf, which older Knulli and Batocera use). Checked on the owner's card 2026-11-19.
+# batocera.conf, which older Knulli and Batocera use). Checked on a real card 2026-11-19.
 DEVICE_CONFS = (Path("/userdata/system/knulli.conf"), Path("/userdata/system/batocera.conf"))
 
 
@@ -109,6 +109,10 @@ class BatoceraConf:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(self.path.name + ".tmp")
         tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
+        try:                              # the file's mode kept (wifi_saved.py makes knulli.conf owner-only, 2026-12-11)
+            os.chmod(tmp, self.path.stat().st_mode & 0o777)
+        except OSError:
+            pass
         from . import safe_fs
         safe_fs.replace(tmp, self.path)   # retried: Windows may hold the file a moment
 
@@ -298,7 +302,7 @@ def boot_script_installed(path: Path = CUSTOM_SH) -> bool:
 
 
 KEYS_CONF = Path("/userdata/system/configs/multimedia_keys.conf")
-KEY_SCRIPTS = ("volume-key.sh", "game-exit-key.sh")   # MENU + volume = brightness; MENU + START during a handed-over game: a normal quit (2026-11-30)
+KEY_SCRIPTS = ("volume-key.sh", "game-exit-key.sh", "power-key.sh")   # MENU + volume = brightness; MENU + START during a handed-over game: a normal quit (2026-11-30); the power key (2026-12-10)
 
 
 def install_boot(app_dir: Path, data_dir: Path) -> str:

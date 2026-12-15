@@ -258,6 +258,9 @@ class App:
         if ingame.here(cfg):
             ingame.apply(cfg, self.device.conf)      # RetroArch listens for the in-game menu while it is On (knulli.conf)
             ingame.clear_layer()                     # (a menu layer a killed watcher left on over the screen: off)
+        if self.device.live:                         # every game's rumble strength (Controls & Wi-Fi > Vibration, rumble.py)
+            from . import rumble
+            rumble.apply(self.device, cfg.vibration)
         from . import art_download
         downloads = art_download.menus()
         self.accounts = downloads.load_accounts(cfg) if downloads else None      # the picture sites' log-ins; none in the Android app (art_download.py)
@@ -275,7 +278,7 @@ class App:
         self.t = 0.0               # animation clock (seconds), see anim.py
         self.fx = Effects()
         self.pending = None        # (game, time) to launch once the insert animation ends
-        self.remote_dir = Path("/tmp") if on_device() else None   # remote launch hook (see below)
+        self.remote_dir = Path("/tmp") if on_device() and (cfg.data_dir / "test-hooks").is_file() else None   # remote launch hook, only for testing: an empty file "test-hooks" in the data folder turns it on
         self._remote_checked = -1.0
         # remote test commands (remote_cmd.py, 2026-11-22): device profiles only, never a PC
         from . import remote_cmd
@@ -285,6 +288,8 @@ class App:
         frame_times.from_env()      # CARTSHELF_FRAME_TIMES=<file.csv>: every frame's parts from the start (frame_times.py)
         # a frame that would show the same picture again isn't drawn or pushed (redraw.py; CARTSHELF_REDRAW=all: every frame)
         self.redraw = redraw.Redraw(enabled=os.environ.get("CARTSHELF_REDRAW", "") != "all")
+        from . import cpu_boost
+        self.cpu_boost = cpu_boost.for_app(cfg)    # a short CPU floor after a still screen (RG SP only; cpu_boost.py)
         self._redraw_why = ""
         self._frame_present = False
         self.pad_quiet = 0.0        # PC: pads are ignored until then (a press meant for the game that has just gone)
@@ -386,6 +391,13 @@ class App:
                 from .android import kiosk_corners
                 can_lock = kiosk_corners.touchscreen()
         self.kiosk = kiosk_mod.from_config(cfg, can_lock)
+        from . import press_lock               # press-code lock (owner 2026-12-08, pick A): off by default
+        self.press_lock = press_lock.from_config(cfg)
+        self.code_entry = None                 # press_lock.CodeEntry while a code is being chosen
+        if self.press_lock.recover(cfg):       # cartshelf-unlock.txt on the card: the way back without the code
+            self.save_press_lock()
+        if not headless:
+            self.press_lock.start()            # locked after a power-on or a sleep (not after a restart in the same boot)
         self.wifi_page = None        # Android: Add games over Wi-Fi's page (android/wifi_look.py)
         self.kiosk_screen = None     # "notice": the unlock buttons, shown when kiosk is turned on
         self.combo_entry = None      # kiosk.ComboEntry while the user picks unlock buttons
@@ -432,7 +444,7 @@ class App:
             else:
                 try:
                     from .pc import demo_games
-                    page = demo_games.ask_again(self)            # (the friend build: once)
+                    page = demo_games.ask_again(self)            # (once)
                     if page is not None:
                         self.menu = page.load()
                 except Exception as exc:  # noqa: BLE001
@@ -493,6 +505,9 @@ class App:
         self.at_rest = False                  # rest.py: no bob, no video snap, REST_FPS while nothing moves
         self.foreign_game = None              # rest.py: a game CartShelf didn't start holds the screen (its command line)
         self._foreign_at = 0.0                # when to look for one next (monotonic)
+        self._foreign_seen: dict = {}         # pids already found not to be a game (rest.foreign_game; emptied every FOREIGN_FULL s)
+        self._foreign_full = 0.0
+        self._sound_rested = False            # the sound device let go while resting (_rest_sound)
         # the button setup starts by itself on the device only; a PC uses the keyboard and SDL's
         # standard pad mapping (START > Controllers > Set up controller is still there) (2026-11-22)
         if on_device() and not headless and self.input.joysticks and not self.state.joy_map:
@@ -1074,7 +1089,10 @@ class App:
         if now < self._foreign_at or self._headless or not on_device() or not rest.applies(self):
             return
         self._foreign_at = now + rest.FOREIGN_EVERY
-        found = rest.foreign_game()
+        if now >= self._foreign_full:          # a full look now and then (a process can exec a game under the same pid)
+            self._foreign_full = now + rest.FOREIGN_FULL
+            self._foreign_seen.clear()
+        found = rest.foreign_game(seen=self._foreign_seen)
         if (found is None) != (self.foreign_game is None):
             log.info("a game outside CartShelf %s%s", "is running: resting, no video snap: " if found else "has ended",
                      found or "")
@@ -1082,6 +1100,19 @@ class App:
         if found is not None:
             self.stop_video()
             video.sweep()                     # (and any of ours that lost its Player)
+
+    def _rest_sound(self, resting: bool) -> None:
+        """Resting (rest.py, handheld): the sound device is let go, opened again by the press that ends the rest. An open SDL audio
+        device keeps its threads busy with silence (SP 1 2026-12-10, r4 at rest: pipewire data-loop 103 ticks, SDLHotplugALSA 41,
+        SDLAudioP2 18 in 20 s, ~8 % of a core beside the main loop's)."""
+        if resting:
+            if not self._sound_rested and self.sounds.ok and rest.applies(self):
+                self.sounds.suspend()
+                self._sound_rested = True
+        elif self._sound_rested:
+            self._sound_rested = False
+            if getattr(self, "playing", None) is None:
+                self.sounds.resume()
 
     def stop_video(self):
         if self.video is not None:
@@ -1307,8 +1338,21 @@ class App:
         from .hold_menu import OVER
         return any(getattr(self, n, None) not in (None, False) for n in (*OVER, "pending"))
 
+    @property
+    def lock_shown(self) -> bool:
+        """The press-code lock screen is up (hold_menu.OVER: nothing opens by itself over it)."""
+        lock = getattr(self, "press_lock", None)
+        return lock is not None and lock.locked
+
     def on_action(self, a: str):
-        if a == "hold":                              # a TV remote's OK held (inputs.py): a game's or console's own menu, else START
+        if self.lock_shown:                          # press-code lock: every press is part of the code, nothing else
+            if self.press_lock.press(a, time.monotonic()) == "open":
+                self.redraw.force("unlocked")
+            return
+        if self.code_entry is not None:
+            self._code_entry_action(a)
+            return
+        if a == "hold":                             # a TV remote's OK held (inputs.py): a game's or console's own menu, else START
             from . import hold_menu
             if hold_menu.by_remote(self):
                 return
@@ -1878,6 +1922,7 @@ class App:
             log.warning("remote launch result not written: %s", exc)
 
     def launch(self, game):
+        self.cpu_boost.drop()                      # never during play (games first)
         from . import knulli_check
         if knulli_check.upgrading():           # Knulli's own update is writing the system card: no game now (2026-12-01)
             self.notify("Knulli is updating: games wait until it is done", 4)
@@ -1890,6 +1935,8 @@ class App:
         if self._playing_first(game):
             return
         self.stop_video()
+        if self.loading and self.loading.get("error"):   # a new game clears the last one's "ended" card (owner 2026-12-08:
+            self.loading = None                           # a remote run left DEADBOLT's card up under 15 later games)
         try:
             from . import moonlight_menus, ra_menus
             moonlight_menus.cancel(self)   # a pairing still waiting for its PIN
@@ -1901,6 +1948,9 @@ class App:
         part("")
         cmd = launcher.plan(self.cfg, game, launcher.pad_info(self.input.joysticks))
         part("plan")
+        if self.device.live and self.build == "lite":   # a pad that was reset is back at full rumble: set it again (rumble.py)
+            from . import rumble
+            rumble.apply(self.device, self.cfg.vibration, conf=False)
         if self.build == "pc" and getattr(cmd, "found", None) is not None:      # found by itself only now: nothing unasked is started
             try:
                 from .pc import emulator_ask
@@ -2131,6 +2181,11 @@ class App:
         """PC store games: step back once the game's window has the focus, or after LINGER s."""
         from . import loading_look
         ld = self.loading
+        if ld and ld.get("error"):     # the "ended" card closes by itself (owner 2026-12-08: "it should close auto")
+            if time.monotonic() - ld["start"] >= loading_look.ERROR_SHOW:
+                self.loading = None
+                self.renderer._backdrop = None
+            return
         if not ld or not ld.get("wait"):
             return
         shown = time.monotonic() - ld["start"]
@@ -2743,6 +2798,40 @@ class App:
         if entry.done:
             self.combo_entry = None
 
+    # -- press-code lock (press_lock.py / press_lock_look.py; owner 2026-12-08, pick A) ------------------------------
+
+    def ask_press_code(self) -> None:
+        from . import press_lock
+        self.code_entry = press_lock.CodeEntry(self.press_lock)
+
+    def save_press_lock(self) -> None:
+        for key, value in self.press_lock.to_config().items():
+            save_setting(self.cfg, key, value)
+
+    def _code_entry_action(self, a: str) -> None:
+        entry = self.code_entry
+        if a == "start":
+            if entry.confirm():
+                self.save_press_lock()
+                self.notify("Press-code lock is on", 3)
+        elif a == "select":
+            entry.clear()
+        else:
+            entry.press(a)
+        if entry.done:
+            self.code_entry = None
+            self.press_lock.rows_again(self)       # the toggle says On / Off as it really is now
+
+    def _lock_tick(self) -> None:
+        lock = self.press_lock
+        if lock.notice:
+            self.notify(lock.notice, 5)
+            lock.notice = ""
+        if self.game_running:
+            return                                 # games first: nothing while a game runs (checked when it ends)
+        if lock.tick(time.monotonic()):
+            self.redraw.force("locked")
+
     def _kiosk_tick(self) -> None:
         if self.combo_entry is not None:
             self.combo_entry.update(self.input.is_down)
@@ -3142,6 +3231,7 @@ class App:
         self.renderer._centered(self.canvas, "About a minute. Please don't press any buttons.", 20, 246,
                                 (190, 190, 196))
         self.present()
+        self.cpu_boost.drop()
         pygame.display.quit()
         if self.levels:
             self.levels.paused = True
@@ -3279,6 +3369,7 @@ class App:
         self.t += dt
         self._look_for_foreign(now)
         self.at_rest = rest.resting(self, now) or self.foreign_game is not None   # (a plain value: its change draws once, redraw.py)
+        self._rest_sound(self.at_rest)
         if self._prep_at is not None and time.monotonic() >= self._prep_at:
             self._prep_at = None
             self.renderer.art.start_prep(self._prep_order())
@@ -3324,6 +3415,7 @@ class App:
         self._held_select(now)
         self._spin_step()
         self._kiosk_tick()
+        self._lock_tick()
         if self.wifi_page is not None:
             from .android import wifi_look
             wifi_look.tick(self)
@@ -3504,6 +3596,14 @@ class App:
                 switcher_look.draw(self.canvas, self.switcher, lambda g, h: self.renderer.art.get(g, h))
             else:
                 switcher_look.draw_hold_ring(self.canvas, self.start_hold.progress(self.t))
+        if getattr(self, "code_entry", None) is not None or self.lock_shown:
+            from . import press_lock_look
+            if self.lock_shown:
+                press_lock_look.draw_lock(self.canvas, self.press_lock)   # over everything, the games hidden
+            else:
+                if self.menu is not None:
+                    self.canvas.fill((18, 18, 26))     # in the menu's place, as the kiosk cards
+                press_lock_look.draw_entry(self.canvas, self.code_entry)
         saver = getattr(self, "saver", None)
         if lamp.draw(self):
             pass
@@ -3546,8 +3646,11 @@ class App:
         shell_store.BACKGROUND[0] = True        # kept shells go to the card on their own thread, not in a frame (SP bench v5: 164 ms)
         if self.back is not None:
             self.back.after_start()
-        while self.running:
-            self.step()
+        try:
+            while self.running:
+                self.step()
+        finally:
+            self.cpu_boost.drop()
         self.stop_video()
         self.perf.flush()
         if frame_times.on():
@@ -3745,6 +3848,8 @@ class App:
                 return
             events = events or self._wait()
         events = rest.drop_wakes(events)
+        if self._sound_rested and any(e.type in REST_ENDERS for e in events):
+            self._rest_sound(False)           # before the press is handled: its own sound plays
         frame_times.cut("wait")
         start = time.perf_counter()
         self.perf.begin(start)
@@ -3816,6 +3921,7 @@ class App:
                         continue
                 acts = self.input.actions(event, now)
                 if acts:
+                    self.cpu_boost.on_input(now)   # first: the press's own work (and a screen it wakes) runs at the floor
                     self.last_press = now          # (also the press that only wakes the screen: idle heat)
                 if acts and self.saver.note_input():
                     continue                       # this press only woke the screen
@@ -3824,6 +3930,8 @@ class App:
                     self.on_action(a)
         if not self.wizard:
             for a in self.input.repeats(now):
+                if self.lock_shown or self.code_entry is not None:
+                    continue                       # a held button is one press of a code, never several
                 pressed = True
                 self.on_action(a)
         self.menu_held.update(self, now)
@@ -3839,6 +3947,7 @@ class App:
             if self.at_rest:
                 self.at_rest = False               # this frame already draws awake (the bob, the full rate)
         if pressed:
+            self.cpu_boost.on_input(now)
             self.perf.press(start)
             if getattr(self, "_held", None) is not None:   # after a game: a press shows the live shelf at once
                 from . import handoff
@@ -3857,9 +3966,6 @@ class App:
         self._redraw_why = why or "skip"
         if why is None:                    # the same picture again: not drawn, not pushed (redraw.py)
             self.redraw.rest(self)
-            rested = self.redraw.rested
-            if rested is not None and now - rested[0] >= 1.0:   # START's dimmed backdrop, made while nobody waits (ui.py)
-                self.renderer.warm_backdrop(self, rested)
             frame_times.cut("render_rest")
             self.perf.mark("draw")
             self.perf.mark("show")
@@ -3891,6 +3997,9 @@ class App:
             self.perf.skip()
         else:
             self.perf.frame(start, time.perf_counter(), self.animating or was_moving, self._describe)
+        if self.menu is None and not self.animating and self.saver.clock() - self.saver.last_input >= 1.0:
+            self.renderer.warm_backdrop(self, self.saver.last_input)   # START's dimmed backdrop, made while nobody waits (ui.py)
+        self.cpu_boost.tick(now, busy=self.animating)   # dropped 1.5 s after the last press, once nothing moves
         frame_times.end(self)
 
     def _describe(self) -> str:

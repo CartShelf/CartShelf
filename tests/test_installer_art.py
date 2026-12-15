@@ -17,6 +17,8 @@ import make_installer_art as mia  # noqa: E402
 class InstallerArtTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        from cartshelf import art                 # (on the path through make_installer_art)
+        art.reset_fonts()                         # fonts kept by an earlier test file die with its pygame.quit(): this file runs in any order
         cls.tmp = tempfile.TemporaryDirectory()
         cls.out = Path(cls.tmp.name)
         cls.made = mia.write(cls.out)

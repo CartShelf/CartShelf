@@ -36,11 +36,11 @@ from pathlib import Path
 
 # -- PIN (tools/ffmpeg_repin.py rewrites these lines only) --
 VERSION = "n9.1-7-gb19b76de55"
-BUILT = "2026-11-29"
-URL = ("https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-29-12-41/"
+BUILT = "2026-11-30"
+URL = ("https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/"
        "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip")
-SIZE = 82_792_908
-SHA256 = "5f152750d3d12fe64f80c370be7b20846f5fb1f623e5fd114f3529fd21b31361"   # FFmpeg-Builds' own checksums.sha256
+SIZE = 82_792_900
+SHA256 = "6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7"   # FFmpeg-Builds' own checksums.sha256
 SOURCE_CODE = "https://github.com/FFmpeg/FFmpeg/tree/b19b76de55"
 # -- end of PIN --
 BUILD_SCRIPTS = "https://github.com/FFmpeg-Builds/FFmpeg-Builds"

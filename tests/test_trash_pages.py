@@ -2,7 +2,6 @@
 Temporary folders only."""
 import os
 import sys
-import tempfile
 import threading
 import time
 import unittest
@@ -13,6 +12,7 @@ from unittest import mock
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tests import temp_dirs  # noqa: E402
 
 import pygame  # noqa: E402
 
@@ -23,11 +23,11 @@ from cartshelf.config import load_config  # noqa: E402
 
 class Base(unittest.TestCase):
     ON = ("lite", "pc", "android")
+    NO_GAME_ROW = ()          # (these tests reach the trash through a game's row; OffTests pins the SP's real setting: no row)
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.tmp = Path(os.path.realpath(tmp.name))
+        # (removed last, tried again while the App's writers finish: WinError 145 on the folder itself, 2026-12-04)
+        self.tmp = Path(os.path.realpath(temp_dirs.own(self)))
         self.roms = self.tmp / "roms"
         for sid in ("psx", "nes", "ports"):
             (self.roms / sid).mkdir(parents=True)
@@ -38,6 +38,9 @@ class Base(unittest.TestCase):
             (self.roms / "nes" / f"{n}.nes").write_bytes(b"n" * 10)
         (self.roms / "ports" / "Port.sh").write_text("x")
         p = mock.patch.object(tp, "ON", self.ON)
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(tp, "NO_GAME_ROW", self.NO_GAME_ROW)
         p.start()
         self.addCleanup(p.stop)
         p = mock.patch.object(tp, "LOOK", 30)                      # (a busy PC: the tests never see "Looking..." by chance)
@@ -133,18 +136,36 @@ class RowTests(Base):
 
 class OffTests(Base):
     ON = tp.ON
+    NO_GAME_ROW = tp.NO_GAME_ROW
 
-    def test_on_for_the_pc_only(self):
-        self.assertEqual(tp.ON, ("pc",))
+    def test_on_for_the_pc_and_the_sp(self):
+        self.assertEqual(tp.ON, ("pc", "lite"))                    # the SP since sp_trash_check.py passed on it (2026-12-05)
         with mock.patch.object(tp, "_build", return_value="pc"):
             self.assertTrue(tp.enabled(self.app))
             self.assertEqual([i.label for i in tp.row(self.app, self.open("psx", "Echo"))], ["Move to Recycle Bin..."])
-        for build in ("lite", "android"):
-            with mock.patch.object(tp, "_build", return_value=build):
-                self.assertFalse(tp.enabled(self.app), build)
-                self.assertEqual(tp.row(self.app, self.open("psx", "Echo")), [], build)
-        self.assertNotIn("Move to trash...", self.labels())
-        self.assertEqual(tp.shelves_row(self.app), [])
+        with mock.patch.object(tp, "_build", return_value="android"):
+            self.assertFalse(tp.enabled(self.app))                 # Android: still off until its own check
+            self.assertEqual(tp.row(self.app, self.open("psx", "Echo")), [])
+            self.assertNotIn("Move to trash...", self.labels())
+            self.assertEqual(tp.shelves_row(self.app), [])
+
+    def test_the_sp_trashes_through_storage_only(self):
+        """Owner's pick A (2026-12-05, "Trash via Storage only"): the SP's trash is on, but a game's menu and hold sheet have no
+        "Move to trash..." row (its game menu stays at 7 rows); Free up space moves a game, the Trash pages are as elsewhere."""
+        from cartshelf import hold_menu
+        self.assertEqual(tp.NO_GAME_ROW, ("lite",))
+        with mock.patch.object(tp, "_build", return_value="lite"):
+            game = self.open("psx", "Echo")
+            self.assertTrue(tp.enabled(self.app))
+            self.assertTrue(tp.uses_trash(self.app))
+            self.assertEqual(tp.row(self.app, game), [])
+            self.assertNotIn("Move to trash...", self.labels())
+            self.assertEqual(hold_menu._leave(self.app, game), [])                # the hold sheet's last rows: no trash either
+            from cartshelf import storage_clean
+            with mock.patch.object(tp, "ask_move") as ask:                    # Free up space's way in: still there
+                storage_clean._move(self.app, None, game)
+            ask.assert_called_once()
+            self.assertIs(ask.call_args[0][1], game)
 
 
 class ConfirmTests(Base):

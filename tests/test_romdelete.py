@@ -207,8 +207,8 @@ class PlanTests(Base):
                   game("mame", "a.zip"), game("ps2", "A.lnk"), game("nes", uri="steam://1"), game("nes", "A.sh"),
                   SimpleNamespace(system=None, path=None)):
             self.assertFalse(rd.offered(g), g)
-        import dataclasses
-        shaped = dataclasses.replace(BY_ID["ports"], media="snes")
+        from cartshelf import record
+        shaped = record.replace(BY_ID["ports"], media="snes")
         self.assertFalse(rd.offered(SimpleNamespace(system=shaped, path=Path("A.sh"))))
 
     def test_busy(self):

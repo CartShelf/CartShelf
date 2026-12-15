@@ -1,11 +1,11 @@
-"""RetroShelf-report.zip, kept up to date by CartShelf itself (owner, 2026-11-25: "I want this report to auto save when the program runs and starts  [RENAME-STEP2]
+"""CartShelf-report.zip, kept up to date by CartShelf itself (owner, 2026-11-25: "I want this report to auto save when the program runs and starts
 logging stuff"; "for the friend build can it save in the folder where they ran the EXE from?"). A friend sends it; nothing is sent by itself.
 
-Where: beside RetroShelf.exe for the zip and the friend build; the data folder (%APPDATA%\\RetroShelf) for the installed one (setup), a source run, and  [RENAME-STEP2]
-whenever the program's folder can't be written or is only in the cloud (said in retroshelf.log).  [RENAME-STEP2]
+Where: beside CartShelf.exe for the zip and the friend build; the data folder (%APPDATA%\\CartShelf) for the installed one (setup), a source run, and
+whenever the program's folder can't be written or is only in the cloud (said in cartshelf.log).
 When: at start (after the first lines of the log), after every scan, and on the way out after a crash. On its own thread, never while a game runs, and
 only when one of its files changed.
-What: the last 3 scan-report.txt, retroshelf.log (its last RUNS runs, from retroshelf.log.1 too, at most LOG_CAP; friend report 2026-11-28),  [RENAME-STEP2]
+What: the last 3 scan-report.txt, cartshelf.log (its last RUNS runs, from cartshelf.log.1 too, at most LOG_CAP; friend report 2026-11-28),
 crash.log, fault-last.log (when there), and about.txt: the log's last error line on top, CartShelf's version, Windows' version, the screen's size,
 which build, the controllers last named in the log and the versions of the first and last run in it. Settings are never in it. In the logs: the Windows user name is "<user>", a path is "...\\file", log-ins, keys, passwords,
 tokens and an address's query are "***" (pc/crash_log's rules).
@@ -26,7 +26,7 @@ NAME = "CartShelf-report.zip"
 LOGS = ("cartshelf.log", "crash.log", "fault-last.log")
 REPORTS = ("scan-report.txt", "scan-report-1.txt", "scan-report-2.txt")
 MOST_LOG = 2 << 20                 # the end of a log that is bigger (the newest part)
-RUNS = 3                           # retroshelf.log: only the last runs of CartShelf ...  # RENAME-STEP2
+RUNS = 3                           # cartshelf.log: only the last runs of CartShelf ...
 LOG_CAP = 512 << 10                # ... and at most this much of them (the newest part)
 RUN_START = re.compile(r"\broot: roms=.* data=")                                   # main.py's first line of every run
 VERSION = re.compile(r"\bversion=(\S+)")
@@ -41,7 +41,7 @@ _last: dict = {"sig": None}
 # -- the build, and where the zip goes ---------------------------------------------------------------------------------------------------------------
 
 def program_dir() -> Path | None:
-    """The folder RetroShelf.exe is in; None for a source run."""  # RENAME-STEP2
+    """The folder CartShelf.exe is in; None for a source run."""
     return Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else None
 
 
@@ -124,7 +124,7 @@ def _read(path: Path) -> str:
 
 
 def runs(data_dir) -> list:
-    """retroshelf.log.1 (pc/log_rotate's file before) and retroshelf.log, split into CartShelf's runs at their first line; the oldest first. Text  [RENAME-STEP2]
+    """cartshelf.log.1 (pc/log_rotate's file before) and cartshelf.log, split into CartShelf's runs at their first line; the oldest first. Text
     before the first run's line (the end of a run whose start was turned over) is a run of its own."""
     text = ""
     for name in ("cartshelf.log.1", "cartshelf.log"):
@@ -144,7 +144,7 @@ def runs(data_dir) -> list:
 
 
 def log_report(all_runs: list) -> str:
-    """The retroshelf.log that goes in the zip: the last RUNS runs, at most LOG_CAP bytes (the newest part)."""  # RENAME-STEP2
+    """The cartshelf.log that goes in the zip: the last RUNS runs, at most LOG_CAP bytes (the newest part)."""
     kept = all_runs[-RUNS:]
     head = f"(only the last {RUNS} runs of CartShelf: {len(all_runs) - RUNS} older left out)\n" if len(all_runs) > RUNS else ""
     text = "\n".join(kept) + ("\n" if kept else "")
@@ -271,7 +271,7 @@ def start(target, name: str, *args) -> threading.Thread:
 
 def wait(timeout: float = 5.0) -> bool:
     """Let the writers finish (at most `timeout` s in all): on the way out (App.run's end) and before a test's folder is removed; else a half-made
-    RetroShelf-report.zip.part can be left, or be open while its folder goes (a test's rmtree failed on it, 2026-11-27). True = none still at work."""  # RENAME-STEP2
+    CartShelf-report.zip.part can be left, or be open while its folder goes (a test's rmtree failed on it, 2026-11-27). True = none still at work."""
     import time
     end = time.monotonic() + timeout
     with _threads_lock:

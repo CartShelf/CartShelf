@@ -30,7 +30,7 @@ DETACHED, NEW_GROUP, NO_WINDOW = 0x00000008, 0x00000200, 0x08000000
 
 
 def program_folder() -> Path | None:
-    """RetroShelf.exe's folder, or None for a source run."""  # RENAME-STEP2
+    """CartShelf.exe's folder, or None for a source run."""
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return None

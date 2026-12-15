@@ -56,6 +56,44 @@ class Numbers(unittest.TestCase):
             self.assertTrue(dev.set_backlight(5))
         self.assertEqual(calls, [("brightness", "set", "254"), ("brightness", "set", "13")])
 
+    def test_one_percent_is_the_last_step(self):
+        """Owner, 2026-12-01: 1 % as the final step down, on the slider and in Device.set_brightness."""
+        self.assertEqual(device.light_raw(1), 3)
+        with tempfile.TemporaryDirectory() as tmp:                     # the card shows raw 3 as 1 %
+            disp = Path(tmp) / "sys"
+            b = osd.Backlight(classes=str(Path(tmp) / "none" / "*" / "brightness"), disp=disp, program=[])
+            disp.write_text("\tlcd output\tbacklight(3)\tfps:60.2\n")
+            self.assertEqual(b.percent(), 1)
+        from cartshelf.menus import Item
+        got = []
+        item = Item("Brightness", "slider", lo=1, hi=100, step=5, to_grid=True, set=got.append)
+        item.value = 10
+        for want in (5, 1, 1):
+            item.cycle(-1)
+            self.assertEqual(item.value, want)
+        for want in (5, 10):
+            item.cycle(1)
+            self.assertEqual(item.value, want)
+        item.value = 100
+        item.cycle(1)
+        self.assertEqual(item.value, 100)
+        item.value = 7                                                 # off the grid: onto it either way
+        item.cycle(1)
+        self.assertEqual(item.value, 10)
+        item.value = 7
+        item.cycle(-1)
+        self.assertEqual(item.value, 5)
+        plain = Item("Volume", "slider", lo=0, hi=100, step=5)          # other sliders step as before
+        plain.value = 7
+        plain.cycle(1)
+        self.assertEqual(plain.value, 12)
+        dev = device.Device.__new__(device.Device)
+        dev.live, dev.conf, asked = True, mock.Mock(), []
+        dev.set_backlight = lambda pct: asked.append(pct) or True
+        dev.set_brightness(1)
+        dev.set_brightness(0)
+        self.assertEqual(asked, [1, 1])                                # 1 % kept, never 0 (black)
+
     def test_without_the_program_knulli_s_never_asked_for_100(self):
         dev = device.Device.__new__(device.Device)
         dev.live, calls = True, []
@@ -83,7 +121,9 @@ class Keys(unittest.TestCase):
                         CARTSHELF_BRI_MARK=str(self.dir / "mark"), CARTSHELF_HELD=str(self.held),
                         CARTSHELF_BRI_LOOP=str(self.dir / "loop"), CARTSHELF_BRI_FIRST="0.3", CARTSHELF_BRI_EVERY="0.05",
                         CARTSHELF_BRI_OLD_MARK=str(self.dir / "old-mark"), CARTSHELF_KEY_DOWN=str(self.dir / "down"),
-                        CARTSHELF_KEY_UP=str(self.dir / "up"), CARTSHELF_VOLUME_BUTTON_RELEASE=str(bin_ / "volume-button-release"))
+                        CARTSHELF_KEY_UP=str(self.dir / "up"), CARTSHELF_VOLUME_BUTTON_RELEASE=str(bin_ / "volume-button-release"),
+                        CARTSHELF_CLOCK=str(self.dir / "clock"))
+        (self.dir / "clock").write_bytes(b"100000\n")              # the handlers' clock: order decides, not a slow shell start
 
     def press(self, key, raw, until=None):
         self.light.write_text(f"{raw}\n")
@@ -107,7 +147,10 @@ class Keys(unittest.TestCase):
         self.assertEqual(self.press("briup", 254), (254, []))        # at the top: nothing asked
         self.assertEqual(self.press("briup", 255), (255, []))        # (255 already: shown as 100 %, nothing asked)
         self.assertEqual(self.press("bridown", 254)[0], 241)        # 100 -> 95 %
-        self.assertEqual(self.press("bridown", 13), (13, []))        # 5 % is the bottom
+        self.assertEqual(self.press("bridown", 13)[0], 3)           # 5 % -> 1 % (raw 3), the last step down (owner, 2026-12-01)
+        self.assertEqual(self.press("bridown", 3), (3, []))          # 1 % is the bottom: nothing asked
+        self.assertEqual(self.press("bridown", 10)[0], 3)           # 4 % (between steps) -> 1 %
+        self.assertEqual(self.press("briup", 3)[0], 13)             # 1 % -> 5 %: back onto the 5 % steps
         self.assertEqual(self.press("briup", 10)[0], 13)            # 4 % (between steps) -> 5 %: onto the 5 % steps
         self.assertEqual(self.press("bridown", 100)[0], 89)         # 39 % -> 35 %
         self.assertTrue(self.held.parent.joinpath("mark").exists())  # the card's brightness mark

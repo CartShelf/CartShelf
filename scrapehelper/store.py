@@ -1,7 +1,7 @@
 """Where the helper keeps its own things on THIS PC (never on the card, never shipped).
 
-  %APPDATA%\\RetroShelfHelper\\settings.json   the user's SteamGridDB key, search-name fixes  [RENAME-STEP2]
-  %LOCALAPPDATA%\\RetroShelfHelper\\cache\\     API answers and downloaded covers (re-runs  [RENAME-STEP2]
+  %APPDATA%\\CartShelfHelper\\settings.json   the user's SteamGridDB key, search-name fixes
+  %LOCALAPPDATA%\\CartShelfHelper\\cache\\     API answers and downloaded covers (re-runs
                                                don't ask the servers again)
 
 CARTSHELF_HELPER_HOME moves both (tests use it). The SteamGridDB key is the user's own
@@ -27,9 +27,9 @@ def home() -> Path:
     from cartshelf.pc import data_move
     base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
     if not _MOVED:
-        _MOVED.append(data_move.move_once(base / "RetroShelfHelper", base / "CartShelfHelper"))   # (the rename, once)  # RENAME-STEP2
+        _MOVED.append(data_move.move_once(base / "RetroShelfHelper", base / "CartShelfHelper"))   # (the rename, once)  # OLD-NAME
     new = base / "CartShelfHelper"
-    return new if new.exists() or not (base / "RetroShelfHelper").is_dir() else base / "RetroShelfHelper"  # RENAME-STEP2: not moved (yet)
+    return new if new.exists() or not (base / "RetroShelfHelper").is_dir() else base / "RetroShelfHelper"  # OLD-NAME: not moved (yet)
 
 
 def cache_dir() -> Path:
@@ -53,7 +53,11 @@ class Settings:
                 "sound": False, "keep_originals": False,
                 "groups": ["retro", "pcemu", "ports", "store"],
                 # older one-page window
-                "ports": True, "retro": False, "fit": True}
+                "ports": True, "retro": False, "fit": True,
+                # the Saves & achievements tab's two ticks (2026-12-01, owner: both on)
+                "copy_saves": True, "copy_achievements": True,
+                # the Games tab (2026-12-02): folders the user added, and where copies to the PC go ("" = own folders)
+                "rom_folders": [], "pc_copy_to": ""}
 
     def __init__(self, path: Path | None = None):
         self.path = path or home() / "settings.json"

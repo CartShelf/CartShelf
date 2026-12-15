@@ -142,7 +142,7 @@ def controller_args(pads: list) -> list:
 
     2026-11-19: without these, emulatorlauncher knows no controllers, so it set
     SDL_GAMECONTROLLERCONFIG to "" for ports and PortMaster's gptokeyb couldn't read
-    the buttons (the owner couldn't quit UFO 50 with its exit combo). Knulli's launcher
+    the buttons (a port could not be quit with its exit combo). Knulli's launcher
     (configgen/controller.py, find_best_controller_config) matches each player's guid +
     name against es_input.cfg, which has an "Anbernic RG34XX-SP Controller" entry.
     Argument names checked in Knulli Scarab's emulatorlauncher.py."""

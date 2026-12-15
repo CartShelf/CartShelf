@@ -61,7 +61,7 @@ class Folder(Base):
         self.assertIsNone(own_stickers.picture("own:../x.png"))
 
     def test_titles(self):
-        self.assertEqual(own_stickers.title("own:gumbo-by-sister.png"), "Gumbo by sister")
+        self.assertEqual(own_stickers.title("own:pebble-by-friend.png"), "Pebble by friend")
         self.assertEqual(own_stickers.title("own:big_tail.png"), "Big tail")
 
     def test_trimmed_to_what_shows(self):
@@ -100,6 +100,101 @@ class Drawn(Base):
         before = pygame.image.tobytes(c, "RGB")
         desk_look.draw_stickers(c, [desk.Placement("own:a.png", 300, 200, 45, True)])
         self.assertNotEqual(pygame.image.tobytes(c, "RGB"), before)
+
+
+CAT = ["..W....W..",            # a made-up pixel-art sticker with its own white rim (W) round a dark/orange body, 6 px blocks
+       ".WDW..WDW.",
+       "WDDDWWDDDW",
+       "WDDDDDDDDW",
+       "WDOODDOODW",
+       "WDDDOODDDW",
+       ".WDDDDDDW.",
+       "..WWWWWW.."]
+
+
+def pixel_sticker(path: Path, rows=CAT, block=6, rim=(255, 255, 255)):
+    """Blocks with hard edges (alpha 0 or 255) on a see-through canvas, like Pebble's."""
+    cols = {"W": rim, "D": (33, 33, 33), "O": (187, 135, 30)}
+    s = pygame.Surface((len(rows[0]) * block + 8, len(rows) * block + 8), pygame.SRCALPHA)
+    for j, row in enumerate(rows):
+        for i, ch in enumerate(row):
+            if ch in cols:
+                s.fill(cols[ch], (4 + i * block, 4 + j * block, block, block))
+    pygame.image.save(s, str(path))
+
+
+class OwnEdge(Base):
+    """Owner, 2026-12-05: "pebble sticker shouldn't have this extra outline on it". An own sticker whose picture already has a light rim
+    gets no second border; others keep it, built-ins are as before."""
+
+    def setUp(self):
+        super().setUp()
+        own_stickers._pictures.clear()                                   # (read once per opening: each test draws its own pictures)
+        self.addCleanup(own_stickers._pictures.clear)
+
+    def rim_of(self, s):
+        shows = pygame.mask.from_surface(s)
+        inner = shows
+        for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            inner = inner.overlap_mask(shows, d)
+        rim = shows.copy()
+        rim.erase(inner, (0, 0))
+        return [tuple(s.get_at(p))[:3] for p in rim.outline()]
+
+    def test_a_white_rimmed_pixel_sticker_gets_no_extra_border(self):
+        pixel_sticker(self.folder / "cat.png")
+        pic = own_stickers.picture("own:cat.png")
+        self.assertTrue(desk_look.own_edge(pic))
+        s = desk_look.sticker("own:cat.png")
+        whole = desk_look.art_side() + 2 * desk_look.P(desk_look.BORDER_W)
+        self.assertEqual(max(s.get_size()), whole)                                 # as big on the desk as a bordered one
+        w, h = pic.get_size()
+        k = whole / max(w, h)
+        same = pygame.transform.smoothscale(pic, (round(w * k), round(h * k)))
+        self.assertEqual(pygame.image.tobytes(s, "RGBA"), pygame.image.tobytes(same, "RGBA"))   # just the picture, nothing round it
+        self.assertNotIn(desk_look.BORDER, self.rim_of(s))
+
+    def test_a_plain_blob_still_gets_its_border(self):
+        picture(self.folder / "a.png", 120, 80, 0)
+        self.assertFalse(desk_look.own_edge(own_stickers.picture("own:a.png")))
+        s = desk_look.sticker("own:a.png")
+        self.assertEqual(max(s.get_size()), desk_look.art_side() + 2 * desk_look.P(desk_look.BORDER_W))
+        rim = self.rim_of(s)
+        self.assertGreater(rim.count(desk_look.BORDER), 0.9 * len(rim))           # the cream die-cut border, as before
+
+    def test_what_counts_as_its_own_edge(self):
+        blob = pygame.Surface((40, 30), pygame.SRCALPHA)
+        pygame.draw.ellipse(blob, (240, 240, 240), blob.get_rect())
+        self.assertTrue(desk_look.own_edge(blob))                                  # all light: its own edge
+        dark_rim = [r.replace("W", "D").replace("O", "W") for r in CAT]             # light inside, a dark outline
+        pixel_sticker(self.folder / "d.png", dark_rim)
+        self.assertFalse(desk_look.own_edge(own_stickers.picture("own:d.png")))
+        pixel_sticker(self.folder / "y.png", rim=(250, 230, 60))                    # a bright but coloured rim isn't a die-cut edge
+        self.assertFalse(desk_look.own_edge(own_stickers.picture("own:y.png")))
+        half = pygame.Surface((40, 40), pygame.SRCALPHA)
+        half.fill((255, 255, 255))
+        half.fill((33, 33, 33), (0, 0, 40, 20))                                   # half the rim light: not enough
+        self.assertFalse(desk_look.own_edge(half))
+        self.assertFalse(desk_look.own_edge(pygame.Surface((5, 5), pygame.SRCALPHA)))   # nothing shows
+
+    def test_peel_still_folds_a_borderless_one(self):
+        pixel_sticker(self.folder / "cat.png", ["WWWWWWWW"] + ["WDDDDDDW"] * 6 + ["WWWWWWWW"])
+        flat = desk_look.sticker("own:cat.png")
+        peeled = desk_look.sticker("own:cat.png", peel=True)
+        self.assertEqual(peeled.get_size(), flat.get_size())
+        w = flat.get_width()
+        self.assertEqual(flat.get_at((w - 3, 2)).a, 255)
+        self.assertEqual(peeled.get_at((w - 3, 2)).a, 0)                           # the corner folded back
+        back = [tuple(peeled.get_at((x, y)))[:3] for x in range(w) for y in range(flat.get_height())]
+        self.assertTrue(any(abs(c[0] - desk_look.BACK[0]) < 40 and abs(c[2] - desk_look.BACK[2]) < 40 and c[0] > c[2] for c in back))
+        self.assertIsNotNone(desk_look.placed("own:cat.png", 30, True, 1.5))
+
+    def test_built_ins_never_asked(self):
+        with mock.patch.object(desk_look, "own_edge", side_effect=AssertionError("built-ins keep their border")):
+            for name in desk.STICKERS:
+                s = desk_look.sticker(name)
+                self.assertEqual(s.get_width(), desk_look.art_side() + 2 * desk_look.P(desk_look.BORDER_W))
+                self.assertIn(desk_look.BORDER, self.rim_of(s))
 
 
 class Editor(Base):
@@ -191,9 +286,9 @@ class InTheApp(unittest.TestCase):
                 self.assertFalse([n for n in app.desk_editor.sheet_items if own_stickers.is_own(n)])
                 app.desk_editor = None
                 (base / "data" / "stickers").mkdir()
-                picture(base / "data" / "stickers" / "gumbo.png")       # put in while CartShelf runs
+                picture(base / "data" / "stickers" / "pebble.png")       # put in while CartShelf runs
                 app.open_desk_editor()
-                self.assertIn("own:gumbo.png", app.desk_editor.sheet_items)
+                self.assertIn("own:pebble.png", app.desk_editor.sheet_items)
             pygame.quit()
 
 

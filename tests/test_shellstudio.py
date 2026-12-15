@@ -340,12 +340,13 @@ class ConsoleIconTests(unittest.TestCase):
         from shellstudio import consoles
         sys.path.insert(0, str(ROOT))
         from cartshelf import systems
-        from cartshelf.consoles import STAND_IN
+        from cartshelf.consoles import ICON_OF, SHARED, STAND_IN
         handheld = {s.id for s in systems.SYSTEMS}
         known = handheld | {s.id for s in systems.PC_EMU_SYSTEMS}
-        # every handheld system has an icon: a spec, or a stand-in (another system's drawn icon) until its own is drawn
-        self.assertLessEqual(handheld - set(STAND_IN), set(consoles.CONSOLE_IDS))
-        self.assertFalse(set(STAND_IN) & set(consoles.CONSOLE_IDS))   # a system with its own spec needs no stand-in
+        # every handheld system has an icon: a spec, a shared drawing, or a stand-in (another system's) until its own is drawn
+        self.assertLessEqual(handheld - set(ICON_OF), set(consoles.CONSOLE_IDS))
+        self.assertFalse(set(ICON_OF) & set(consoles.CONSOLE_IDS))    # a system with its own spec needs neither
+        self.assertFalse(set(SHARED) & set(STAND_IN))
         self.assertLessEqual(set(consoles.CONSOLE_IDS), known)        # and every icon is a real system
         for name in consoles.CONSOLE_IDS.values():
             self.assertTrue((consoles.SPECS / f"{name}.json").is_file(), name)

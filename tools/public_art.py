@@ -88,8 +88,8 @@ def check(cart_dirs, console_dirs, cfg, carts_dir=CARTS, consoles_dir=CONSOLES,
         problems.append(f"cart pictures must come only from {carts_dir}")
     if [Path(d) for d in console_dirs] != [Path(consoles_dir)]:
         problems.append(f"console pictures must come only from {consoles_dir}")
-    if getattr(cfg, "console_art", None) != "retroshelf":  # RENAME-STEP2
-        problems.append("console_art must be 'retroshelf' (not the owner's own console photos)")  # RENAME-STEP2
-    if getattr(cfg, "cart_art", None) != "retroshelf":  # RENAME-STEP2
-        problems.append("cart_art must be 'retroshelf' (whole-cart photos show the real logos)")  # RENAME-STEP2
+    if getattr(cfg, "console_art", None) != "cartshelf":
+        problems.append("console_art must be 'cartshelf' (not the owner's own console photos)")
+    if getattr(cfg, "cart_art", None) != "cartshelf":
+        problems.append("cart_art must be 'cartshelf' (whole-cart photos show the real logos)")
     return problems + stale(carts_dir, consoles_dir, only_carts, only_consoles)

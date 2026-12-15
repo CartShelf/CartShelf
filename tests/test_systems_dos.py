@@ -23,7 +23,10 @@ class DosTests(unittest.TestCase):
         self.assertEqual(set(s.extensions), {".pc", ".dos", ".zip", ".squashfs", ".dosz", ".m3u", ".iso", ".cue", ".7z"})
         self.assertEqual(s.media, "floppy")
         self.assertEqual(library.DIR_GAMES["dos"], (".pc", ".dos"))
-        self.assertEqual(STAND_IN["dos"], "ports")
+        self.assertNotIn("dos", STAND_IN)                                    # its own console icon (owner OK, 2026-12-01)
+        root = Path(__file__).resolve().parent.parent / "assets"
+        for f in ("consoles_drawn/dos.png", "console_shells/dos.json"):
+            self.assertTrue((root / f).is_file(), f)
         self.assertIn("dos", badges.COLOURS)
         self.assertIn("dos", demo_games.GAMES)
         self.assertEqual(systems.SYSTEMS[-1].id, "ports")

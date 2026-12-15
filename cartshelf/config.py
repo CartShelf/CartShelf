@@ -51,6 +51,7 @@ class Config:
     text_size: int = 100      # PC: Display & Sound > Text size, 80-120 % (screens' letters; art.TEXT_SCALE)
     warmth: int = 0           # night light, 0-100: CartShelf's screens tinted warm (MENU + L/R)
     sounds: str = "all"       # interface sounds: "all" (menus + shelves), "menus" or "off"
+    vibration: str = "medium"  # handheld: every game's rumble strength, "off" / "low" / "medium" / "high" (rumble.py; owner 2026-12-08)
     cart_art: str = "skraper"  # "skraper" (shown as "Your own pictures" since 2026-11-28) = Skraper's photo of the game's real
                                # cart when there is one, else the user's own blank-cart photo <data_dir>/carts/<shape>.png, else
                                # CartShelf's drawn cart (ui.Renderer.cart_dirs); "cartshelf" = always CartShelf's own carts
@@ -71,6 +72,8 @@ class Config:
     kiosk_touch: bool = False       # Android: the two corners have unlocked it once (android/kiosk_corners.py)
     thumb_arrows: bool = True       # Android, upright / cover: the arrows by the thumb (android/thumbs.py)
     kiosk_combo: list = field(default_factory=lambda: ["y", "l2", "r2"])   # held, then START, unlocks
+    press_lock: bool = False        # press-code lock (press_lock.py, owner 2026-12-08): off by default
+    press_lock_code: dict = field(default_factory=dict)   # {"n", "salt", "hash"}: the code as a salted hash, never the presses
     shown_systems: list = field(default_factory=list)   # empty systems the user added (add_system.py): their ids
     empty_systems: str = ""         # Shelves > Systems without games (add_system.mode): "hidden" / "added" / "all" / "demo"; "" = from the older keys
     hidden_systems: list = field(default_factory=list)  # systems the user took off the Systems page (add_system.py, owner 2026-11-25)
@@ -107,7 +110,7 @@ class Config:
     last_full_mode: str = ""     # PC: which full-screen kind F11 goes back to
     steam_trailers: bool = True  # PC: stream Steam trailers on a Steam cart's label (pc/steam_trailers.py)
     pause_when: str = "hidden"   # PC: "hidden" | "unfocused" | "never" (pc/pause.py)
-    epic_covers: bool = True     # PC: download Epic's own covers for the Epic shelf (pc/epic_covers.py)
+    epic_covers: bool = False    # off until the user turns it on (public build). PC: download Epic's own covers for the Epic shelf (pc/epic_covers.py)
     profile: str = "desktop-dev"   # profiles.PROFILES name: which build / device this is (2026-11-22)
     draw_scale: float = 1.0        # project B: sizes drawn x this (scale.py); width / height are the real canvas
     layout: str = "wide"           # "wide" | "compact" (a narrow screen; profiles.units_for)
@@ -135,9 +138,9 @@ _JSON_KEYS = {
     "dry_run", "fullscreen", "window_scale", "width", "height", "fps",
     "show_empty_systems", "launch_command", "launch_overrides",
     "poweroff_command", "reboot_command", "clock_24h", "show_hints", "start_on", "animations", "motion",
-    "sharp_scaling", "shelf_name", "sounds", "warmth", "text_size", "cart_art", "console_art", "system_icons",
+    "sharp_scaling", "shelf_name", "sounds", "vibration", "warmth", "text_size", "cart_art", "console_art", "system_icons",
     "display_mode", "last_full_mode", "rom_setup", "games_zoom", "systems_zoom", "shelf_sorts", "quick_start", "game_memory", "game_memory_games", "ingame_menu", "ingame_look", "ingame_keep_running", "video_snaps", "demo", "systems_sort", "system_icon_colours",
-    "backdrop", "steam_trailers", "epic_covers", "pause_when", "all_games_shelf", "screensaver_minutes", "screensaver_blank_s", "sleep_never", "sleep_control", "welcome", "screensaver_style", "screensaver_dark_m", "kiosk", "kiosk_touch", "thumb_arrows", "kiosk_combo", "new_games_shelf", "demo_games", "shown_systems", "empty_systems", "hidden_systems", "file_names", "add_button", "shelf_filters", "ra_view", "ra_sort", "port_ach_sort",
+    "backdrop", "steam_trailers", "epic_covers", "pause_when", "all_games_shelf", "screensaver_minutes", "screensaver_blank_s", "sleep_never", "sleep_control", "welcome", "screensaver_style", "screensaver_dark_m", "kiosk", "kiosk_touch", "thumb_arrows", "kiosk_combo", "press_lock", "press_lock_code", "new_games_shelf", "demo_games", "shown_systems", "empty_systems", "hidden_systems", "file_names", "add_button", "shelf_filters", "ra_view", "ra_sort", "port_ach_sort",
 }
 
 

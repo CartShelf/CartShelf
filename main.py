@@ -29,6 +29,9 @@ skip_pkg_resources()
 from cartshelf.config import load_config
 
 
+ALREADY_RUNNING = 77   # exit code: another CartShelf holds the lock (device/knulli/custom.sh, CartShelf.sh)
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description="CartShelf frontend")
     p.add_argument("--roms", help="ROM folder (default: /userdata/roms or ./dev_roms)")
@@ -86,7 +89,8 @@ def main() -> int:
     lock = single_instance(cfg.data_dir / "cartshelf.lock")
     if lock is False:
         logging.warning("CartShelf is already running: this copy exits")
-        return 0
+        # (77 to the start scripts: custom.sh then waits for that copy instead of taking an end for "Exit to EmulationStation")
+        return ALREADY_RUNNING if os.environ.get("CARTSHELF_SWAP") else 0
 
     code = [0]
 
@@ -106,8 +110,61 @@ def main() -> int:
         report_zip.refresh(cfg.data_dir)      # CartShelf-report.zip, kept up to date by itself (owner, 2026-11-25; pc/report_zip.py)
         crash_log.run(cfg.data_dir, start)
     else:
+        _fault_log(cfg.data_dir)
+        _term_handler()
         start()
+        if _TERM[0]:
+            logging.info("closed by SIGTERM: exit 143 (the start script starts CartShelf again, not EmulationStation)")
+            return 143
     return code[0]
+
+
+_TERM = [False]
+
+
+def _term_handler() -> None:
+    """The handheld: a SIGTERM (a runner's kill, an install) ends CartShelf as before (state saved, a normal close) but with exit
+    143, so custom.sh starts CartShelf again once no game runs instead of EmulationStation (SP 2 2026-12-10: SDL's own handler
+    turned TERM into a quit event and an exit 0, which reads as "Exit to EmulationStation"). Set before pygame starts: SDL
+    leaves a handler that isn't the default one in place."""
+    import signal
+
+    def on_term(signum, frame):
+        _TERM[0] = True
+        try:
+            import pygame
+            if pygame.display.get_init() or pygame.get_init():
+                pygame.event.post(pygame.event.Event(pygame.QUIT))
+                return
+        except Exception:  # noqa: BLE001 - no event queue yet: end at once
+            pass
+        raise SystemExit(143)
+
+    try:
+        signal.signal(signal.SIGTERM, on_term)
+    except (ValueError, OSError, AttributeError):    # not the main thread / no SIGTERM here
+        pass
+
+
+def _fault_log(data_dir) -> None:
+    """The handheld: a hard crash (a segfault in pygame / SDL / a driver) writes every thread's Python stack into fault.log (SP 1
+    2026-12-10: exit 139 with no traceback, ~8 s after a test's port ended). Kept small: a file over 256 KB starts again. Costs
+    nothing while CartShelf runs."""
+    try:
+        import faulthandler
+        path = data_dir / "fault.log"
+        if path.exists() and path.stat().st_size > 256 * 1024:
+            path.unlink()
+        f = open(path, "a", encoding="utf-8")
+        f.write(f"--- CartShelf started {__import__('time').strftime('%Y-%m-%d %H:%M:%S')}\n")
+        f.flush()
+        _FAULT[0] = f                       # kept open: faulthandler writes to its number
+        faulthandler.enable(file=f, all_threads=True)
+    except Exception as exc:  # noqa: BLE001 - never stops a start
+        logging.warning("fault log not set up: %s", exc)
+
+
+_FAULT = [None]
 
 
 def single_instance(path):

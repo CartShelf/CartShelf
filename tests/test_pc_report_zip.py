@@ -254,7 +254,7 @@ class Hooks(unittest.TestCase):
 
     def test_at_start_on_the_pc(self):
         src = Path(__file__).resolve().parent.parent.joinpath("main.py").read_text(encoding="utf-8")
-        pc = src[src.index('== "pc":'):src.index("else:\n        start()")]
+        pc = src[src.index('== "pc":'):src.index("else:\n        _fault_log(")]
         self.assertIn("report_zip.refresh(cfg.data_dir)", pc)
         self.assertLess(pc.index("report_zip.refresh"), pc.index("crash_log.run"))
 

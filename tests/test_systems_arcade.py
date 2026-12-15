@@ -162,12 +162,13 @@ class PcTests(unittest.TestCase):
         self.assertIn("path:mame.exe", em.DEFAULT_FIND["MAME"])
         self.assertIn("path:fbneo64.exe", em.DEFAULT_FIND["FINALBURN-NEO"])
 
-    def test_stand_in_icon_and_colours(self):
+    def test_their_icon_and_colours(self):
         from cartshelf import badges
-        from cartshelf.consoles import STAND_IN
+        from cartshelf.consoles import SHARED, STAND_IN
         root = Path(__file__).resolve().parents[1]
         for sid in ("fbneo", "mame"):
-            self.assertEqual(STAND_IN[sid], "arcade")
+            self.assertEqual(SHARED[sid], "arcade")                  # the arcade cabinet is their own icon (owner 2026-12-01)
+            self.assertNotIn(sid, STAND_IN)
             self.assertTrue((root / "assets" / "consoles_drawn" / "arcade.png").is_file())
             self.assertIn(sid, badges.COLOURS)
 

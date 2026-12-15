@@ -208,7 +208,7 @@ class Handheld(Base):
     def test_as_it_was(self):
         self.assertEqual((self.a.saver.mode, self.a.saver.blank_s), (ss.DIM, 60))
         labels = [i.label for i in menus.screensaver_items(self.a)]
-        self.assertEqual(labels, ["Screensaver", "Then blank after"])
+        self.assertEqual(labels, ["Screensaver", "Then blank after", "Sleep after"])     # (+ Knulli's sleep: owner, 2026-12-01)
         self.idle(3)
         self.assertFalse(self.a.lamp is not None and self.a.lamp.soft)
         self.a.reload_settings()

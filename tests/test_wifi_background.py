@@ -20,6 +20,10 @@ from cartshelf.app import App  # noqa: E402
 from cartshelf.config import load_config  # noqa: E402
 
 
+def networks(page):
+    return [i.label for i in page.items]
+
+
 class WifiBackgroundTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -89,31 +93,50 @@ class WifiBackgroundTests(unittest.TestCase):
             self.assertEqual((self.app.menu.title, self.app.menu.parent), ("Choose network", page))
             self.assertIs(page.items[page.sel].value, False)                  # the switch as it really is
             self.wait_done()
-            self.assertEqual([i.label for i in self.app.menu.items], ["Home", "Cafe"])
+            self.assertEqual(networks(self.app.menu), ["Home", "Cafe"])
         connect.assert_not_called()                                           # nothing joined without a choice
 
     def test_the_network_page_opens_at_once_and_fills_in(self):
         with mock.patch.object(self.app.device, "wifi_scan", side_effect=self.slow(["Home", "Cafe"])):
             page = menus.wifi_networks(self.app)
-            self.assertEqual((page.items, page.paragraph), ([], ("Scanning for networks...",)))
+            self.assertEqual((networks(page), page.paragraph), ([], ("Scanning for networks...",)))
             self.release.set()
             self.wait_done()
-        self.assertEqual(([i.label for i in page.items], page.paragraph), (["Home", "Cafe"], ()))
+        self.assertEqual((networks(page), page.paragraph), (["Home", "Cafe"], ()))
 
     def test_connecting_to_a_network_runs_on_the_thread(self):
         with mock.patch.object(self.app.device, "wifi_scan", return_value=["Home"]):
             page = menus.wifi_networks(self.app)
             self.wait_done()
-        typed = {}
-        with mock.patch.object(self.app, "open_keyboard", lambda title, value, done, secret=False: typed.update(done=done)):
-            page.items[0].action()
-        with mock.patch.object(self.app.device, "wifi_connect", side_effect=self.slow()), \
-                mock.patch.object(self.app.device, "ip_address", return_value="192.168.1.70"):
+        page.items[0].action()
+        typed = {"done": self.app.entry.on_done}
+        self.assertTrue(self.app.entry.secret)
+        self.assertEqual(self.app.entry.rows[-1][-1], "Save: On")         # the Save key, on by default
+        from cartshelf import wifi_saved
+        with mock.patch.object(wifi_saved, "_restart", side_effect=self.slow(True)):
             typed["done"]("secret")
             self.assertEqual(self.app.toast[0], "Connecting to Home...")
             self.release.set()
             self.wait_done()
         self.assertEqual(self.app.toast[0], "Connected to Home")
+
+    def test_the_wifi_page_behind_shows_the_new_network(self):
+        # owner, 2026-12-11: back on Controls & Wi-Fi it still named the old network until reopened
+        from cartshelf import wifi_saved
+        dev = self.app.device
+        dev.conf.set("wifi.ssid", "Home")
+        dev.conf.set("wifi.key", "k" * 64)
+        self.app.menu = menus.controls(self.app).load()
+        with mock.patch.object(dev, "wifi_scan", return_value=["Home", "Phone"]):
+            self.app.open_submenu(menus.wifi_networks(self.app))
+            self.wait_done()
+        page = self.app.menu
+        page.items[1].action()
+        with mock.patch.object(wifi_saved, "_restart", return_value=True):
+            self.app.entry.on_done("phone-pass-1")
+            self.wait_done()
+        line = next(i for i in page.parent.items if i.label == "Network")
+        self.assertTrue(line.value.startswith("Phone"))
 
     def test_a_failing_job_says_so_and_frees_the_slot(self):
         def boom():

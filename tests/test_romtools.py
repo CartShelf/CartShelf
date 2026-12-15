@@ -158,6 +158,30 @@ class ScanTests(Base):
         self.assertEqual(len(again.entries), len(self.lib.entries))
 
 
+class MegaDriveMdTests(unittest.TestCase):
+    """A .md is a Mega Drive game inside a Mega Drive folder (megadrive / genesis / md), a text file anywhere else
+    (2026-12-02). Made-up files only."""
+
+    def test_md_counts_only_in_mega_drive_folders(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"ROMTOOLS_HOME": str(Path(tmp, "home"))}):
+            roms = Path(tmp, "lib", "roms")
+            for rel in ("megadrive/Turbo Teapot.md", "genesis/Comet Courier.md", "md/Pixel Knights.md",
+                        "gba/README.md", "snes/notes.md", "README.md"):
+                f = roms / rel
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_bytes(b"\x00" * 512)
+            got = {e.rel: e.system for e in scan.scan(Path(tmp, "lib"), "library").entries}
+            self.assertEqual(got, {"megadrive/Turbo Teapot.md": "megadrive", "genesis/Comet Courier.md": "megadrive",
+                                   "md/Pixel Knights.md": "megadrive"})
+
+    def test_the_rule_itself(self):
+        self.assertFalse(identify.not_a_game(".md", "megadrive"))
+        self.assertTrue(identify.not_a_game(".md", "gba"))
+        self.assertTrue(identify.not_a_game(".md", ""))
+        self.assertTrue(identify.not_a_game(".txt", "megadrive"))
+        self.assertFalse(identify.not_a_game(".gen", ""))
+
+
 class CheckTests(Base):
     def test_the_problems_the_11_21_clean_up_found(self):
         wrong = {Path(p.paths[0]).name: p.move_to for p in self.kinds("wrong-folder")}

@@ -14,7 +14,7 @@ the program (a build with demo games)."""
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from ..record import record   # (Game is a record, not a dataclass: 4b)
 from pathlib import Path
 
 from ..library import Game
@@ -48,15 +48,15 @@ GAMES = {                                  # system -> (the label's shape, its t
     "segacd": ("disc", NEW3),
     "fbneo": ("squat", NEW3),       # the board's label is a little wider than tall
     "mame": ("squat", NEW3),
-    "neogeo": ("squat", NEW3),
-    "atari2600": ("strip", NEW3),
-    "atari7800": ("strip", NEW3),
+    "neogeo": ("board", NEW3),         # its own cart (2026-11-30): a label wider than squat, narrower than the HuCard's
+    "atari2600": ("squat", NEW3),      # the Atari cart (2026-11-30): its label is nearly square
+    "atari7800": ("squat", NEW3),
     "saturn": ("disc", NEW3),
     "sega32x": ("squat", NEW3),
     "ngpc": ("squat", NEW3),
     "scummvm": ("strip", NEW3),
     "dos": ("strip", NEW3),
-    "lynx": ("hucard", NEW3),
+    "lynx": ("wide", NEW3),            # its own card (2026-12-01): a wide label
     "wswanc": ("squat", NEW3),
     "virtualboy": ("squat", NEW3),
     "ps2": ("disc", NEW3),
@@ -73,7 +73,7 @@ FOLDER = Path(__file__).resolve().parent.parent.parent / "assets" / "demo_labels
 _made: dict = {}
 
 
-@dataclass
+@record
 class DemoGame(Game):
     demo: bool = True
 

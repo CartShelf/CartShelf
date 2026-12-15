@@ -52,7 +52,7 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(theme.preset, "desk")                     # the Desk preset IS the owner's look
         for key, value in PRESETS["desk"].items():
             self.assertEqual(getattr(theme, key), value, key)
-        self.assertEqual(theme.cart_systems, {"ports": {"colour": "#2f6fd8", "finish": "solid"}})
+        self.assertEqual(theme.cart_systems, {})                   # Ports as drawn: the Deck's black (owner 2026-12-02: was blue)
         self.assertEqual(theme.cart_games, {})                     # never the owner's per-game colours
         stickers = desk.load(desk.path_for(self.data))
         self.assertEqual([(p.sticker, p.x, p.y) for p in stickers], [("alien", 432, 144), ("star5", 88, 120)])

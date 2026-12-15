@@ -195,7 +195,7 @@ class MixedBottomTests(unittest.TestCase):
         self.assertTrue(self.app.renderer.bar_visible(self.app))
         self.app.mode = "home"
         self.app.enter_shelf([s.id for s in self.app.shelves].index("ports"))
-        self.assertFalse(self.app.renderer.bar_visible(self.app))                 # alone: the box zooms, no bar
+        self.assertTrue(self.app.renderer.bar_visible(self.app))                  # alone too: the Deck goes into its bay like a DS cart (owner 2026-12-11)
 
     def test_the_switch_card_drops_into_its_snug_slot(self):
         from unittest import mock

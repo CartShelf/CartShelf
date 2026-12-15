@@ -2,6 +2,7 @@
 import json
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -123,11 +124,19 @@ class Riot(unittest.TestCase):
         self.put("pd/Riot Games/Metadata/valorant.live/valorant.live.db", "x")
         self.put("pd/Riot Games/machine.cfg", "x")
         opened, real = [], open
+        me = threading.get_ident()           # this test's own opens (another test's leftover thread may read meanwhile: 2026-12-02)
 
         def watch(f, *a, **k):
-            opened.append(Path(f).name)
+            if threading.get_ident() == me:
+                opened.append(Path(f).name)
             return real(f, *a, **k)
-        with mock.patch("builtins.open", watch), mock.patch.object(Path, "read_text", lambda p, *a, **k: opened.append(p.name) or real(p, encoding="utf-8").read()):
+
+        def read_text(p, *a, **k):
+            if threading.get_ident() == me:
+                opened.append(p.name)
+            with real(p, encoding="utf-8") as fh:
+                return fh.read()
+        with mock.patch("builtins.open", watch), mock.patch.object(Path, "read_text", read_text):
             riot.games()
         self.assertEqual(sorted(set(opened)), ["RiotClientInstalls.json", "valorant.live.product_settings.yaml"])
 

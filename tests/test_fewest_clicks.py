@@ -26,7 +26,7 @@ class Accounts(unittest.TestCase):
         with mock.patch.object(menus, "_art", lambda: None), mock.patch.object(menus, "knulli_build", lambda app: True):
             got = menus.accounts(SimpleNamespace())
         self.assertEqual(got.title, "Accounts")
-        self.assertEqual([i.label for i in got.items], ["RetroAchievements", "Moonlight streaming"])
+        self.assertEqual([i.label for i in got.items], ["RetroAchievements", "Moonlight streaming", "Port store key"])   # (port store, 2026-12-14)
 
 
 class ThisGame(unittest.TestCase):

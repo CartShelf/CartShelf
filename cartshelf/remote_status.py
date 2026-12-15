@@ -1,4 +1,4 @@
-"""SSH and SD-card status for the bottom line (owner, 2026-11-22: "can we show a SSH status bar on the
+"""SSH and SD-card status for the bottom line (2026-11-22: "can we show a SSH status bar on the
 SP when SSH is connected all the time? I want to know when I am safe to reboot on the sp without
 hurting the SD card like yesterday").
 

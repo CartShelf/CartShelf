@@ -388,7 +388,7 @@ class PickTests(NoNetwork):
         alt = self.card.data / "altart" / "gba" / "Tin Parade" / "helper-libretro-aa.png"
         self.assertIn(("alt", alt), g.choices)
         own = self.theme_json()["cart_games"]["gba:Tin Parade.gba"]
-        self.assertEqual(own, {"colour": "#ff0000", "label": "/userdata/system/retroshelf/altart/gba/Tin Parade/helper-libretro-aa.png",  # RENAME-STEP2
+        self.assertEqual(own, {"colour": "#ff0000", "label": "/userdata/system/cartshelf/altart/gba/Tin Parade/helper-libretro-aa.png",
                                "label_shape": "gba"})
         after = self.theme_json()
         after["cart_games"]["gba:Tin Parade.gba"] = before["cart_games"]["gba:Tin Parade.gba"]

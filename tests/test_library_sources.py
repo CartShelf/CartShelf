@@ -1,10 +1,9 @@
 """library.scan sources, LinkGame and systems.for_build (PC/Lite split step 3, 2026-11-22)."""
-import dataclasses
 import tempfile
 import unittest
 from pathlib import Path
 
-from cartshelf import launcher, library, library_cache, systems
+from cartshelf import launcher, library, library_cache, record, systems
 from cartshelf.library import Game, LinkGame
 
 
@@ -38,7 +37,7 @@ class SourceTests(unittest.TestCase):
 
     def test_game_fields_and_cache_format_unchanged(self):
         # the handheld's library.json must stay readable: Game itself gained nothing
-        self.assertEqual([f.name for f in dataclasses.fields(Game)],
+        self.assertEqual([f.name for f in record.fields(Game)],
                          ["system", "path", "title", "label", "key", "label_kind", "choices", "year", "video"])
         self.assertEqual(library_cache.FIELDS[-1], "video")
 

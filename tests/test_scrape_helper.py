@@ -190,7 +190,7 @@ class CardTests(unittest.TestCase):
             (Path(t) / "bad" / "roms").mkdir(parents=True)
             found = cards.find_cards([good, Path(t) / "bad"])
             self.assertEqual([c.root for c in found], [good])
-            self.assertEqual(found[0].data, good / "system" / "retroshelf")  # RENAME-STEP2
+            self.assertEqual(found[0].data, good / "system" / "cartshelf")   # a card with neither folder: the new one
 
 
 class SettingsTests(unittest.TestCase):

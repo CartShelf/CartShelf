@@ -120,7 +120,7 @@ def make_library(root: Path) -> Path:
     write(r / "amiga" / "Some Disk.adf", bytes(64))
     (root / "bios").mkdir(parents=True, exist_ok=True)
     write(root / "bios" / "scph5501.bin", bytes(16))
-    (root / "system" / "retroshelf").mkdir(parents=True, exist_ok=True)  # RENAME-STEP2
+    (root / "system" / "cartshelf").mkdir(parents=True, exist_ok=True)   # (a card not moved yet: test_card_data_folder)
     return root
 
 

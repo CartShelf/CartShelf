@@ -84,7 +84,7 @@ class Tile(Base):
 
     def test_none_where_the_bar_never_shows(self):
         """Cart shelves: a Deck on a shelf of Decks (Android found it); in a cart's shape it has one."""
-        self.assertNotIn("bar", self.open("ports", page=None).options())
+        self.assertIn("bar", self.open("ports", page=None).options())          # the Deck has its bay since owner 2026-12-11
         self.assertIn("bar", self.open("ports", "n64", page=None).options())
         self.app.theme.cart_games.clear()
         self.app.build_shelves()

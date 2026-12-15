@@ -101,7 +101,11 @@ class LayoutTests(unittest.TestCase):
         for page, item in menus.walk_items(app):
             pages[id(page)] = page
         for page in pages.values():
-            limit = 8 if page.tiles else 7
+            # Owner 2026-12-01: "we can allow scrolling on sp menus if we must, I just want to avoid it where possible". So 8 rows
+            # (one scrolls) only where the owner allowed it: This game ("Allow 8 rows": its While playing row on every game; a
+            # RetroArch game with Achievements + Emulator reaches 8) and System > Advanced ("Allow 8 rows": In-game menu under While
+            # playing, on the handheld). Every other page stays at 7.
+            limit = 8 if page.tiles or page.title in ("This game", "Advanced") else 7
             self.assertLessEqual(len(page.items), limit, f"{page.title}: {[i.label for i in page.items]}")
         return pages
 

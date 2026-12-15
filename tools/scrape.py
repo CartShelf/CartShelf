@@ -4,7 +4,7 @@
     python tools/scrape.py --card E:\\ --system gba --force
 
 --card is the SD card's SHARE partition (the one holding roms/ and system/).
-Accounts come from system/retroshelf/accounts.json on the card, the same  [RENAME-STEP2]
+Accounts come from system/cartshelf/accounts.json on the card (system/retroshelf on a card not moved yet), the same
 file the Accounts screen on the device writes. With no account it still
 downloads box art from libretro's free thumbnail server.
 """
@@ -16,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from cartshelf.library import scan  # noqa: E402
+from cartshelf.profiles import card_data  # noqa: E402
 from cartshelf.scraper import Accounts, ScrapeJob  # noqa: E402
 
 
@@ -23,7 +24,7 @@ def main() -> int:
     p = argparse.ArgumentParser(description="Download CartShelf cart art")
     p.add_argument("--card", help="SD card SHARE partition, e.g. E:\\")
     p.add_argument("--roms", help="ROM folder (default: <card>/roms)")
-    p.add_argument("--data", help="CartShelf data folder (default: <card>/system/retroshelf)")  # RENAME-STEP2
+    p.add_argument("--data", help="CartShelf data folder (default: <card>/system/cartshelf, or the card's old system/retroshelf)")
     p.add_argument("--system", action="append", help="only this system id (repeatable)")
     p.add_argument("--force", action="store_true", help="replace art that already exists")
     args = p.parse_args()
@@ -31,7 +32,7 @@ def main() -> int:
     if not (args.card or (args.roms and args.data)):
         p.error("give --card, or both --roms and --data")
     roms = Path(args.roms) if args.roms else Path(args.card) / "roms"
-    data = Path(args.data) if args.data else Path(args.card) / "system" / "retroshelf"  # RENAME-STEP2
+    data = Path(args.data) if args.data else card_data(args.card)
 
     accounts = Accounts.load(data / "accounts.json")
     library = scan(roms, data / "labels")

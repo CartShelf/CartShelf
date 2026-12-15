@@ -58,10 +58,19 @@ def load(data_dir) -> dict:
     except (OSError, ValueError) as exc:
         log.warning("%s unreadable, shown as empty: %s", FILE, exc)
         return {"shelves": [], "broken": True}
+    from .. import old_paths
+    data, moved = old_paths.remap(data, data_dir)               # a picture saved in the folder of the old name (2026-11-30)
     shelves = [s for s in data.get("shelves", []) if isinstance(s, dict) and s.get("id") and s.get("name")]
     for s in shelves:
         s["programs"] = [p for p in s.get("programs", []) if isinstance(p, dict) and p.get("id") and p.get("target")]
-    return {"shelves": shelves, "folders_done": bool(data.get("folders_done"))}
+    out = {"shelves": shelves, "folders_done": bool(data.get("folders_done"))}
+    if moved:
+        old_paths.said(FILE, moved, old_paths.old_folder(data_dir))
+        try:
+            save(data_dir, out)
+        except (OSError, ValueError) as exc:
+            log.warning("%s: the moved paths couldn't be saved (used for this run): %s", FILE, exc)
+    return out
 
 
 def save(data_dir, data: dict) -> None:

@@ -446,6 +446,28 @@ class CartShapeTests(unittest.TestCase):
         self.data = self.data.with_name("data2")         # (a start from the saved library would miss them)
         self.app = self.make()
 
+    def test_the_selected_cart_is_built_at_the_deal_and_after_the_editor(self):
+        """2026-12-02 render: right after a Shuffle, and on leaving the Cart Editor, the selected cart showed a blank stand-in for a frame
+        (each edit drops it; its label for the new shape was asked of the thread)."""
+        self.shuffle_on()
+        self.more_ports(6)
+        st = self.open_editor("ports")
+        cache = self.app.renderer.art
+        st.open_shuffle()
+        st.ask_sel = [r[0] for r in st.shuffle_choices()].index("all")
+        st.action("a")
+        key = self.app.game.key
+        self.assertIn(key, cache.base)
+        before = cache.base[key]
+        self.app.close_studio()
+        self.assertIn(key, cache.base)
+        self.assertIsNot(cache.base[key], before)                       # built anew (the editor's last word), not kept
+        self.app.open_studio()
+        with mock.patch.object(cache, "build_now") as build:
+            self.app.studio.game = self.app.library["nes"][0]               # (not the selected one: nothing built for it)
+            self.app.close_studio()
+        build.assert_not_called()
+
     def test_the_dealer(self):
         import random
         keys = [f"k{i:02}" for i in range(60)]

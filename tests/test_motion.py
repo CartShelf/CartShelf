@@ -186,6 +186,22 @@ class ToastTests(Base):
         app.notify("Later")
         self.assertEqual(app.toast_in.was, 0)
 
+    def test_a_whole_note_is_open_from_its_first_frame(self):
+        """busy() and "Shuffling...": that frame stays up a while, and a note's first frame is only its coloured bar (2026-12-02 render:
+        an empty pill). The next note grows from its width."""
+        for lv in ("full", "calm"):
+            self.app.cfg.motion, self.app.toast = lv, None
+            self.app.notify("Shuffling...", 30, whole=True)
+            first = self.card()
+            m, self.app.toast_in = self.app.toast_in, None
+            self.assertEqual(pixels(first), pixels(self.card()))
+            self.app.toast_in = m
+            self.app.notify("44 Ports games shuffled")
+            self.assertEqual(self.app.toast_in.was, self.app.renderer._toast_card("Shuffling...").get_width())
+        self.app.toast = None
+        self.app.busy("Working...")
+        self.assertFalse(self.app.toast_in.running(motion.now()))
+
     def test_off(self):
         self.app.cfg.animations = False
         self.app.notify("Sort: Release year")

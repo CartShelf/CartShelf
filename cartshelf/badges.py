@@ -28,7 +28,7 @@ COLOURS = {
     "ports":        ((74, 76, 80), (236, 226, 200)),
     "pcengine":     ((40, 40, 44), (236, 230, 214)),      # 2026-11-22 owner chose "C, black TurboGrafx": cream HuCard icon
     "pcenginecd":   ((40, 40, 44), (236, 230, 214)),      # 2026-11-22 owner chose "A, black + disc": cream disc icon
-    "dreamcast":    ((236, 236, 232), (232, 120, 40)),    # 2026-11-22 owner chose "B, orange disc" (see CLAUDE.md: colour exception)
+    "dreamcast":    ((236, 236, 232), (232, 120, 40)),    # 2026-11-22 owner chose "B, orange disc"
     "psp":          ((38, 38, 44), (236, 230, 214)),      # 2026-11-22 owner chose "A, black + UMD icon"
     "c64":          ((184, 166, 134), (92, 74, 54)),      # 2026-11-22 owner chose "A, beige + floppy"
     "gamegear":     ((44, 84, 170), (236, 230, 214)),     # 2026-11-22 owner chose "B": blue case on the rescan screen
@@ -55,7 +55,7 @@ DEFAULT_ICONS = {
     "nes": "house", "snes": "castle", "megadrive": "bolt", "mastersystem": "star",
     "gb": "heart", "gbc": "rainbow", "gba": "plane", "nds": "book", "n64": "cube",
     "psx": "disc", "pico8": "cat", "ports": "anchor", "favorites": "crown", "recents": "clock", "all": "carts", "new": "sparkle",
-    # the 2026-11-22 systems, each picked by the owner one at a time (see CLAUDE.md)
+    # the 2026-11-22 systems, each picked by the owner one at a time
     "pcengine": "hucard", "pcenginecd": "disc", "dreamcast": "disc", "psp": "umd", "c64": "floppy",
 }
 

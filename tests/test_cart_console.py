@@ -222,7 +222,10 @@ class AppTests(unittest.TestCase):
                 a.toast = None
                 a.renderer.draw(a.canvas, a)
                 press = [x for r, k, x in pointer._hits if k == "press"]
-                self.assertEqual(len(press), 1)
+                from cartshelf import shelf_colours
+                row = len(shelf_colours.choices(st)) if shelf_colours.here(st) else 0     # (the Whole shelf row's buttons, after it)
+                self.assertEqual(len(press), 1 + row)
+                self.assertEqual(press[0], st.switch_group)
                 picks = [x for r, k, x in pointer._hits if k == "pick"]
                 self.assertEqual(len(picks), len(st.shell_items()))
                 press[0]()

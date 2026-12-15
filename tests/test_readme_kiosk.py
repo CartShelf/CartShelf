@@ -82,7 +82,9 @@ class ReadmeKiosk(unittest.TestCase):
         """The way through the menu, and "kiosk": false in config.json."""
         from cartshelf.app import App
         from cartshelf.config import load_config
-        path = next(b for b in bold(section()) if b.startswith("System >")).split(" > ")
+        paths = [b.split(" > ") for b in bold(section()) if b.startswith("System >")]
+        handheld_path = next(p for p in paths if "Security" in p)              # the RG SP: under Security (2026-12-08)
+        pc_path = next(p for p in paths if "Security" not in p)
         self.addCleanup(menus.KIOSK.__setitem__, 0, None)
         for prof in ("rg34xx-sp", "pc"):
             with self.subTest(prof), tempfile.TemporaryDirectory() as tmp:
@@ -107,7 +109,7 @@ class ReadmeKiosk(unittest.TestCase):
                 app.kiosk.unlocked = True
                 app.open_menu()
                 menu = app.menu
-                for name in path:
+                for name in (handheld_path if prof == "rg34xx-sp" else pc_path):
                     menu = next(i for i in menu.items if i.label == name).action()
                 self.assertIn("Kiosk mode", [i.label for i in menu.items])
 

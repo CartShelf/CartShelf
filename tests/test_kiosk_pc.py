@@ -47,7 +47,7 @@ class Base(unittest.TestCase):
         a.open_menu()
         while a.menu.parent is not None:
             a.menu = a.menu.parent
-        for name in ("System", "Advanced", "Kiosk mode"):
+        for name in ("System", "Advanced", *(("Security",) if a.build == "lite" else ()), "Kiosk mode"):   # handheld: under Security (2026-12-08)
             a.open_submenu(next(i for i in a.menu.items if i.label == name).action())
         return a.menu
 

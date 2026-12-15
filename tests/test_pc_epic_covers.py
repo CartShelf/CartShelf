@@ -214,7 +214,8 @@ class JobTests(Base):
 class SettingTests(unittest.TestCase):
     def test_off_by_default_and_saved(self):
         from cartshelf.config import Config, _JSON_KEYS
-        self.assertIs(Config.__dataclass_fields__["epic_covers"].default, False)
+        from cartshelf.record import fields
+        self.assertIs({f.name: f for f in fields(Config)}["epic_covers"].default, False)
         self.assertIn("epic_covers", _JSON_KEYS)
 
 

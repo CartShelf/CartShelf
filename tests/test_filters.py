@@ -3,13 +3,13 @@ shelf filters (hold R1 -> "Show on this shelf"; a tap still sorts; shelves only;
 matched = the whole shelf and it says so)."""
 import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tests import temp_dirs  # noqa: E402
 
 import pygame  # noqa: E402
 
@@ -23,12 +23,12 @@ DT = 1 / 60
 
 class FilterTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        roms = Path(self.tmp.name) / "roms"
+        self.tmp = temp_dirs.own(self)       # (removed after tearDown, tried again while a writer finishes: WinError 145, 2026-12-05)
+        roms = self.tmp / "roms"
         (roms / "nes").mkdir(parents=True)
         for n in ("A.nes", "B.nes", "C.nes", "D.nes"):
             (roms / "nes" / n).write_bytes(b"x")
-        self.data = Path(self.tmp.name) / "data"
+        self.data = self.tmp / "data"
         self.roms = roms
         self._apps = []                     # every App made here: their picture threads end before the folder goes
         self.app = self.make()
@@ -47,7 +47,6 @@ class FilterTests(unittest.TestCase):
         for app in self._apps:              # (full suite 2026-11-30: a label thread still wrote data/cache while it was removed)
             app.renderer.art.stop(10.0)
         pygame.quit()
-        self.tmp.cleanup()
 
     def frames(self, s):
         for _ in range(max(1, round(s / DT))):

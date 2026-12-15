@@ -29,6 +29,10 @@ CONSOLE_IDS = {
     "ps3": "ps3", "n3ds": "n3ds",
     # stand-ins (owner OK 2026-11-22) until the photos arrive
     "gamegear": "gamegear", "segacd": "segacd",
+    # drawn in code (owner's pick, 2026-11-30)
+    "atari2600": "atari2600", "atari7800": "atari7800", "neogeo": "neogeo",
+    "sega32x": "sega32x", "ngpc": "ngpc", "lynx": "lynx", "wswanc": "wswanc", "virtualboy": "virtualboy", "saturn": "saturn",
+    "dos": "dos", "scummvm": "scummvm",       # owner OK 2026-12-01
 }
 
 

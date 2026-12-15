@@ -940,8 +940,8 @@ def wifi_items(app) -> list:
 
 
 def network_line(dev) -> str:
-    """Controls & Wi-Fi's one Network line: the network and the IP address (two rows until File sharing took one, 2026-12-15, as on
-    main where Vibration took it, 2026-12-08; the IP address is in System Information too)."""
+    """Controls & Wi-Fi's one Network line: the network and the IP address (they were two rows until Vibration
+    took one, 2026-12-08; the IP address is in System Information too)."""
     ssid = dev.conf.get("wifi.ssid") or "none"
     ip = dev.ip_address()
     return f"{ssid} ({ip})" if ip and ip != "not connected" and ssid != "none" else ssid
@@ -1032,9 +1032,25 @@ def controller_items(app) -> list:
         if app.state.joy_map or (getattr(app, "pads", None) is not None and app.pads.maps):
             items.append(Item("Use standard layout", action=app.forget_button_map, close=True,
                               help="Forget the button setup: pads use the standard layout again."))
+    if knulli_build(app):
+        items.append(vibration_item(app))
     # one line for every pad (2026-11-21: a row each could push the page past 7 rows)
     items.append(info("Controllers", lambda: ", ".join(j.get_name() for j in joys) if joys else "none detected"))
     return items
+
+
+def vibration_item(app) -> Item:
+    """Every game's rumble strength in one row (owner 2026-12-08: some ports' were too strong): the pad's
+    force-feedback gain + RetroArch's rumble gain in knulli.conf (rumble.py)."""
+    from . import rumble
+
+    def put(level):
+        save_setting(app.cfg, "vibration", level)
+        rumble.apply(app.device, level)
+        rumble.sample(app.device, level)          # a short rumble at the new strength (none for Off)
+    return Item("Vibration", "choice", options=[(key, label) for key, label, _pct in rumble.LEVELS],
+                get=lambda: getattr(app.cfg, "vibration", rumble.DEFAULT), set=put,
+                help="How strongly games rumble: ports, emulators and RetroArch alike. Each change gives a short sample. Off = no rumble.")
 
 
 def controls(app) -> Menu:
@@ -1281,7 +1297,7 @@ def steam_trailer_items(app) -> list:
     return [Item("Stream Steam trailers", "toggle", get=lambda: cfg.steam_trailers, set=put,
                  help="Plays a Steam game's trailer on its label after you rest on it. "
                       "Streams from Steam; nothing is saved."),
-            Item("Download Epic covers", "toggle", get=lambda: getattr(cfg, "epic_covers", True), set=put_epic,
+            Item("Download Epic covers", "toggle", get=lambda: getattr(cfg, "epic_covers", False), set=put_epic,
                  help="Shows each Epic game's cover from Epic's store. Only the game's store id is sent; "
                       "covers are kept in CartShelf's data folder.")]
 
@@ -1303,6 +1319,22 @@ def _animations_item(cfg) -> Item:
 
 
 KIOSK_DARK = "A controller can't wake a screen that Windows has turned off: a key, the mouse or a touch can."     # (owner, 2026-11-25; pc/pause.py)
+
+
+def kiosk_row(app):
+    """The Kiosk mode page's row (System > Advanced; on the handheld under Security), or None where it can't unlock."""
+    if android_build(app) and not kiosk_possible(app):
+        return None
+    from .kiosk import PAGE as KIOSK_PAGE
+    pc = pc_build(app)
+    return submenu(KIOSK_PAGE, lambda: Menu(KIOSK_PAGE, app.kiosk.menu_items(app), paragraph=(KIOSK_DARK,) if pc else ()),
+                   "Hide settings and editing (for kids, a gift, a shared machine); a button combo unlocks.")
+
+
+def security_items(app) -> list:
+    """System > Advanced > Security on the handheld: the press-code lock's rows, then Kiosk mode."""
+    row = kiosk_row(app)
+    return app.press_lock.menu_items(app) + ([row] if row is not None else [])
 
 
 def advanced(app) -> Menu:
@@ -1328,10 +1360,12 @@ def advanced(app) -> Menu:
         items.append(Item("Sharp scaling", "toggle", get=lambda: cfg.sharp_scaling,
                           set=pref("sharp_scaling", app.resize_display),
                           help="PC only: enlarge in whole steps without smoothing, like the device screen."))
-    if not android_build(app) or kiosk_possible(app):
-        from .kiosk import PAGE as KIOSK_PAGE
-        items.append(submenu(KIOSK_PAGE, lambda: Menu(KIOSK_PAGE, app.kiosk.menu_items(app), paragraph=(KIOSK_DARK,) if pc else ()),
-                             "Hide settings and editing (for kids, a gift, a shared machine); a button combo unlocks."))
+    if knulli_build(app):                       # Security (owner 2026-12-08, press-code pick A): the lock + Kiosk mode (Advanced stays at 8 rows)
+        from .press_lock import PAGE as LOCK_PAGE
+        items.append(submenu(LOCK_PAGE, lambda: Menu(LOCK_PAGE, security_items(app)),
+                             "A press code at power-on and after sleep; Kiosk mode. Both off by default."))
+    elif kiosk_row(app) is not None:
+        items.append(kiosk_row(app))
     if knulli_build(app):
         items.append(submenu("Start-up", lambda: startup_page(app), STARTUP_HELP))
     return Menu("Advanced", items)
@@ -1865,7 +1899,7 @@ def system_menu(app) -> Menu:
             else ("Diagnostics, redraw the window, the settings self-test." if redraw_items(app) else "Diagnostics (speed, device) and the settings self-test."))]),
         *([] if knulli_build(app) else [submenu("Start-up", lambda: startup_page(app), STARTUP_HELP)]),
         submenu("Advanced", lambda: advanced(app),
-                "Animations, clock, hints, framerate, kiosk mode" + (", start-up." if knulli_build(app) else ".")),
+                "Animations, clock, hints, framerate, " + ("security, start-up." if knulli_build(app) else "kiosk mode.")),
         Item("Backup & restore", action=app.open_backup,          # (opens the page itself: Share saves is its last row; fewest clicks, 2026-11-28)
              help="Save your settings, favourites and play time to a zip, or put one back. Sharing saves between devices: its last row."),
         *(_old_app(app) if android_build(app) else []),

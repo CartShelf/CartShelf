@@ -123,7 +123,18 @@ class WizardTests(unittest.TestCase):
                                   lambda self: setattr(self, "joysticks", [fake_joy])), \
                 mock.patch.object(app_mod.App, "splash", lambda self: None):
             a = app_mod.App(cfg, headless=False)
+        self.addCleanup(self.stop_threads, a)
         return a
+
+    @staticmethod
+    def stop_threads(a):
+        """On the device the app starts its watchers (remote-status reads /proc every second, levels, perf's watchdog). Left running,
+        a later test that watches every open() saw their reads (test_pc_riot, full suite 2026-12-02)."""
+        for w in (getattr(a, "remote", None), getattr(a, "levels", None), getattr(getattr(a, "perf", None), "watchdog", None)):
+            if w is not None:
+                w.stop()
+                if getattr(w, "thread", None) is not None:
+                    w.thread.join(5)
 
     def test_pc_never_asks_for_buttons_by_itself(self):
         self.assertIsNone(self.app(device=False).wizard)

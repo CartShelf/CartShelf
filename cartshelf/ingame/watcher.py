@@ -1,8 +1,9 @@
 """The in-game menu's watcher: plain python3 next to a running game (cartshelf-loop.sh starts it beside the game in "Close CartShelf"
 mode, App.launch in "Stay open" mode). It reads the pad without taking it, and on a tap of MENU (taps.py) it:
-1. checks the gates: the setting is On, a game runs, it isn't a port that keeps MENU for itself, no key is still down, MemAvailable
-   (plus a share of free zram swap: a port's own) is at least FLOOR_MB and MemAvailable alone HARD_FLOOR_MB (the menu would push
-   the game out);
+1. checks the gates: the setting is On, a game runs, it isn't a port that keeps MENU for itself, no key is still down, and memory:
+   Pause game, MemAvailable at least PAUSED_FLOOR_MB (the game is frozen before the menu builds anything); Keep running,
+   MemAvailable (plus a share of free zram swap: a port's own) at least FLOOR_MB and alone HARD_FLOOR_MB (the menu would push the
+   game out); under FLOOR_MB an opening is lean (nothing kept after it);
 2. freezes the game's processes, keeps the page on screen and draws the first frame at once without pygame: the WHOLE menu over the
    frozen game, dimmed, put together from CartShelf's pre-drawn pieces (kit.compose; owner's pick D, "close to instant"); with a
    missing or older kit, the placeholder (the dimmed game, the panel, a spinner) while draw.py draws the menu with pygame (~1 s);
@@ -82,15 +83,23 @@ def note(msg: str) -> None:
 
 # The memory gate (swap-aware 2026-12-07: a big port's MENU was refused at MemAvailable 68-69 MB, 12:33-12:34). MemAvailable plus a
 # share of the FREE ZRAM swap must reach FLOOR_MB, and MemAvailable alone HARD_FLOOR_MB. Ports that bring their own 768 MB lz4 zram
-# (the big GameCube-era ports) sit at ~70-115 MB available by design: the kernel keeps RAM busy and pushes cold
+# (the big ports) sit at ~70-115 MB available by design: the kernel keeps RAM busy and pushes cold
 # pages into zram, which MemAvailable doesn't count. An opening itself peaks at ~9 MB (the layer picture; fb0 ~8 MB; tracemalloc on
 # the PC with the real kit) + the layer's 1.4 MB from CMA, and the game is frozen while it's open (Keep running: it isn't).
 # A quarter of the free zram counts (a page squeezed into lz4 zram still costs about a third to a half of its RAM), at most
 # ZRAM_COUNT_MB. Disk swap never counts (an SD card under a frozen game). No zram: FLOOR_MB as before.
+# That rule is Keep running's now. Pause game (the default; manager's OK 2026-12-07, after the SP install: a big port's zram was 759 of
+# 767 MB used, so its credit was ~2 MB when it mattered): the game is frozen BEFORE the menu builds anything, so the opening only
+# needs room for its own ~11 MB peak plus a margin: MemAvailable alone >= PAUSED_FLOOR_MB, no zram credit. Under FLOOR_MB it's lean.
+# Each opening under FLOOR_MB logs zram used / total at the tap, and every opening logs a "memory:" line (MemAvailable with the
+# menu up = its low point, this process's VmHWM since the tap and VmRSS) so the floor can be tuned from SP numbers.
 FLOOR_MB = 80
 HARD_FLOOR_MB = 32
+PAUSED_FLOOR_MB = 40
 ZRAM_SHARE, ZRAM_COUNT_MB = 4, 48
 SWAPS = "/proc/swaps"
+SELF_STATUS = "/proc/self/status"
+CLEAR_REFS = "/proc/self/clear_refs"    # "5" resets this process's VmHWM (Linux 4.0+): the peak since the tap, not since start-up
 GPU_SETTLE_S = 0.035      # the game's last frame lands after it's frozen
 SPIN_EVERY = 0.08
 REPEAT_FIRST, REPEAT_EVERY = 0.4, 0.15     # a held key, as CartShelf's volume-key.sh (FIRST 0.4, EVERY 0.15)
@@ -261,22 +270,45 @@ def mem_mb(path: str = "/proc/meminfo"):
     return None
 
 
-def zram_free_mb(path: str = SWAPS) -> int:
-    """Free zram swap in MB (/proc/swaps: Filename Type Size Used Priority, in kB); 0 without any. Disk swap never counts."""
-    free = 0
+def zram_mb(path: str = SWAPS):
+    """(used, total) zram swap in MB (/proc/swaps: Filename Type Size Used Priority, in kB); None without any. Disk swap never
+    counts."""
+    used = total = 0
+    seen = False
     try:
         with open(path) as f:
             lines = f.read().splitlines()[1:]
     except OSError:
-        return 0
+        return None
     for line in lines:
         parts = line.split()
         if len(parts) >= 4 and os.path.basename(parts[0]).startswith("zram"):
             try:
-                free += max(0, int(parts[2]) - int(parts[3]))
+                size, u = int(parts[2]), int(parts[3])
             except ValueError:
-                pass
-    return free // 1024
+                continue
+            total, used, seen = total + size, used + min(u, size), True
+    return (used // 1024, total // 1024) if seen else None
+
+
+def zram_free_mb(path: str = SWAPS) -> int:
+    """Free zram swap in MB; 0 without any. Disk swap never counts."""
+    z = zram_mb(path)
+    return 0 if z is None else z[1] - z[0]
+
+
+def vm_mb(path: str = SELF_STATUS) -> dict:
+    """{"VmHWM": MB, "VmRSS": MB} of this process (those found), for the "memory:" line."""
+    got = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                key = line.split(":", 1)[0]
+                if key in ("VmHWM", "VmRSS"):
+                    got[key] = int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return got
 
 
 def headroom(meminfo: str = "/proc/meminfo", swaps: str = SWAPS) -> tuple:
@@ -618,11 +650,14 @@ class Watcher:
                  py: str = sys.executable, screen_info=None, saves: str | None = None, suspend_lock: str = SUSPEND_LOCK,
                  locks: str = LOCKS, slept=slept_so_far, stats_paths=SUSPEND_STATS, layer_open=None,
                  layer_fails: str = LAYER_FAILS, bar_layer_open=None, bar_kw=None, bar_mark: str | None = None,
-                 swaps: str = SWAPS):
+                 swaps: str = SWAPS, self_status: str = SELF_STATUS, clear_refs: str = CLEAR_REFS):
         self.data = data_dir                   # (a str from main: pathlib isn't imported while waiting)
-        self.swaps = swaps
-        self.lean = False                      # this opening got through the memory gate only with zram counted: its layer
-                                               # picture's still part isn't kept after it (1.8 MB less held while the game plays)
+        self.swaps, self.self_status, self.clear_refs = swaps, self_status, clear_refs
+        self.lean = False                      # this opening got through the memory gate under FLOOR_MB (Pause game: >= PAUSED_FLOOR_MB;
+                                               # Keep running: with zram counted): its layer picture's still part isn't kept after
+                                               # it (1.8 MB less held while the game plays)
+        self.run_now = False                   # Keep running, as read by this opening's gates (open() uses the same answer)
+        self.tap_mem = None                    # MemAvailable MB at this opening's gate (the "memory:" line)
         self.layer_open, self.layer_fails = layer_open, layer_fails     # (None: layer.Layer.open where /dev/disp exists)
         self.layer_split = None                # (the last _layer(): the import was its first, its ms, the open's ms)
         self.suspend_lock, self.locks = suspend_lock, locks
@@ -808,23 +843,43 @@ class Watcher:
         if down:
             log.info("tap: keys still down %s: not a tap", sorted(down))
             return None
-        m, z = headroom(self.meminfo, self.swaps)
-        if m is not None and m < HARD_FLOOR_MB:
-            log.warning("tap: MemAvailable %s MB < %s MB (the least, swap or not): the menu stays shut (the game needs it)",
-                        m, HARD_FLOOR_MB)
+        run = keep_running(self.data)
+        m = mem_mb(self.meminfo)
+        zr = zram_mb(self.swaps) if m is not None and m < FLOOR_MB else None    # (/proc/swaps: only when memory is tight)
+        zs = f" (zram {zr[0]} of {zr[1]} MB used)" if zr else ""
+        if run:
+            z = min((zr[1] - zr[0]) // ZRAM_SHARE, ZRAM_COUNT_MB) if zr else 0
+            if m is not None and m < HARD_FLOOR_MB:
+                log.warning("tap: MemAvailable %s MB < %s MB (the least, swap or not; Keep running)%s: the menu stays shut (the "
+                            "game needs it)", m, HARD_FLOOR_MB, zs)
+                return None
+            if m is not None and m + z < FLOOR_MB:
+                if z:
+                    log.warning("tap: MemAvailable %s MB + %s MB of free zram swap counted < %s MB (Keep running)%s: the menu "
+                                "stays shut (the game needs it)", m, z, FLOOR_MB, zs)
+                else:
+                    log.warning("tap: MemAvailable %s MB < %s MB (Keep running)%s: the menu stays shut (the game needs it)",
+                                m, FLOOR_MB, zs)
+                return None
+        elif m is not None and m < PAUSED_FLOOR_MB:
+            log.warning("tap: MemAvailable %s MB < %s MB with the game paused%s: the menu stays shut (the game needs it)",
+                        m, PAUSED_FLOOR_MB, zs)
             return None
-        if m is not None and m + z < FLOOR_MB:
-            if z:
-                log.warning("tap: MemAvailable %s MB + %s MB of free zram swap counted < %s MB: the menu stays shut (the game "
-                            "needs it)", m, z, FLOOR_MB)
-            else:
-                log.warning("tap: MemAvailable %s MB < %s MB: the menu stays shut (the game needs it)", m, FLOOR_MB)
-            return None
+        self.run_now, self.tap_mem = run, m
         self.lean = m is not None and m < FLOOR_MB
         if self.lean:
             self.still = None                  # (the kept still part goes now: memory is tight)
-            log.info("tap: MemAvailable %s MB + %s MB of free zram swap counted >= %s MB: opening (lean: nothing kept after)",
-                     m, z, FLOOR_MB)
+            if run:
+                log.info("tap: MemAvailable %s MB + %s MB of free zram swap counted >= %s MB (Keep running)%s: opening (lean: "
+                         "nothing kept after)", m, z, FLOOR_MB, zs)
+            else:
+                log.info("tap: MemAvailable %s MB >= %s MB with the game paused%s: opening (lean: nothing kept after)",
+                         m, PAUSED_FLOOR_MB, zs)
+        try:                                   # this opening's peak, not start-up's: VmHWM from here (the "memory:" line)
+            with open(self.clear_refs, "w") as f:
+                f.write("5")
+        except OSError:
+            pass
         return t, tree, procs.kind(t, tree)
 
     def kits(self) -> tuple:
@@ -882,7 +937,7 @@ class Watcher:
         m.status, m.status_dirty, m.minute = kit.status_now(m.h24), False, _minute()   # the clock and battery: now, once
         action = None
         tr = time.time()
-        run = keep_running(self.data)
+        run = self.run_now                     # (gates read it: the memory floor it chose and the freeze always agree)
         hold = procs.Hold(tree, self.kill)
         self.menu_open = True
         try:
@@ -932,6 +987,7 @@ class Watcher:
         state.stop()
         self.leave_changes(m, info, state)
         log.info("menu: game given back; then %s", action)
+        self._memory("menu closed")
         self.after(action, kind, t, tree, args, slot=m.value_of(action) if action in ("save", "load") else None)
         return action
 
@@ -992,6 +1048,7 @@ class Watcher:
                 phases.append(("placeholder+write", 1000 * (time.time() - t3)))
                 self._timing("first pixel", tap_wall)
             log.info("timing: %s", ", ".join(f"{n} {ms:.0f} ms" for n, ms in phases))
+            self._memory("menu up")
             if not self.pad.grabbed:               # (Keep running: open() took it before the drawing and gives it back)
                 self.pad.take()
                 took = True
@@ -1097,6 +1154,7 @@ class Watcher:
                 self._timing("first pixel", tap_wall)
             self._timing("full menu", tap_wall)
             log.info("timing: %s (hardware layer; %s)", ", ".join(f"{n} {ms:.0f} ms" for n, ms in phases), cma_kb(self.meminfo))
+            self._memory("menu up")
 
             def paint(frame=None):
                 """Only the panel changes while the menu is open (opaque: alpha 255), and the clock's corner on the minute."""
@@ -1174,6 +1232,13 @@ class Watcher:
             ms = 1000 * (time.time() - tap_wall)
             self.timings.append((what, ms))
             log.info("timing: tap -> %s %.0f ms", what, ms)
+
+    def _memory(self, when: str) -> None:
+        """The "memory:" line (2026-12-07, to tune the floors from SP numbers): MemAvailable now and at the tap, this process's
+        VmHWM since the tap and its VmRSS. Read after the drawing, never before it."""
+        vm = vm_mb(self.self_status)
+        log.info("memory: %s: MemAvailable %s MB (%s MB at the tap); this process VmHWM %s MB, VmRSS %s MB", when,
+                 mem_mb(self.meminfo), self.tap_mem, vm.get("VmHWM"), vm.get("VmRSS"))
 
     def menu(self, m, kind, scr, off, saved, pieces, paint, levels, tap_wall, info=None, state=None):
         """The open menu; returns "resume" / "save" / "load" / "quit". `paint` draws it from the kit; None = draw.py draws it."""

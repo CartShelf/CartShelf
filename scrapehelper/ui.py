@@ -3,7 +3,7 @@
   1 What you want     pictures / video previews, which shelves, video size + loop length
   2 Accounts & place  the SD card or this PC's CartShelf; the user's own keys / log-ins
   3 Space check       per shelf and in total AFTER trimming, + time, vs the free space
-  4 Download          one at a time, below-normal priority, waits while RetroShelf.exe runs;  [RENAME-STEP2]
+  4 Download          one at a time, below-normal priority, waits while CartShelf.exe runs;
                       stoppable, and a new run skips what's there (resumable)
   5 Done              what to do next; Ports not found -> double-click to search by another name
 
@@ -24,7 +24,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from cartshelf.scraper import Accounts
 
-from . import VERSION, boxart, cards, covers, devkeys, formatter, jobs, plan, problems, sgdb, shapeart, store, tidy, trailers, ui_extra
+from . import VERSION, boxart, cards, covers, devkeys, formatter, jobs, plan, problems, sgdb, shapeart, store, tidy, trailers, ui_extra, ui_games, ui_saves
 
 log = logging.getLogger(__name__)
 
@@ -199,7 +199,7 @@ class Window:
         self.guide_on = False
         self.extra = None           # "choose" | "send": a page opened from step 5
         self.run_sids: list = []    # the shelves of the last run (Choose covers lists their games)
-        root.title("CartShelf Scrape Helper")
+        root.title("CartShelf Helper")
         root.configure(bg=self.c["bg"])
         self.k = max(1.0, root.winfo_fpixels("1i") / 96)       # Windows display scaling
         self._style()
@@ -348,12 +348,28 @@ class Window:
             ttk.Label(top, image=self._logo, style="Bg.TLabel").pack(side="left", padx=(0, 12))
         words = ttk.Frame(top, style="Bg.TFrame")
         words.pack(side="left")
-        ttk.Label(words, text="Scrape Helper", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(words, text="Cart pictures and video previews for CartShelf",
+        ttk.Label(words, text="CartShelf Helper", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(words, text="Art, saves and achievements for CartShelf",
                   style="Sub.TLabel").pack(anchor="w")
         ttk.Label(top, text=f"v{VERSION}", style="Sub.TLabel").pack(side="right", anchor="n")
 
-        bar = ttk.Frame(self.root, style="Bg.TFrame", padding=(20, 6, 20, 4))
+        # the tab strip (owner 2026-12-01, Helper mock-up 1 v2 option A): Art = the steps below, unchanged
+        self.tabs_f = ttk.Frame(self.root, style="Bg.TFrame", padding=(20, 8, 20, 2))
+        self.tabs_f.pack(fill="x")
+        self.tab = "art"
+        self.tab_labels = {}
+        st, c = ttk.Style(self.root), self.c
+        st.configure("TabOn.TLabel", background=c["accent"], foreground=c["button_fg"], padding=(18, 8),
+                     font=(FONT, 11, "bold"))
+        st.configure("TabOff.TLabel", background=c["panel"], foreground=c["fg"], padding=(18, 8), font=(FONT, 11))
+        for name, text in (("art", "Art"), ("saves", "Saves & achievements"), ("games", "Games")):
+            lab = ttk.Label(self.tabs_f, text=text, style="TabOff.TLabel", cursor="hand2", takefocus=True)
+            lab.pack(side="left", padx=(0, 10))
+            lab.bind("<Button-1>", lambda e, n=name: self.show_tab(n))
+            lab.bind("<Return>", lambda e, n=name: self.show_tab(n))
+            self.tab_labels[name] = lab
+
+        bar = self.steps_f = ttk.Frame(self.root, style="Bg.TFrame", padding=(20, 6, 20, 4))
         bar.pack(fill="x")
         self.pills = []
         for i, name in enumerate(STEPS):
@@ -361,14 +377,14 @@ class Window:
             lab.pack(side="left", padx=(0, 10))
             self.pills.append(lab)
 
-        head = ttk.Frame(self.root, style="Bg.TFrame", padding=(20, 8, 20, 0))
+        head = self.head_f = ttk.Frame(self.root, style="Bg.TFrame", padding=(20, 8, 20, 0))
         head.pack(fill="x")
         self.page_title = ttk.Label(head, text="", style="Page.TLabel")
         self.page_title.pack(anchor="w")
         self.page_sub = ttk.Label(head, text="", style="Sub.TLabel")
         self.page_sub.pack(anchor="w")
 
-        foot = ttk.Frame(self.root, style="Bg.TFrame", padding=(20, 6, 20, 14))
+        foot = self.foot_f = ttk.Frame(self.root, style="Bg.TFrame", padding=(20, 6, 20, 14))
         foot.pack(side="bottom", fill="x")
         self.back = ttk.Button(foot, text="‹  Back", command=lambda: self.show(self.step - 1))
         self.back.pack(side="left")
@@ -389,6 +405,9 @@ class Window:
         self._send_ready()
         self._own_clip_shelves()
         self.tidy_page = ui_extra.TidyPage(self)
+        self.saves_page = ui_saves.SavesPage(self)
+        self.games_page = ui_games.GamesPage(self)      # owner's pick B (2026-12-02): copy games PC <-> SD, two columns
+        self._tab_look()
 
     def _new_page(self):
         return ttk.Frame(self.body, style="Bg.TFrame")
@@ -1420,7 +1439,34 @@ class Window:
         return bool(self.settings["ran_once"]) and place is not None and \
             (place.kind != "pc" or place.roms_dir is not None) and any(v.get() for v in self.v_groups.values())
 
+    # -- tabs ----------------------------------------------------------------------------------------------------
+    def _tab_look(self):
+        for name, lab in self.tab_labels.items():
+            lab.configure(style="TabOn.TLabel" if name == self.tab else "TabOff.TLabel")
+
+    def show_tab(self, name):
+        """Art = the art steps exactly as before; Saves & achievements (ui_saves) and Games (ui_games) = one page each."""
+        if name == self.tab:
+            return
+        self.tab = name
+        pages = {"saves": self.saves_page, "games": self.games_page}
+        for other in pages.values():
+            other.frame.pack_forget()
+        if name in pages:
+            for f in (self.steps_f, self.head_f, self.foot_f, self.body):
+                f.pack_forget()
+            pages[name].frame.pack(fill="both", expand=True, after=self.tabs_f)
+            pages[name].show()
+        else:
+            self.steps_f.pack(fill="x", after=self.tabs_f)
+            self.head_f.pack(fill="x", after=self.steps_f)
+            self.foot_f.pack(side="bottom", fill="x")
+            self.body.pack(fill="both", expand=True, after=self.head_f)
+        self._tab_look()
+
     def show(self, step):
+        """The art step (while the Saves tab is open this only updates the hidden Art tab: a finished download never
+        pulls the user away)."""
         step = max(0, min(4, step))
         if step == 4:
             self._fill_done()

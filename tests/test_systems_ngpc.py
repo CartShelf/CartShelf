@@ -21,8 +21,11 @@ class NgpcTests(unittest.TestCase):
             self.assertIn("ngpc", [s.id for s in systems.for_build(build)], build)
         s = systems.BY_ID["ngpc"]
         self.assertEqual(set(s.extensions), {".ngc", ".ngp", ".zip", ".7z"})
-        self.assertEqual((s.media, s.folders), ("gbc", ("ngp",)))
-        self.assertEqual(STAND_IN["ngpc"], "ports")
+        self.assertEqual((s.media, s.folders), ("ngpc", ("ngp",)))          # its own cart (owner's pick A, 2026-12-01)
+        self.assertNotIn("ngpc", STAND_IN)                                   # and its own console icon
+        root = Path(__file__).resolve().parent.parent / "assets"
+        for f in ("carts/ngpc.png", "consoles_drawn/ngpc.png", "shells/ngpc.json", "console_shells/ngpc.json"):
+            self.assertTrue((root / f).is_file(), f)
         self.assertIn("ngpc", badges.COLOURS)
         self.assertIn("ngpc", demo_games.GAMES)
         self.assertEqual(systems.SYSTEMS[-1].id, "ports")

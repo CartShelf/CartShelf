@@ -3,7 +3,7 @@
     python tools/bench_shelf.py [SHELF] [DATA_COPY] [--top N] [--profile]
 
 SHELF defaults to pico8. DATA_COPY defaults to the folder tools/profile_startup.py uses
-(%TEMP%/retroshelf-profile, a copy of dev_data with the label cache); run that once first.  [RENAME-STEP2]
+(%TEMP%/cartshelf-profile, a copy of dev_data with the label cache); run that once first.
 Three runs, as in cartshelf/diagnostics.py:
   scrolling   one cart right every 8 frames, 120 frames (bench_shelf)
   holding     one cart right every 4 frames (auto-repeat), 90 frames
@@ -35,7 +35,7 @@ def main() -> int:
     args = [a for a in sys.argv[1:] if not a.startswith("--") and not a.isdigit()]
     top = int(sys.argv[sys.argv.index("--top") + 1]) if "--top" in sys.argv else 25
     shelf_id = args[0] if args else "pico8"
-    data = Path(args[1]) if len(args) > 1 else Path(tempfile.gettempdir()) / "retroshelf-profile"  # RENAME-STEP2
+    data = Path(args[1]) if len(args) > 1 else Path(tempfile.gettempdir()) / "cartshelf-profile"
     if not data.exists():
         sys.exit(f"{data} missing: run tools/profile_startup.py first")
     import pygame

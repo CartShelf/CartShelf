@@ -12,6 +12,7 @@ from unittest import mock
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tests import temp_dirs  # noqa: E402
 
 import pygame  # noqa: E402
 
@@ -27,12 +28,10 @@ class Base(unittest.TestCase):
     profile, shown = "pc", True
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
+        self.root = temp_dirs.own(self)       # (removed last, tried again while the App's writers finish: WinError 145, 2026-12-04)
         self.addCleanup(pygame.quit)
         self.addCleanup(cs.ON.__setitem__, 0, cs.ON[0])
         self.addCleanup(scale.set_scale, scale.S, scale.ART)       # the PC profile sets its own
-        self.root = Path(tmp.name)
         for sid, ext, n in GAMES:
             (self.root / "roms" / sid).mkdir(parents=True)
             for i in range(n):

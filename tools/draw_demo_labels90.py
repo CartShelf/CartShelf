@@ -13,7 +13,7 @@ import pygame
 
 pygame.init()
 S = 2                                                     # drawn twice as big, smoothed down
-SHAPES = {"tall": (440, 680), "square": (560, 610), "squat": (640, 550), "hucard": (640, 460), "wide": (640, 328),
+SHAPES = {"tall": (440, 680), "square": (560, 610), "squat": (640, 550), "hucard": (640, 460), "board": (640, 498), "wide": (640, 328),
           "strip": (640, 272), "disc": (600, 600), "pico8": (640, 640), "switchcard": (631, 640)}
 BASE = (536, 510)                                         # the square label's scene area: fixed sizes are drawn for it, scaled with k
 

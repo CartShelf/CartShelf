@@ -67,6 +67,7 @@ class Base(unittest.TestCase):
         key = app.game.key
         if own is not None:
             app.theme.cart_games[key] = dict(own)
+            app.renderer.art.forget(key)          # as the app's own writers do (Studio._saved): closing the editor builds the selected cart at once
         app.build_shelves()
         app.set_index(next(k for k, g in enumerate(app.shelf.games) if g.key == key))
         app.open_studio()
@@ -190,7 +191,8 @@ class WhatItResets(Base):
 
     def test_every_key_the_app_writes_is_known(self):
         """A new kind of entry in cart_games has to be put in STYLE, or here with what stays."""
-        self.assertEqual(set(studio.STYLE) | {"bottom"}, {"label", "label_shape", "label_hue", "colour", "finish", "hsv", "shape", "shuffled", cart_console.DEALT, "bottom"})
+        self.assertEqual(set(studio.STYLE) | {"bottom"}, {"label", "label_shape", "label_hue", "colour", "finish", "hsv", "shape", "shuffled", cart_console.DEALT, "bottom",
+                                                                    "shuffled_colour"})       # (the Whole shelf row's Shuffle, shelf_colours.py)
 
     def test_default_picked_is_no_style(self):
         st = self.open("n64", {"colour": "default", "finish": "default", "shuffled": False})

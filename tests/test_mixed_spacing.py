@@ -126,7 +126,7 @@ class MixedSpacingTests(unittest.TestCase):
             row = carts(float(cam))
             for (x1, w1), (x2, w2) in zip(row, row[1:]):
                 self.assertGreaterEqual((x2 - w2 / 2) - (x1 + w1 / 2), -1, cam)
-        app.theme.bar_mode = "carts"                                # the bottom bar's usual rule: none over a Deck
+        app.theme.bar_mode = "carts"                                # the bottom bar's usual rule (a Deck has one since 2026-12-11)
         deck = ports[1]
         app.state.favorites.append(deck.key)
         app.build_shelves()
@@ -137,7 +137,7 @@ class MixedSpacingTests(unittest.TestCase):
             app.set_index([g.key for g in app.shelf.games].index(game.key))
             return app.renderer.bar_visible(app)
         for sid in ("all", "favorites"):
-            self.assertFalse(bar(sid, deck), sid)
+            self.assertTrue(bar(sid, deck), sid)                   # the Deck has its bay too (owner 2026-12-11)
             self.assertTrue(bar(sid, ports[0]), sid)                # (the shaped one goes into a slot: its bar shows)
         self.assertTrue(bar("ports", deck))                         # the shaped shelf keeps its bar over a Deck
         with mock.patch.dict(os.environ, {"CARTSHELF_REAL_SIZES": "1"}):     # PC / Android: as before

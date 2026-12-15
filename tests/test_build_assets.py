@@ -19,12 +19,12 @@ class BuildAssetTests(unittest.TestCase):
 
     def test_every_system_has_its_console_in_the_build(self):
         import make_windows_demo as demo
-        from cartshelf.consoles import STAND_IN
+        from cartshelf.consoles import ICON_OF
         from cartshelf.systems import SYSTEMS
         shipped = {f.stem for sub in demo.ASSET_DIRS if sub.startswith("consoles")
                    for f in (ROOT / "assets" / sub).glob("*.png")}
         for s in SYSTEMS:
-            self.assertIn(STAND_IN.get(s.id, s.id), shipped)      # its own, or the stand-in it shows until then
+            self.assertIn(ICON_OF.get(s.id, s.id), shipped)       # its own, a shared one, or the stand-in it shows until then
 
 
 if __name__ == "__main__":

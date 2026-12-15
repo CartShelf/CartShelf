@@ -51,6 +51,16 @@ OTHER_EXTS = {
 NOT_GAMES = {".xml", ".txt", ".nfo", ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".mp4", ".mkv",
              ".webm", ".avi", ".pdf", ".srm", ".sav", ".state", ".dat", ".db", ".ini", ".cfg", ".json",
              ".md", ".html", ".url", ".log", ".bak", ".ips", ".bps", ".ups", ".xdelta", ".exe", ".dll"}
+# ".md" is also a Mega Drive ROM's extension (systems.py): a game only inside a Mega Drive folder (megadrive / genesis /
+# md ..., FOLDER_ALIASES), a text file everywhere else (owner via the manager, 2026-12-02)
+GAME_ONLY_IN = {".md": "megadrive"}
+
+
+def not_a_game(ext: str, folder_sys: str = "") -> bool:
+    """True for a file that's never a game here: NOT_GAMES, except a .md in a Mega Drive folder."""
+    return ext in NOT_GAMES and GAME_ONLY_IN.get(ext) != folder_sys
+
+
 NINTENDO_LOGO = bytes.fromhex("CEED6666CC0D000B03730083000C000D0008111F8889000E")   # GB, at 0x104
 GBA_LOGO = bytes.fromhex("24FFAE51699AA2213D84820A84E409AD")                         # GBA 0x04, NDS 0xC0
 SEVEN_ZIP = (r"C:\Program Files\7-Zip\7z.exe", r"C:\Program Files (x86)\7-Zip\7z.exe")

@@ -1,4 +1,4 @@
-"""Port updates from a private GitHub repo (owner, 2026-12-14: "If we make updates to Faster Than Light, I want the gift to be able
+"""Port updates from a private GitHub repo (owner, 2026-12-14: "If we make updates to a port, I want the gift to be able
 to download it"; mock-ups 1-5 of that day, the owner said go).
 
 What the user sees (handheld only, and only with a key saved):

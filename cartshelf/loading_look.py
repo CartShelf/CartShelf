@@ -27,6 +27,7 @@ LIT = 3               # cases lit at once
 SPEED = 6.0           # cases per second while animating
 LINGER = 20.0         # PC store games: longest wait for the game's window (s)
 MIN_SHOW = 1.0        # ... and shortest, so it never just flashes
+ERROR_SHOW = 8.0      # a game's "ended" card (the reason it stopped) closes by itself after this (s); B closes it sooner
 
 _cache: dict = {}
 

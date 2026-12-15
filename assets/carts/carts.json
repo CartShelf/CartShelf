@@ -95,7 +95,7 @@
    0.7778
   ],
   "mode": "rect",
-  "source": "our own Deck-style cartridge shell, drawn in code (steamgrid/make_carts.py shell(), no logos); 2026-11-22 owner: use it for all ports",
+  "source": "our own Deck-style cartridge shell, drawn in code (tools/draw_port.py), no logos; used for all ports",
   "slot": "the cover window of the shell (62,84,476,700 of 600x900)"
  },
  "disc": {

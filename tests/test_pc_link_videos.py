@@ -1,12 +1,11 @@
 """PC build: Epic / Minecraft / own-program games play the Scrape Helper's preview from <data_dir>/videos
 (2026-11-22); Steam keeps its streamed trailer. No network, no ffmpeg."""
-import dataclasses
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from cartshelf import pc
+from cartshelf import pc, record
 from cartshelf.library import LinkGame
 from cartshelf.systems import PC_SYSTEMS
 
@@ -55,7 +54,7 @@ class LinkVideoTests(unittest.TestCase):
     def test_own_programs_too(self):
         clip = self.put("custom1/Notepad.mp4")
         own = link("epic", "custom1:Notepad")
-        own.system = dataclasses.replace(SYS["epic"], id="custom1")
+        own.system = record.replace(SYS["epic"], id="custom1")
         with mock.patch("cartshelf.pc.custom.games", return_value={"custom1": [own]}):
             found = pc.sources()[-1]()
         self.assertEqual(found["custom1"][0].video, clip)

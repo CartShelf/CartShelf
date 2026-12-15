@@ -452,7 +452,7 @@ def draw_media(r, c, app, shelf, off) -> dict:
     return extras
 
 
-# Ports cartridges made by ../steamgrid/make_carts.py: a 600x900 shell with the cover window at
+# Ports cartridges made by the older port cart maker: a 600x900 shell with the cover window at
 # (62, 84, 476, 700). The video plays as a band across the window's middle (cover above and below).
 PORT_WINDOW = (62 / 600, 84 / 900, 476 / 600, 700 / 900)
 

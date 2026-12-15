@@ -232,6 +232,12 @@ class FetchTests(unittest.TestCase):
         p = mock.patch.object(ra_menus, "accounts_path", lambda app: self.data / "accounts.json")
         p.start()
         self.addCleanup(p.stop)
+        from cartshelf import ra_badges                       # the badge prefetch after the fetch: never the real site
+        for name, value in (("GET", lambda address: (404, b"")), ("PAUSE", 0), ("BG_PAUSE", 0)):
+            q = mock.patch.object(ra_badges, name, value)
+            q.start()
+            self.addCleanup(q.stop)
+        self.addCleanup(ra_badges.forget)
 
     def get(self, url, timeout=0):
         self.calls.append(ra_progress._where(url))
@@ -307,7 +313,7 @@ class HookTests(unittest.TestCase):
         with mock.patch.object(ra_menus, "after_game", side_effect=AssertionError):
             App._fetch_awards(app)
         source = (Path(__file__).resolve().parent.parent / "cartshelf" / "app.py").read_text(encoding="utf-8")
-        self.assertEqual(source.count("self._fetch_awards()"), 2)                      # after a game here, and on Android
+        self.assertEqual(source.count("self._fetch_awards()"), 3)   # after a game here, on Android, and a handed-over game's once still
 
 
 if __name__ == "__main__":

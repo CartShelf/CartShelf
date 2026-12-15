@@ -21,8 +21,11 @@ class LynxTests(unittest.TestCase):
             self.assertIn("lynx", [s.id for s in systems.for_build(build)], build)
         s = systems.BY_ID["lynx"]
         self.assertEqual(set(s.extensions), {".lnx", ".lyx", ".bll", ".o", ".zip", ".7z"})
-        self.assertEqual((s.media, s.folders), ("hucard", ("atarilynx",)))
-        self.assertEqual(STAND_IN["lynx"], "ports")
+        self.assertEqual((s.media, s.folders), ("lynx", ("atarilynx",)))     # its own card (owner's pick A, 2026-12-01)
+        self.assertNotIn("lynx", STAND_IN)                                   # and its own console icon
+        root = Path(__file__).resolve().parent.parent / "assets"
+        for f in ("carts/lynx.png", "consoles_drawn/lynx.png", "shells/lynx.json", "console_shells/lynx.json"):
+            self.assertTrue((root / f).is_file(), f)
         self.assertIn("lynx", badges.COLOURS)
         self.assertIn("lynx", demo_games.GAMES)
         self.assertEqual(systems.SYSTEMS[-1].id, "ports")

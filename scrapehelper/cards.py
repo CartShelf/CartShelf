@@ -4,7 +4,7 @@ Knulli's SHARE partition (the one Windows can read) holds roms/ and system/. Any
 letter with both counts; the user can also pick a folder by hand (a copy of a card works too).
 
 The other place (2026-11-22): this PC's own CartShelf (the PC build), data in
-%APPDATA%\\RetroShelf, ROMs in the folder its config.json names ("roms_dir"). Its shelves are  [RENAME-STEP2]
+%APPDATA%\\CartShelf, ROMs in the folder its config.json names ("roms_dir"). Its shelves are
 the handheld's systems (minus Ports) plus the PC emulator systems (PS2 ... Switch).
 """
 from __future__ import annotations
@@ -36,7 +36,8 @@ class Card:
         """CartShelf's data folder (labels/, cartphotos/, videos/, accounts.json)."""
         if self.data_dir is not None:
             return self.data_dir
-        return self.root / "system" / "retroshelf"  # RENAME-STEP2
+        from cartshelf.profiles import card_data
+        return card_data(self.root)          # system/cartshelf, or a card's system/retroshelf not moved yet
 
     def free_bytes(self) -> int:
         import shutil
@@ -68,7 +69,7 @@ def pc_data() -> Path:
         return Path(env)
     base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
     new = base / "CartShelf"                       # CartShelf PC's folder (it moves it there itself at its first start: pc/data_move.py)
-    return new if new.is_dir() or not (base / "RetroShelf").is_dir() else base / "RetroShelf"  # RENAME-STEP2: a CartShelf not started since
+    return new if new.is_dir() or not (base / "RetroShelf").is_dir() else base / "RetroShelf"  # OLD-NAME: a CartShelf not started since
 
 
 def pc_place() -> Card:

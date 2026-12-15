@@ -31,7 +31,8 @@ ASSET_SKIP: dict = {}
 
 # names that must never be in the zip (lower case, matched against every path part / file name)
 FORBIDDEN_NAMES = {"accounts.json", "state.json", "theme.json", "config.json", "desk.json",
-                   ".sgdb_key", "library.json", "perf.log", "retroshelf.log", "boot.log",  # RENAME-STEP2
+                   ".sgdb_key", "library.json", "perf.log", "cartshelf.log", "boot.log",
+                   "retroshelf.log",                 # OLD-NAME: the log before the rename (an old data copy)
                    "console.log", "error.log", "batocera.conf", "knulli.conf", "diagnostics.txt",
                    "gamelist.xml", "altart.json"}
 FORBIDDEN_DIRS = {"dev_data", "dev_roms", "labels", "cartphotos", "boxart", "altart", "videos",

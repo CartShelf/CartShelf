@@ -1,6 +1,6 @@
 """Custom launch settings: a port's own launch options, changed in START > This game (owner, 2026-12-06: "can this be in the
 cartshelf 'this game' settings? ... maybe under a sub section called custom launch settings?"; contract:
-side-session-notes launch-settings-spec-2026-12-06.md).
+its spec, 2026-12-06).
 
 Two files in `<ports folder>/.cartshelf/` (the SP: /userdata/roms/ports/.cartshelf/), `<stem>` = the launcher's name without
 .sh (Game.sh -> Game):

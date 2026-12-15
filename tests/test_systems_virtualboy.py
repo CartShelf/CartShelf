@@ -20,8 +20,11 @@ class VirtualBoyTests(unittest.TestCase):
             self.assertIn("virtualboy", [s.id for s in systems.for_build(build)], build)
         s = systems.BY_ID["virtualboy"]
         self.assertEqual(set(s.extensions), {".vb", ".vboy", ".zip", ".7z"})
-        self.assertEqual(s.media, "gb")
-        self.assertEqual(STAND_IN["virtualboy"], "ports")
+        self.assertEqual(s.media, "vb")                                    # its own cart (owner's pick A, 2026-12-01)
+        self.assertNotIn("virtualboy", STAND_IN)                             # and its own console icon
+        root = Path(__file__).resolve().parent.parent / "assets"
+        for f in ("carts/vb.png", "consoles_drawn/virtualboy.png", "shells/vb.json", "console_shells/virtualboy.json"):
+            self.assertTrue((root / f).is_file(), f)
         self.assertIn("virtualboy", badges.COLOURS)
         self.assertIn("virtualboy", demo_games.GAMES)
         self.assertEqual(systems.SYSTEMS[-1].id, "ports")

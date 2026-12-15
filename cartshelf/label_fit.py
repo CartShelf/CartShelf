@@ -561,7 +561,7 @@ class Cover(tuple):
     art (never cut tighter)."""
 
 
-# Ports cartridges made by ../steamgrid/make_carts.py: a 600x900 shell with the cover in the window (62, 84, 476, 700)
+# Ports cartridges made by the older port cart maker: a 600x900 shell with the cover in the window (62, 84, 476, 700)
 PORT_COVER = Cover((62 / 600, 84 / 900, 476 / 600, 700 / 900))
 
 

@@ -107,7 +107,7 @@ class WhoIsSecondTests(unittest.TestCase):
 
     def test_main_asks_only_on_the_pc_and_after_holding(self):
         src = (ROOT / "main.py").read_text(encoding="utf-8")
-        pc = src[src.index('== "pc":'):src.index("else:\n        start()")]
+        pc = src[src.index('== "pc":'):src.index("else:\n        _fault_log(")]
         self.assertLess(pc.index("running.hold()"), pc.index("running.second()"))
         self.assertLess(pc.index("single.on_second_start()"), pc.index("crash_log.run("))
         self.assertIn("return 0", pc[pc.index("single.on_second_start()"):pc.index("crash_log.run(")])

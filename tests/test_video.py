@@ -311,9 +311,9 @@ class WindowsDemoTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "ffmpeg.exe"
             exe.write_bytes(b"")
-            with mock.patch.object(video.shutil, "which", return_value=None),                     mock.patch.dict(os.environ, {"CARTSHELF_FFMPEG": str(exe)}):
+            with mock.patch("shutil.which", return_value=None),                     mock.patch.dict(os.environ, {"CARTSHELF_FFMPEG": str(exe)}):
                 self.assertEqual(video.ffmpeg(), str(exe))
-            with mock.patch.object(video.shutil, "which", return_value=None),                     mock.patch.dict(os.environ, {}, clear=False),                     mock.patch.object(video.sys, "argv", [str(Path(tmp) / "RetroShelf.exe")]):  # RENAME-STEP2
+            with mock.patch("shutil.which", return_value=None),                     mock.patch.dict(os.environ, {}, clear=False),                     mock.patch.object(video.sys, "argv", [str(Path(tmp) / "RetroShelf.exe")]):  # RENAME-STEP2
                 os.environ.pop("CARTSHELF_FFMPEG", None)
                 self.assertEqual(video.ffmpeg(), str(exe))
 
@@ -328,7 +328,7 @@ class OwnFfmpegTests(unittest.TestCase):
             own.parent.mkdir()
             if there:
                 own.write_bytes(b"")
-            with mock.patch.object(video.shutil, "which", return_value="path's"), mock.patch.dict(os.environ, {"CARTSHELF_FFMPEG": str(own)}), \
+            with mock.patch("shutil.which", return_value="path's"), mock.patch.dict(os.environ, {"CARTSHELF_FFMPEG": str(own)}), \
                     mock.patch.object(video.sys, "frozen", frozen, create=True):
                 if not env:
                     del os.environ["CARTSHELF_FFMPEG"]

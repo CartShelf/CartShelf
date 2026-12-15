@@ -49,7 +49,7 @@ REPEAT_RATE = 0.07
 
 
 # A PC with no button map (owner, 2026-11-22: "keyboard controls for the PC demo and optional
-# controller if my friend wants"): plugged-in pads work at once through SDL's standard gamepad
+# controller "): plugged-in pads work at once through SDL's standard gamepad
 # mapping (pygame._sdl2.controller: buttons by position, Xbox-style names). If that module is
 # missing, raw joystick numbers of a typical Xbox-style pad are used instead (XBOX_JOY).
 XBOX_JOY = {"b0": "a", "b1": "b", "b2": "x", "b3": "y", "b4": "l", "b5": "r", "b6": "select",

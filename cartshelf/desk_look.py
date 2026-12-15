@@ -123,7 +123,7 @@ LIGHT_EDGE = 0.8            # an own sticker whose rim is at least this share ne
 
 
 def own_edge(pic: pygame.Surface) -> bool:
-    """Whether an own sticker's picture already has its own light die-cut edge, so it gets no second border (owner, 2026-12-05: Gumbo's
+    """Whether an own sticker's picture already has its own light die-cut edge, so it gets no second border (owner, 2026-12-05: Pebble's
     white outline got an extra one). Its rim (each shown pixel next to a see-through one or the picture's side) is at least LIGHT_EDGE
     near-white: every channel 200 or more. Mask work only: no pixel loop."""
     shows = pygame.mask.from_surface(pic)
@@ -442,7 +442,7 @@ def draw_editor(c, state, desk: pygame.Surface | None = None) -> None:
             line = f"Moving: {name}" if held else name
         elif sel is not None and sel < len(placements):
             name = title(placements[sel].sticker)
-            own = own_stickers.is_own(placements[sel].sticker)    # (an own sticker's name keeps its capitals: "Moving Gumbo")
+            own = own_stickers.is_own(placements[sel].sticker)    # (an own sticker's name keeps its capitals: "Moving Pebble")
             line = (f"Moving {name}" if own else f"Moving the {name.lower()}") if held else f"{name} selected"
         else:
             line = "Decorate your desk"

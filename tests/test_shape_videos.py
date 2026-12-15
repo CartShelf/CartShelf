@@ -95,7 +95,7 @@ class ShapeVideoTests(unittest.TestCase):
                     box = pygame.Rect(min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
                     self.assertTrue(area.contains(box), f"{media}: video {box} outside the label area {area}")
                 kinds.add(kind)
-        self.assertEqual(kinds, {"cart", "box", "disc"})
+        self.assertEqual(kinds, {"cart", "disc"})       # the Deck is a cart since owner 2026-12-11 (only a plain icon is a "box")
 
     def test_a_disc_keeps_its_hub_and_rim(self):
         for media in [m for m, _ in shapes.choices() if anim.kind_of(m) == "disc"]:

@@ -13,7 +13,7 @@ import public_art  # noqa: E402
 
 
 def cfg(**kw):
-    return types.SimpleNamespace(**{"console_art": "retroshelf", "cart_art": "retroshelf", **kw})  # RENAME-STEP2
+    return types.SimpleNamespace(**{"console_art": "cartshelf", "cart_art": "cartshelf", **kw})
 
 
 class PublicArtTests(unittest.TestCase):
@@ -42,6 +42,16 @@ class PublicArtTests(unittest.TestCase):
         render, _ = public_art._studio()
         spec = {"wording": [{"text": "GAME BOY"}, {"text": "RetroShelf"}]}
         self.assertEqual([w["text"] for w in render.wording_lines(spec, "on")], ["RetroShelf"])
+
+    def test_the_value_from_before_the_rename_is_refused(self):
+        """The app reads only "cartshelf" as its own carts (an old "retroshelf" set in memory = photos with real logos on)."""
+        got = self.problems(cart_art="retroshelf", console_art="retroshelf")  # OLD-NAME: the value before the rename
+        self.assertTrue(any("cart_art" in p for p in got) and any("console_art" in p for p in got), got)
+        for tool in ("record_gifs.py", "record_demo.py", "demo_main.py", "demo_library.py"):     # they set today's value
+            if not (ROOT / "tools" / tool).is_file():
+                continue                                    # a private tool, not in this repository
+            text = (ROOT / "tools" / tool).read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"_art\W+=?\s*[\"']retroshelf[\"']|_art[\"']:\s*[\"']retroshelf[\"']", tool)  # OLD-NAME
 
     def test_a_stale_cart_is_refused(self):
         old = self.tmp / "old-carts"

@@ -1,0 +1,405 @@
+"""Rest mode (rest.py, 2026-12-10): a still handheld screen nobody touches wakes REST_FPS times a second, the cart stops bobbing,
+video snaps stop, the prefetch stops, the safety probe looks less often; a press ends it at once. The still-screen wait sleeps
+between looks instead of pygame.event.wait's 1 ms polling."""
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import pygame  # noqa: E402
+
+from cartshelf import redraw, rest  # noqa: E402
+
+
+class RestMode(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = Path(self.tmp.name)
+        (d / "roms" / "gba").mkdir(parents=True)
+        for i in range(5):
+            (d / "roms" / "gba" / f"Game {i}.gba").write_bytes(b"x")
+        from cartshelf.app import App
+        from cartshelf.config import load_config
+        self.cfg = load_config(str(d / "roms"), str(d / "data"), dry_run=True, windowed=True)
+        self.app = App(self.cfg, headless=True)
+        self.app.cfg.animations = True
+        self.events = []
+        self.app._wait = lambda: self.events
+
+    def tearDown(self):
+        self.app.renderer.art.stop(5)
+        pygame.quit()
+        self.tmp.cleanup()
+
+    def frames(self, n=6):
+        for _ in range(n):
+            self.app.step()
+
+    def open_shelf(self):
+        app = self.app
+        app.enter_shelf(next(i for i, s in enumerate(app.shelves) if s.games))
+        app.fx.items.clear() if hasattr(app.fx, "items") else None
+        self.frames(30)
+
+    def test_handheld_only(self):
+        self.assertTrue(rest.applies(self.app))
+        self.app.build = "pc"
+        self.assertFalse(rest.applies(self.app))
+        self.app.last_press = time.monotonic() - 1000
+        self.assertFalse(rest.resting(self.app))
+
+    def test_rests_after_rest_s_and_a_press_wakes(self):
+        app = self.app
+        self.open_shelf()
+        if app.fx.active(app.t) or app.animating:
+            self.skipTest("an effect still runs")
+        app.shelf_label = None                               # (the shelf name's fade: 30 frames a second)
+        self.assertFalse(app.at_rest)
+        self.assertTrue(app.idle_motion)                     # the bob runs: 15 frames a second
+        self.assertEqual(app._frame_rate()[0], app.BOB_FPS)
+        app.last_press = time.monotonic() - rest.REST_S - 1
+        self.frames(3)
+        self.assertTrue(app.at_rest)
+        self.assertFalse(app.idle_motion)                    # the cart settles
+        self.assertEqual(rest.bob_t(app), 0.0)
+        self.assertEqual(app._frame_rate()[0], rest.REST_FPS)
+        # a press: awake on that same frame
+        self.events = [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT, mod=0, unicode="", scancode=0)]
+        app.step()
+        self.events = []
+        self.assertFalse(app.at_rest)
+        self.assertLess(rest.idle_s(app), 1.0)
+
+    def test_stick_drift_does_not_wake(self):
+        app = self.app
+        app.last_press = time.monotonic() - rest.REST_S - 1
+        self.events = [pygame.event.Event(pygame.JOYAXISMOTION, joy=0, instance_id=0, axis=0, value=0.01)]
+        self.frames(2)
+        self.assertTrue(app.at_rest)
+
+    def test_fading_or_moving_keeps_its_rate(self):
+        app = self.app
+        app.last_press = time.monotonic() - rest.REST_S - 1
+        self.frames(2)
+        app.notify("hello", 3)                               # a toast animates: full rate
+        self.assertGreater(app._frame_rate()[0], rest.REST_FPS)
+
+    def test_prefetch_stops_after_prefetch_s(self):
+        app = self.app
+        self.open_shelf()
+        with mock.patch.object(app.renderer, "prefetch") as pre:
+            app.last_press = time.monotonic() - rest.PREFETCH_S - 1
+            self.frames(3)
+            pre.assert_not_called()
+            app.last_press = time.monotonic()
+            self.frames(3)
+            self.assertTrue(pre.called)
+
+    def test_no_video_while_resting(self):
+        app = self.app
+        self.open_shelf()
+        app.at_rest = True
+        self.assertIsNone(app._video_wanted(time.monotonic() + 100))
+
+    def test_resting_reads_the_whole_state_only_every_read_s(self):
+        """SP 2 r3: every resting wake cost 43 ms at 480 MHz, most of it redraw's whole state read. Now only the cheap extras
+        each wake, the whole read every rest.READ_S; a change still draws within READ_S. _foreign_at / _battery never draw."""
+        app = self.app
+        app.last_press = time.monotonic() - rest.REST_S - 1
+        app.cfg.animations = False                               # (a still screen in a few frames)
+        self.frames(40)                                          # past the start-up frames: at rest, settled
+        app.redraw.forced = None
+        self.frames(4)
+        self.assertTrue(app.at_rest)
+        reads = []
+        real = redraw.values
+        with mock.patch.object(redraw, "values", lambda a: reads.append(1) or real(a)), \
+                mock.patch.object(redraw, "PROBE_MIN", 100.0), mock.patch.object(rest, "PROBE_MAX", 100.0):
+            app.redraw.next_probe = time.monotonic() + 100
+            app.redraw.read_due = time.monotonic() + 100
+            self.frames(5)
+            self.assertEqual(reads, [])                          # not read whole: nothing drawn
+            self.assertEqual(app._redraw_why, "skip")
+            app._foreign_at += 5.0                               # rest.py's clock moves: no redraw
+            app.renderer._battery = (time.monotonic(), app.renderer._battery[1])
+            app.redraw.read_due = 0.0
+            self.frames(1)
+            self.assertEqual(reads, [1])
+            self.assertEqual(app._redraw_why, "skip")
+            app.toast_like_change = 1                            # a real change: drawn at the next whole read
+            app.redraw.read_due = 0.0
+            self.frames(1)
+            self.assertTrue(app._redraw_why.startswith("state:"), app._redraw_why)
+
+    def test_gap_and_probe_while_resting(self):
+        app = self.app
+        r = redraw.Redraw()
+        r.forced = None
+        r.last = (100.0, 1000.0)
+        app.at_rest = True
+        self.assertNotEqual(r.plan(app, [], False, now=100.6, wall=1000.6), "gap")   # 0.6 s apart: normal at rest
+        r.last = (100.0, 1000.0)
+        app.at_rest = False
+        self.assertEqual(r.plan(app, [], False, now=100.6, wall=1000.6), "gap")
+        r.probe_wait = rest.PROBE_MAX * 0.8
+        app.at_rest = True
+        r.drawn_frame(app, "probe", False, 0, now=200.0)
+        self.assertEqual(r.probe_wait, rest.PROBE_MAX)
+        app.at_rest = False
+        r.probe_wait = 4.0
+        r.drawn_frame(app, "probe", False, 0, now=200.0)
+        self.assertEqual(r.probe_wait, redraw.PROBE_MAX)
+
+
+class Wait(unittest.TestCase):
+    def setUp(self):
+        pygame.display.init()
+
+    def tearDown(self):
+        pygame.quit()
+
+    def test_returns_on_a_queued_event(self):
+        pygame.event.clear()
+        pygame.event.post(pygame.event.Event(pygame.USEREVENT))
+        t0 = time.monotonic()
+        rest.wait_for_event(2.0)
+        self.assertLess(time.monotonic() - t0, 0.5)
+        self.assertTrue(pygame.event.get())          # left queued for the caller
+
+    def test_sleeps_between_looks(self):
+        pygame.event.clear()
+        looks = []
+        real = pygame.event.peek
+        with mock.patch.object(pygame.event, "peek", lambda *a, **k: looks.append(1) or real(*a, **k)):
+            rest.wait_for_event(0.2, poll=0.02)
+        self.assertLess(len(looks), 20)              # pygame.event.wait would look ~200 times
+
+    def test_wake_ends_the_wait_and_is_dropped(self):
+        pygame.event.clear()
+        rest.wake()
+        t0 = time.monotonic()
+        rest.wait_for_event(2.0)
+        self.assertLess(time.monotonic() - t0, 0.5)
+        self.assertEqual(rest.drop_wakes(pygame.event.get()), [])
+
+
+class Foreign(unittest.TestCase):
+    """A game CartShelf didn't start (an SSH test run): found in a fake /proc; CartShelf's own children and ancestors are not."""
+
+    def make(self, procs):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        for pid, ppid, argv in procs:
+            d = root / str(pid)
+            d.mkdir()
+            (d / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
+            (d / "stat").write_text(f"{pid} (x y) S {ppid} 1 1 0")
+        return str(root)
+
+    def test_a_port_started_by_ssh(self):
+        proc = self.make([(1, 0, ["init"]), (50, 1, ["bash", "/userdata/roms/ports/CartShelf.sh"]),
+                          (100, 50, ["python3", "main.py"]),
+                          (101, 100, ["ffmpeg", "-i", "/userdata/roms/ports/videos/Game.mp4"]),
+                          (200, 1, ["dropbear"]), (201, 200, ["bash", "/userdata/roms/ports/Game.sh"])])
+        self.assertIn("Game.sh", rest.foreign_game(proc, me=100))
+
+    def test_only_ours(self):
+        proc = self.make([(1, 0, ["init"]), (50, 1, ["bash", "/userdata/roms/ports/CartShelf.sh"]),
+                          (100, 50, ["python3", "main.py"]),
+                          (101, 100, ["ffmpeg", "-i", "/userdata/roms/ports/videos/Game.mp4"])])
+        self.assertIsNone(rest.foreign_game(proc, me=100))
+
+    def test_is_game(self):
+        """SP 1 2026-12-10: a test's key helper named a game path as an argument and counted as a game."""
+        yes = (["bash", "/userdata/roms/ports/Game.sh"], ["/userdata/roms/ports/Game/game.aarch64", "-x"],
+               ["python3.12", "/usr/bin/emulatorlauncher", "-system", "gba", "-rom", "/userdata/roms/gba/A.gba"],
+               ["/usr/bin/emulatorlauncher", "-rom", "/userdata/roms/gba/A.gba"])
+        no = (["python3", "-I", "-S", "/userdata/system/cartshelf-operator/seq.py", "/userdata/roms/ports/Game.sh"],
+              ["ffmpeg", "-stream_loop", "-1", "-i", "/userdata/roms/ports/videos/Game.mp4"],
+              ["cp", "/userdata/roms/gba/A.gba", "/tmp/"], [""], [])
+        for args in yes:
+            self.assertTrue(rest.is_game(args), args)
+        for args in no:
+            self.assertFalse(rest.is_game(args), args)
+
+    def test_seen_reads_only_new_processes(self):
+        """r5 (SP 3 perf.log 2026-12-10: the whole walk was 58-79 ms): a process found not to be a game isn't read again; one
+        started since is; a gone one is dropped."""
+        proc = self.make([(1, 0, ["init"]), (50, 1, ["bash", "/userdata/roms/ports/CartShelf.sh"]),
+                          (100, 50, ["python3", "main.py"]),
+                          (101, 100, ["ffmpeg", "-i", "/userdata/roms/ports/videos/Game.mp4"]), (200, 1, ["dropbear"])])
+        seen: dict = {}
+        self.assertIsNone(rest.foreign_game(proc, me=100, seen=seen))
+        self.assertEqual(set(seen), {"1", "101", "200"})          # (the video snap's ffmpeg only names a game path: no game)
+        root = Path(proc)
+        (root / "200" / "cmdline").write_bytes(b"bash\0/userdata/roms/ports/Game.sh\0")   # (the same pid: a full look finds it)
+        self.assertIsNone(rest.foreign_game(proc, me=100, seen=seen))
+        d = root / "201"
+        d.mkdir()
+        (d / "cmdline").write_bytes(b"bash\0/userdata/roms/ports/Game.sh\0")
+        (d / "stat").write_text("201 (x y) S 200 1 1 0")
+        self.assertIn("Game.sh", rest.foreign_game(proc, me=100, seen=seen))
+        import shutil
+        shutil.rmtree(root / "1")
+        rest.foreign_game(proc, me=100, seen=seen)
+        self.assertNotIn("1", seen)
+        self.assertIn("Game.sh", rest.foreign_game(proc, me=100, seen={}))
+
+    def test_it_rests_and_the_video_stops(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        (d / "roms" / "gba").mkdir(parents=True)
+        (d / "roms" / "gba" / "A.gba").write_bytes(b"x")
+        from cartshelf.app import App
+        from cartshelf.config import load_config
+        app = App(load_config(str(d / "roms"), str(d / "data"), dry_run=True, windowed=True), headless=True)
+        self.addCleanup(pygame.quit)
+        self.addCleanup(app.renderer.art.stop, 5)
+        app._headless = False
+        stopped = []
+        app.stop_video = lambda: stopped.append(1)
+        with mock.patch("cartshelf.app.on_device", return_value=True), \
+                mock.patch.object(rest, "foreign_game", return_value="bash /userdata/roms/ports/Game.sh"):
+            app.update(0.016, time.monotonic())
+        self.assertTrue(app.at_rest)
+        self.assertTrue(stopped)
+        with mock.patch("cartshelf.app.on_device", return_value=True), \
+                mock.patch.object(rest, "foreign_game", return_value=None):
+            app._foreign_at = 0.0
+            app.update(0.016, time.monotonic())
+        self.assertFalse(app.at_rest)
+
+
+class VideoStopAll(unittest.TestCase):
+    """Games first (SP 2, 2026-12-10): no preview ffmpeg beside a game, one still starting too; leftovers swept."""
+
+    def tearDown(self):
+        from cartshelf import video
+        video.reopen()
+        video._LIVE.clear()
+
+    def test_a_player_still_starting_never_runs(self):
+        from cartshelf import video
+        started = []
+        with mock.patch.object(video.subprocess, "Popen", side_effect=lambda *a, **k: started.append(1) or mock.MagicMock()), \
+                mock.patch.object(video.threading, "Thread") as th:
+            p = video.Player("k", "x.mp4", 0.0, cmd=["ffmpeg"])
+            self.assertIn(p, video._LIVE)
+            video.stop_all()                                  # the launch: before ffmpeg exists
+            run = th.call_args.kwargs["target"]
+            with mock.patch.object(video, "_reap") as reap:
+                run()                                         # Popen returns now: killed at once
+                reap.assert_called_once()
+        self.assertIsNone(p.proc)
+        self.assertNotIn(p, video._LIVE)
+        with mock.patch.object(video.threading, "Thread") as th2:
+            q = video.Player("k", "x.mp4", 0.0, cmd=["ffmpeg"])   # during the game: none starts
+            th2.assert_not_called()
+        self.assertFalse(q.playing)
+        video.reopen()
+        with mock.patch.object(video.threading, "Thread") as th3:
+            video.Player("k", "x.mp4", 0.0, cmd=["ffmpeg"])
+            th3.assert_called_once()
+
+    def test_a_running_one_is_killed(self):
+        from cartshelf import video
+        with mock.patch.object(video.threading, "Thread"):
+            p = video.Player("k", "x.mp4", 0.0, cmd=["ffmpeg"])
+        proc = mock.MagicMock()
+        p.proc = proc
+        with mock.patch.object(video, "sweep", return_value=0), mock.patch.object(video.threading, "Thread"):
+            self.assertEqual(video.stop_all(), 1)
+        proc.kill.assert_called()
+
+    def test_sweep_kills_only_our_leftovers(self):
+        from cartshelf import video
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        ours = ["/usr/bin/ffmpeg", "-re", "-stream_loop", "-1", "-i", "a.mp4", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
+        for pid, ppid, argv in ((1, 0, ["init"]), (100, 1, ["python3", "main.py"]), (101, 100, ours), (102, 1, ours),
+                                (103, 55, ours), (104, 100, ["/usr/bin/ffmpeg", "-i", "x", "y.png"])):
+            d = root / str(pid)
+            d.mkdir()
+            (d / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
+            (d / "stat").write_text(f"{pid} (x) S {ppid} 1 1")
+        killed = []
+        self.assertEqual(video.sweep(str(root), me=100, kill=lambda pid, sig: killed.append(pid)), 2)
+        self.assertEqual(sorted(killed), [101, 102])      # not another program's ffmpeg, not a different command
+
+
+
+class WakeIsAFlag(unittest.TestCase):
+    """SP 2 2026-12-11: wake() from the level-card thread must not call pygame (it posted an event and CartShelf segfaulted)."""
+
+    def test_wake_ends_the_wait_without_pygame_events(self):
+        import threading as _th
+        import pygame as _pg
+        from cartshelf import rest as _rest
+        _pg.display.init()
+        try:
+            _pg.event.clear()
+            t = _th.Thread(target=_rest.wake)
+            t.start(); t.join()
+            self.assertEqual(_pg.event.get(), [])
+            start = __import__("time").monotonic()
+            _rest.wait_for_event(2.0, 0.01)
+            self.assertLess(__import__("time").monotonic() - start, 0.5)
+            self.assertFalse(_rest._WOKEN.is_set())
+        finally:
+            _pg.display.quit()
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class R5(RestMode):
+    """r5 (SP 1/2/3 captures 2026-12-10): the SSH / SD status's new dict every second drew nothing; the sound device is let go
+    while resting and back for the press that ends it."""
+
+    def test_a_new_status_dict_with_the_same_values_is_no_change(self):
+        from cartshelf import redraw
+
+        class Remote:
+            latest = {"ssh": 0, "busy": False, "why": ""}
+        self.app.remote = Remote()
+        before = redraw.extras(self.app)
+        Remote.latest = {"ssh": 0, "busy": False, "why": ""}
+        self.assertEqual(before, redraw.extras(self.app))
+        Remote.latest = {"ssh": 1, "busy": False, "why": ""}
+        self.assertNotEqual(before, redraw.extras(self.app))
+
+    def test_sound_device_let_go_at_rest(self):
+        app = self.app
+        calls = []
+        app.sounds.ok = True
+        app.sounds.suspend = lambda: (calls.append("suspend"), setattr(app.sounds, "ok", False))
+        app.sounds.resume = lambda: (calls.append("resume"), setattr(app.sounds, "ok", True))
+        with mock.patch.object(rest, "applies", return_value=True):
+            app._rest_sound(True)
+            app._rest_sound(True)
+            self.assertEqual(calls, ["suspend"])
+            self.events = [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT, mod=0, unicode="", scancode=0)]
+            app.at_rest = True
+            app.step()
+            self.events = []
+        self.assertEqual(calls, ["suspend", "resume"])
+        self.assertFalse(app._sound_rested)
+
+    def test_not_on_the_pc(self):
+        app = self.app
+        app.sounds.ok = True
+        calls = []
+        app.sounds.suspend = lambda: calls.append("suspend")
+        with mock.patch.object(rest, "applies", return_value=False):
+            app._rest_sound(True)
+        self.assertEqual(calls, [])

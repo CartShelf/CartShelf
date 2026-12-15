@@ -4,7 +4,7 @@
   5. folders people use (Emulators, Emulation, Games ... on each drive; Desktop, Documents, Downloads), two levels deep.
 Nothing found is ever started to see what it is: names only (emulator_list.py). Links, network places and folders that are only in the cloud are left
 alone; a time and a number of folders are its limit, each folder people use has its share of it. A game's start never waits for it: what is known so
-far counts, the rest comes while the search goes on (its own thread). Off unless RetroShelf.exe switched it on (tools/pc_main.py), so no test reads this PC.  [RENAME-STEP2]
+far counts, the rest comes while the search goes on (its own thread). Off unless CartShelf.exe switched it on (tools/pc_main.py), so no test reads this PC.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from . import emulator_list
 
 log = logging.getLogger(__name__)
 
-ENV = "CARTSHELF_FIND_EMULATORS"     # "1" = may look (RetroShelf.exe only)  # RENAME-STEP2
+ENV = "CARTSHELF_FIND_EMULATORS"     # "1" = may look (CartShelf.exe only)
 MOST_DIRS, MOST_S = 3000, 10.0        # folders people use; seconds for all of it
 USUAL = ("Emulators", "Emulator", "Emulation", "Emus", "Games", r"Games\Emulators", r"Games\Emulation", r"Emulation\tools\launchers")
 HOME = ("Desktop", "Documents", "Downloads", r"Documents\Emulators", r"Documents\Emulation", "Emulators", "Emulation")

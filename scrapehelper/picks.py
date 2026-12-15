@@ -25,7 +25,8 @@ from cartshelf import scraper
 from cartshelf.library import rom_stem
 
 LEDGER = "scrapehelper_picks.json"
-HANDHELD_DATA = "/userdata/system/retroshelf"          # where a card's data folder is, seen from the handheld  # RENAME-STEP2
+HANDHELD_DATA = "/userdata/system/cartshelf"           # where a card's data folder is, seen from the handheld
+HANDHELD_OLD = "/userdata/system/retroshelf"           # OLD-NAME: a card not moved yet, and paths saved before the move
 
 
 def _load(path: Path) -> dict:
@@ -59,7 +60,12 @@ def device_path(card, path: Path) -> str:
     if getattr(card, "kind", "card") == "pc":
         return str(Path(path))
     rel = Path(os.path.relpath(path, card.data)).as_posix()
-    return f"{HANDHELD_DATA}/{rel}"
+    return f"{handheld_data(card)}/{rel}"
+
+
+def handheld_data(card) -> str:
+    """The card's data folder as the handheld names it: the old one while the card still uses it (not moved yet)."""
+    return HANDHELD_OLD if Path(card.data).name == "retroshelf" else HANDHELD_DATA  # OLD-NAME
 
 
 def cartshelf_running(card, ask=None) -> bool:

@@ -8,8 +8,8 @@ For players the zip (tools/make_port.py) is simpler; this is for trying your own
 
 The argument is the card Knulli uses as /userdata (the games card, since the
 OS card's knulli-boot.conf says sharedevice=ANYEXTERNAL). It copies:
-  system/retroshelf/app/      the app and its assets (CartShelf's own drawn carts and consoles), README, CREDITS, LICENSE  [RENAME-STEP2]
-  system/retroshelf/theme.json and boxart/   only if you have them in dev_data (your own look and box art;  [RENAME-STEP2]
+  system/cartshelf/app/       the app and its assets (CartShelf's own drawn carts and consoles), README, CREDITS, LICENSE
+  system/cartshelf/theme.json and boxart/   only if you have them in dev_data (your own look and box art;
                               the theme only the first time, or with --theme)
   roms/ports/CartShelf.sh     the launcher, shown under Ports
   roms/ports/CartShelf Diagnostics.sh    checks the device, writes system/<settings folder>/diagnostics.txt
@@ -31,8 +31,10 @@ if len(args) != 1:
 card = Path(args[0])                        # the card's /userdata, e.g. D:/
 if not (card / "system").is_dir() or not (card / "roms").is_dir():
     sys.exit(f"{card} doesn't look like Knulli's games card (no system/ and roms/ folders)")
-app = card / "system" / "retroshelf" / "app"  # RENAME-STEP2
-data = card / "system" / "retroshelf"  # RENAME-STEP2
+# a CartShelf-named app's folder (since the rename); on a card from before it, the launcher and custom.sh copy the old
+# system/retroshelf settings in once at the next start (83f185a) and keep the old folder
+app = card / "system" / "cartshelf" / "app"
+data = card / "system" / "cartshelf"
 ports = card / "roms" / "ports"
 
 skip_dirs = {"__pycache__", "demo_labels", "backup-own-carts-2026-11-19"}

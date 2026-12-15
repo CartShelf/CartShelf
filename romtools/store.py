@@ -1,7 +1,7 @@
 """Where ROM Tools keeps its own things on THIS PC (never in a library, never on a card).
 
-  %APPDATA%\\RetroShelfROMTools\\settings.json   last folders, DAT folder, window look  [RENAME-STEP2]
-  %LOCALAPPDATA%\\RetroShelfROMTools\\cache\\     scan.json (what each file is, by path + size +  [RENAME-STEP2]
+  %APPDATA%\\CartShelfROMTools\\settings.json   last folders, DAT folder, window look
+  %LOCALAPPDATA%\\CartShelfROMTools\\cache\\     scan.json (what each file is, by path + size +
                                                  date, so a rescan reads only new or changed files),
                                                  hashes.json, reports
 ROMTOOLS_HOME moves both (tests use it).
@@ -23,9 +23,9 @@ def home() -> Path:
     from cartshelf.pc import data_move
     base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
     if not _MOVED:
-        _MOVED.append(data_move.move_once(base / "RetroShelfROMTools", base / "CartShelfROMTools"))   # (the rename, once)  # RENAME-STEP2
+        _MOVED.append(data_move.move_once(base / "RetroShelfROMTools", base / "CartShelfROMTools"))   # (the rename, once)  # OLD-NAME
     new = base / "CartShelfROMTools"
-    return new if new.exists() or not (base / "RetroShelfROMTools").is_dir() else base / "RetroShelfROMTools"  # RENAME-STEP2: not moved (yet)
+    return new if new.exists() or not (base / "RetroShelfROMTools").is_dir() else base / "RetroShelfROMTools"  # OLD-NAME: not moved (yet)
 
 
 def cache_dir() -> Path:

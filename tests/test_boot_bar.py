@@ -26,6 +26,18 @@ class BootBarTests(unittest.TestCase):
         pygame.quit()
         self.tmp.cleanup()
 
+    def stop_threads(self, a):
+        """The app's own threads (perf's watchdog, levels, remote-status), stopped and joined: left running, perf-watchdog spun a later
+        test's patched time.sleep (test_busy_rule, full suite 2026-12-03), as 025470d found for test_pc_controls."""
+        for w in (getattr(a, "remote", None), getattr(a, "levels", None), getattr(getattr(a, "perf", None), "watchdog", None)):
+            if w is not None:
+                w.stop()
+                if getattr(w, "thread", None) is not None:
+                    w.thread.join(5)
+        art = getattr(getattr(a, "renderer", None), "art", None)        # (its art-prep thread too)
+        if art is not None:
+            art.stop(10.0)
+
     def test_each_step_redraws_the_bar_and_it_ends_full(self):
         from cartshelf import app as app_mod, boot_look
         seen = []
@@ -34,6 +46,7 @@ class BootBarTests(unittest.TestCase):
                                                                               real(c, f, label, y, **k))), \
                 mock.patch.object(app_mod, "on_device", return_value=False):
             a = app_mod.App(self.cfg, headless=False)
+        self.addCleanup(self.stop_threads, a)
         self.assertEqual([lab for _, lab in seen],
                          ["Starting", "Controllers", "Sounds and theme", "Your games", "Pictures", "Ready"])
         fractions = [f for f, _ in seen]
@@ -45,7 +58,8 @@ class BootBarTests(unittest.TestCase):
     def test_headless_never_draws_it(self):
         from cartshelf import app as app_mod, boot_look
         with mock.patch.object(boot_look, "draw", side_effect=AssertionError("drawn")):
-            app_mod.App(self.cfg, headless=True)
+            a = app_mod.App(self.cfg, headless=True)
+        self.addCleanup(self.stop_threads, a)
 
 
 if __name__ == "__main__":

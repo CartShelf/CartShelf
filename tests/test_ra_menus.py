@@ -61,6 +61,14 @@ class Base(unittest.TestCase):
         self.dir = Path(self.tmp.name)
         ra.activate(None)
         ra_menus._controllers.clear()
+        from cartshelf import ra_badges
+        ra_badges.forget()
+        self.badge_asks = []                  # the badge prefetch after a job (ra_menus.prefetch): never the real media site
+        self._badge_get, self._badge_pauses = ra_badges.GET, (ra_badges.PAUSE, ra_badges.BG_PAUSE)
+        ra_badges.GET = lambda address: self.badge_asks.append(address) or (404, b"")
+        ra_badges.PAUSE = ra_badges.BG_PAUSE = 0
+        self._prefetch = ra_menus.prefetch    # off here: these test the page's own download (Prefetch, test_ra_badges, turns it on)
+        ra_menus.prefetch = lambda app, job=None: 0
         rom = self.dir / "roms" / "A.nes"
         rom.parent.mkdir(parents=True)
         rom.write_bytes(b"\x01" * 4096)
@@ -78,6 +86,10 @@ class Base(unittest.TestCase):
             c.wait(5)
         ra.activate(None)
         ra_menus._controllers.clear()
+        from cartshelf import ra_badges
+        ra_badges.forget()
+        ra_badges.GET, (ra_badges.PAUSE, ra_badges.BG_PAUSE) = self._badge_get, self._badge_pauses
+        ra_menus.prefetch = self._prefetch
         self.tmp.cleanup()
 
     def app(self, profile="desktop-dev"):
@@ -402,14 +414,21 @@ class GamePage(Base):
         self.assertEqual([i.label for i in menu.items], ["First", "Second", "Third"])   # stale but shown
         self.assertEqual(menu.paragraph, ())
 
-    def test_y_puts_locked_first_and_back(self):
+    def test_y_cycles_ra_order_locked_first_most_points(self):
+        """Owner 2026-12-01: Y = RA order > Locked first > Most points, said in its hint, remembered for every game."""
         app = self.signed_in()
         menu = ra_menus.game_page(app, self.ga)
+        self.assertEqual(menu.items[0].alt_words, "Sort: RA order")
+        for labels, words in ((["Third", "First", "Second"], "Sort: Locked first"),
+                              (["Third", "Second", "First"], "Sort: Most points"),          # 25, 10, 5 points
+                              (["First", "Second", "Third"], "Sort: RA order")):
+            menu.items[0].alt()
+            self.assertEqual(([i.label for i in menu.items], menu.items[0].alt_words), (labels, words))
         menu.items[0].alt()
-        self.assertEqual([i.label for i in menu.items], ["Third", "First", "Second"])
-        self.assertEqual(menu.items[0].alt_words, "RA order")
-        menu.items[0].alt()
-        self.assertEqual([i.label for i in menu.items], ["First", "Second", "Third"])
+        self.assertEqual(app.cfg.ra_sort, "locked")
+        self.assertEqual(json.loads((self.dir / "config.json").read_text(encoding="utf-8"))["ra_sort"], "locked")
+        again = ra_menus.game_page(app, self.ga)                                            # the next page opens in it
+        self.assertEqual([i.label for i in again.items], ["Third", "First", "Second"])
 
     def test_words_when_there_is_nothing_to_list(self):
         app = self.app()                                           # no key
@@ -447,7 +466,7 @@ class GamePage(Base):
         ra_look.clear()
         many = [{"title": f"A{i}", "description": "d", "points": 5, "earned": "", "hardcore": False} for i in range(40)]
         c = pygame.Surface((720, 480))
-        self.assertEqual(ra_look.achievement_page(c, many, 39, 0), 34)     # the chosen row stays on screen
+        self.assertEqual(ra_look.achievement_page(c, many, 39, 0), 35)     # the chosen row stays on screen (5 rows: bigger text)
         self.assertEqual(ra_look.achievement_page(c, many, 3, 34), 3)
         self.assertEqual(ra_look.achievement_page(c, [], 0, 0, "Nothing yet"), 0)
 

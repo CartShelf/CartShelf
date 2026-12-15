@@ -1,7 +1,6 @@
 """The PC build's own shelves and programs (PC/Lite session's cartshelf/pc/custom*.py) hooked into the
 functionality session's files (2026-11-21): app.build_shelves / home_action, menus (START, layout "A"),
 ui (the Systems page line). The handheld never imports cartshelf.pc."""
-import dataclasses
 import os
 import subprocess
 import sys
@@ -19,6 +18,7 @@ import pygame  # noqa: E402
 from cartshelf import menus  # noqa: E402
 from cartshelf.app import App  # noqa: E402
 from cartshelf.config import load_config  # noqa: E402
+from cartshelf import record  # noqa: E402
 from cartshelf.systems import BY_ID  # noqa: E402
 
 
@@ -41,7 +41,7 @@ class PcHookTests(unittest.TestCase):
     def with_shelves(self, app, *extra):
         """Add (empty) shelves the way pc/custom.py's systems would."""
         app.systems = tuple(app.systems) + tuple(
-            dataclasses.replace(BY_ID["ports"], id=sid, name=name) for sid, name in extra)
+            record.replace(BY_ID["ports"], id=sid, name=name) for sid, name in extra)
         app.build_shelves()
 
     def test_add_bay_stays_even_when_empty(self):
@@ -66,7 +66,7 @@ class PcHookTests(unittest.TestCase):
 
     def test_a_user_program_gets_its_own_items_not_cart_colour_or_emulator(self):
         app = self.app()
-        system = dataclasses.replace(BY_ID["ports"], id="user-u1", name="My tools")
+        system = record.replace(BY_ID["ports"], id="user-u1", name="My tools")
         game = mock.Mock(system=system, key="user-u1:p1", title="Notepad", demo=False)
         with mock.patch.object(app.pc_menus, "game_items", return_value=[menus.info("Rename", lambda: "")]) as gi:
             page = menus.this_game(app, game)

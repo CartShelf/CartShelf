@@ -250,8 +250,8 @@ class OneBoardTests(unittest.TestCase):
         from cartshelf.app import App
         from cartshelf.config import load_config
         app = App(load_config(str(roms), str(Path(self.tmp.name) / "data"), dry_run=True, windowed=True, profile=profile), headless=True)
-        app.cfg.animations = False
-        app.theme.scene, app.theme.wall_shelf = "wall", "sliding"
+        app.cfg.animations = True        # the SLIDING board (Animations Off shows it as Stationary, owner 2026-12-02); `boards` lets
+        app.theme.scene, app.theme.wall_shelf = "wall", "sliding"     # it settle and reads the last frame
         app.renderer.reset_theme()
         return app
 
@@ -596,6 +596,157 @@ class EdgelessTests(unittest.TestCase):
         finally:
             app.renderer.plank = orig
         self.assertTrue(plank)
+
+
+
+def _sha(surf) -> str:
+    """A picture's bytes as a short hash (a failing compare of the bytes themselves takes minutes to print)."""
+    import hashlib
+    return hashlib.sha256(pygame.image.tobytes(surf, "RGBA")).hexdigest()
+
+
+def _grain_three_copies(surf, rng, colour, n, lo, hi):
+    """wall_scene._grain_wrap as it was until 2026-12-03 (every streak drawn at 0, +w and -w): the pixels the new one must keep."""
+    w, h = surf.get_size()
+    lay = ws._a(w, h)
+    for _ in range(n):
+        x, y, ln = rng.randrange(0, w), rng.randrange(h), P(rng.randint(lo, hi))
+        c = ws._shade(colour, rng.uniform(.62, .86) if rng.random() < .65 else rng.uniform(1.1, 1.28))
+        a, dy = rng.randint(30, 80), rng.randint(-1, 1)
+        for ox in (0, w, -w):
+            pygame.draw.line(lay, (*c, a), (x + ox, y), (x + ox + ln, y + dy), max(1, P(1)))
+    surf.blit(lay, (0, 0))
+
+
+class GrainTests(unittest.TestCase):
+    """SP v5, 2026-12-03: the first frame of the still shelf spent 540 ms in _grain_wrap. It now draws only the copies of a streak
+    that land on the strip: the same pixels, byte for byte, at every scale (the handheld's 1x first)."""
+
+    def setUp(self):
+        from cartshelf import scale
+        self._scale = (scale.S, scale.ART)
+        self.addCleanup(lambda: scale.set_scale(*self._scale))
+        self.addCleanup(ws.forget)
+
+    def grain(self, fn, w, h, seed, n, colour=(158, 108, 66), base=(120, 80, 50, 255)):
+        import random
+        surf = ws._a(w, h)
+        surf.fill(base)
+        rng = random.Random(seed)
+        fn(surf, rng, colour, n, 60, 360)
+        return _sha(surf), rng.random()
+
+    def test_the_same_pixels_as_three_copies(self):
+        from cartshelf import scale
+        for s in (1.0, 1.25, 1.5, 2.0, 2.25, 3.0):
+            scale.set_scale(s)
+            for w, h in ((640, 19), (720, 22), (1920, 60), (97, 9), (3, 4)):
+                for seed in (9, 1, 77):
+                    with self.subTest(scale=s, w=w, h=h, seed=seed):
+                        self.assertEqual(self.grain(ws._grain_wrap, w, h, seed, 160),
+                                         self.grain(_grain_three_copies, w, h, seed, 160))   # (and the rng left where it was)
+
+    def test_the_handhelds_board_pieces_unchanged(self):
+        """The board's pieces at the SP's size (640 x 480, 1x) and two others, with the owner's woods: the same as the old way's."""
+        from unittest import mock
+        from cartshelf import scale
+        from cartshelf.theme import WOODS, hsv
+        woods = [hsv(*v) for v in list(WOODS.values())[:3]] + [(158, 108, 66)]
+        for s, w in ((1.0, 640), (1.0, 720), (2.0, 1280)):
+            scale.set_scale(s)
+            for wood in woods:
+                with self.subTest(scale=s, w=w, wood=wood):
+                    ws.forget()
+                    new = ws._pieces(w, wood)
+                    ws.forget()
+                    with mock.patch.object(ws, "_grain_wrap", _grain_three_copies):
+                        old = ws._pieces(w, wood)
+                    for k in ("strip", "cut", "left", "right", "mid"):
+                        self.assertEqual(_sha(new[k]), _sha(old[k]), k)
+
+    def test_fewer_lines_drawn(self):
+        from unittest import mock
+        from cartshelf import scale
+        scale.set_scale(1.0)
+        calls = []
+        real = pygame.draw.line
+        with mock.patch.object(pygame.draw, "line", side_effect=lambda *a, **k: calls.append(1) or real(*a, **k)):
+            self.grain(ws._grain_wrap, 640, 19, 9, 300)
+        self.assertLess(len(calls), 300 * 3 * 0.55)                               # was 3 a streak
+        self.assertGreaterEqual(len(calls), 300)                                  # every streak still drawn
+
+
+class WarmBoardTests(unittest.TestCase):
+    """The real shelf's pieces made in Renderer.warm_up, behind the start-up screen, not in the first frame (SP v5, 2026-12-03:
+    587 ms there). The first frame then makes nothing and looks the same."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        roms = Path(self.tmp.name) / "roms"
+        (roms / "gba").mkdir(parents=True)
+        for n in ("A.gba", "B.gba", "C.gba"):
+            (roms / "gba" / n).write_bytes(b"x")
+        from cartshelf.app import App
+        from cartshelf.config import load_config
+        self.app = App(load_config(str(roms), str(Path(self.tmp.name) / "data"), dry_run=True, windowed=True), headless=True)
+        self.app.cfg.animations = False
+        self.addCleanup(ws.forget)
+
+    def tearDown(self):
+        self.app.renderer.art.stop(5)                 # its picture threads end here, not run on through later tests
+        pygame.quit()
+        self.tmp.cleanup()
+
+    def frames(self, n=3):
+        for _ in range(n):
+            self.app.update(1 / 60, 0)
+            self.app.render()
+        return _sha(self.app.canvas)
+
+    def setup_scene(self, scene_, motion, mode):
+        app = self.app
+        app.theme.scene, app.theme.wall_shelf, app.theme.desk_shelf = scene_, motion, motion
+        app.renderer.reset_theme()
+        ws.forget()
+        app.mode = "home"
+        if mode == "shelf":
+            app.enter_shelf([s.id for s in app.shelves].index("gba"))
+
+    def test_the_first_frame_makes_none_of_it(self):
+        from unittest import mock
+        for scene_ in ("wall", "desk"):
+            for motion in ("off", "sliding", "stationary"):
+                for mode in ("shelf", "home"):
+                    with self.subTest(scene=scene_, motion=motion, mode=mode):
+                        self.setup_scene(scene_, motion, mode)
+                        self.app.renderer.warm_board(self.app.shelf if self.app.mode == "shelf" else None)
+                        with mock.patch.object(ws, "_grain_wrap", side_effect=AssertionError("grain in a frame")), \
+                                mock.patch.object(ws, "brackets", side_effect=AssertionError("brackets drawn in a frame")):
+                            self.frames(1)
+
+    def test_the_same_picture_warmed_or_not(self):
+        for scene_ in ("wall", "desk"):
+            for motion in ("off", "sliding"):
+                with self.subTest(scene=scene_, motion=motion):
+                    self.setup_scene(scene_, motion, "shelf")
+                    cold = self.frames()
+                    ws.forget()
+                    self.app.renderer.warm_board(self.app.shelf)
+                    self.assertEqual(self.frames(), cold)
+
+    def test_warm_up_makes_the_band(self):
+        """Renderer.warm_up itself (a start, and the start after a game: the first frame shows it either way)."""
+        for later in (None, []):
+            with self.subTest(later=later):
+                self.setup_scene("wall", "off", "shelf")
+                self.assertEqual(ws._bands, {})
+                self.app.renderer.warm_up(self.app, later)
+                self.assertEqual(len(ws._bands), 1)
+
+    def test_the_classic_shelf_makes_no_board(self):
+        self.setup_scene("shelf", "off", "shelf")
+        self.app.renderer.warm_board(self.app.shelf)
+        self.assertEqual((ws._kept, ws._bands), ({}, {}))
 
 
 if __name__ == "__main__":

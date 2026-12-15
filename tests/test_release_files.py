@@ -100,10 +100,42 @@ class ReleaseFilesTests(unittest.TestCase):
     def test_the_command_looks_for_this_version(self):
         with mock.patch.object(release_files, "write", return_value={}) as write:
             self.assertEqual(release_files.main(), 0)
-        zip_path, setup, out = write.call_args[0]
+        zip_path, setup, out, handheld = write.call_args[0]
+        self.assertEqual(handheld, release_files.make_pc.DIST / "cartshelf.zip")
         self.assertEqual(zip_path, release_files.make_pc.ZIP)
         self.assertEqual(setup.name, f"CartShelf-PC-Setup-{release_files.version()}.exe")
         self.assertEqual((setup.parent.name, out.name), ("installer", "release"))
+
+
+    # -- the handheld's zip (CartShelf's own update downloads it; 2026-12-01) --
+    def handheld(self, version):
+        h = self.zip.parent / "cartshelf.zip"
+        with zipfile.ZipFile(h, "w") as z:
+            z.writestr("cartshelf/app/cartshelf/__init__.py", f'__version__ = "{version}"' + chr(10))
+        return h
+
+    def test_six_files_with_the_handheld_zip(self):
+        h = self.handheld("9.9.9")
+        with mock.patch.object(release_files, "version", return_value="9.9.9"):
+            sums = release_files.write(self.zip, self.setup, self.out, h)
+        self.assertEqual(self.left(), sorted(FOUR + ["cartshelf.zip", "cartshelf.zip.sha256"]))
+        digest = hashlib.sha256(h.read_bytes()).hexdigest()
+        self.assertEqual(sums["cartshelf.zip"], digest)
+        self.assertEqual((self.out / "cartshelf.zip.sha256").read_bytes(), (f"{digest}  cartshelf.zip" + chr(10)).encode())
+
+    def test_a_handheld_zip_of_another_version_or_none(self):
+        for h in (self.handheld("1.0.0"), self.zip.parent / "missing.zip"):
+            with self.subTest(h=h.name):
+                self.stale()
+                with mock.patch.object(release_files, "version", return_value="9.9.9"):
+                    with self.assertRaises(release_files.Refused):
+                        release_files.write(self.zip, self.setup, self.out, h)
+                self.assertEqual(self.left(), [])
+
+    def test_the_handheld_asset_is_what_the_update_downloads(self):
+        sys.path.insert(0, str(ROOT))
+        from cartshelf import self_update
+        self.assertEqual(release_files.HANDHELD_NAME, self_update.ASSET)
 
 
 if __name__ == "__main__":

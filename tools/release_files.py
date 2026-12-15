@@ -3,10 +3,14 @@
 
     python tools/make_pc.py
     ISCC installer\\CartShelf-PC.iss /DAppVersion=<version>
+    python tools/make_port.py              (the handheld's dist/cartshelf.zip)
     python tools/release_files.py          -> dist/release/CartShelf-PC.zip         + .sha256
                                               dist/release/CartShelf-PC-Setup.exe   + .sha256
+                                              dist/release/cartshelf.zip            + .sha256   (the handheld)
 
-The versioned installer in dist/installer stays. All four files or none: the ones from before are removed first, and
+The handheld's cartshelf.zip is what CartShelf's own update on the handheld downloads (cartshelf/self_update.py: the latest
+release's cartshelf.zip, used only when its SHA-256 matches cartshelf.zip.sha256; owner, 2026-12-01), so it goes out with every release
+and must be this version. The versioned installer in dist/installer stays. All the files or none: the ones from before are removed first, and
 nothing is written when the zip fails make_pc's scan, when it carries an ffmpeg folder (a public build never does: the
 owner's own build with ffmpeg must not go out), when this version's installer isn't there, or when the installer is
 older than the zip (made from an earlier build). A .sha256 is the line `sha256sum -c` reads.
@@ -25,7 +29,8 @@ import make_pc  # noqa: E402
 
 ZIP_NAME = "CartShelf-PC.zip"
 SETUP_NAME = "CartShelf-PC-Setup.exe"
-NAMES = (ZIP_NAME, ZIP_NAME + ".sha256", SETUP_NAME, SETUP_NAME + ".sha256")
+HANDHELD_NAME = "cartshelf.zip"          # make_port.py; self_update.ASSET
+NAMES = (ZIP_NAME, ZIP_NAME + ".sha256", SETUP_NAME, SETUP_NAME + ".sha256", HANDHELD_NAME, HANDHELD_NAME + ".sha256")
 
 
 class Refused(Exception):
@@ -44,7 +49,24 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def check(zip_path: Path, setup: Path) -> None:
+def handheld_version(path: Path) -> str | None:
+    """The CartShelf version inside the handheld's zip (cartshelf/app/cartshelf/__init__.py)."""
+    import re
+    try:
+        with zipfile.ZipFile(path) as z:
+            text = z.read("cartshelf/app/cartshelf/__init__.py").decode("utf-8")
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return None
+    m = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.M)
+    return m.group(1) if m else None
+
+
+def check(zip_path: Path, setup: Path, handheld: Path | None = None) -> None:
+    if handheld is not None:
+        if not handheld.is_file():
+            raise Refused(f"no handheld zip: {handheld} (python tools/make_port.py)")
+        if handheld_version(handheld) != version():
+            raise Refused(f"{handheld.name} holds CartShelf {handheld_version(handheld)}, not {version()}: run tools/make_port.py again")
     if not zip_path.is_file():
         raise Refused(f"no zip: {zip_path} (python tools/make_pc.py)")
     if not setup.is_file():
@@ -58,15 +80,15 @@ def check(zip_path: Path, setup: Path) -> None:
         raise Refused(f"{zip_path.name} failed its scan")
 
 
-def write(zip_path: Path, setup: Path, out: Path) -> dict:
-    """The four files in `out`; {name: sha256} of the two. Raises Refused, with none of the four left in `out`."""
+def write(zip_path: Path, setup: Path, out: Path, handheld: Path | None = None) -> dict:
+    """The files in `out` (four, six with the handheld's zip); {name: sha256}. Raises Refused, with none of them left in `out`."""
     for name in NAMES:                                  # never a stale file beside a new one, nor after a refusal
         (out / name).unlink(missing_ok=True)
-    check(zip_path, setup)
+    check(zip_path, setup, handheld)
     out.mkdir(parents=True, exist_ok=True)
     sums = {}
     try:
-        for source, name in ((zip_path, ZIP_NAME), (setup, SETUP_NAME)):
+        for source, name in ((zip_path, ZIP_NAME), (setup, SETUP_NAME)) + (((handheld, HANDHELD_NAME),) if handheld else ()):
             part = out / (name + ".part")
             shutil.copyfile(source, part)
             os.replace(part, out / name)
@@ -84,7 +106,8 @@ def write(zip_path: Path, setup: Path, out: Path) -> dict:
 def main() -> int:
     dist = make_pc.DIST
     try:
-        sums = write(make_pc.ZIP, dist / "installer" / f"CartShelf-PC-Setup-{version()}.exe", dist / "release")
+        sums = write(make_pc.ZIP, dist / "installer" / f"CartShelf-PC-Setup-{version()}.exe", dist / "release",
+                     dist / HANDHELD_NAME)
     except Refused as why:
         print("NO RELEASE FILES:", why)
         return 1

@@ -22,7 +22,10 @@ class ScummvmTests(unittest.TestCase):
         s = systems.BY_ID["scummvm"]
         self.assertEqual(set(s.extensions), {".scummvm", ".svm", ".squashfs"})
         self.assertEqual(s.media, "floppy")
-        self.assertEqual(STAND_IN["scummvm"], "ports")
+        self.assertNotIn("scummvm", STAND_IN)                                    # its own console icon (owner OK, 2026-12-01)
+        root = Path(__file__).resolve().parent.parent / "assets"
+        for f in ("consoles_drawn/scummvm.png", "console_shells/scummvm.json"):
+            self.assertTrue((root / f).is_file(), f)
         self.assertIn("scummvm", badges.COLOURS)
         self.assertIn("scummvm", demo_games.GAMES)
         self.assertEqual(systems.SYSTEMS[-1].id, "ports")

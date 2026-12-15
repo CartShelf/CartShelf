@@ -6,7 +6,7 @@ ChoosePage  "Choose covers": the games with no art (or a ROM hack's guess) on th
 SendPage    "Send to your phone": which shelves, then a ready RetroShelf folder (opened in Explorer) or a copy to a  [RENAME-STEP2]
             removable drive, read back and compared. Steps for a cable, a card, and what the Wi-Fi page takes.
 Logic lives in choose.py / candidates.py / picks.py / sendart.py; this file only shows it. Network work runs on a thread
-through the run's gate (waits while RetroShelf.exe runs); UI changes go through the window's inbox.  [RENAME-STEP2]
+through the run's gate (waits while CartShelf.exe runs); UI changes go through the window's inbox.
 """
 from __future__ import annotations
 

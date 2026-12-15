@@ -22,8 +22,7 @@ from 2026-11-20 were deleted on 2026-11-21: the Systems-page badges and console 
 and an unused logo. What replaced them is drawn in code: the Systems page's consoles (Shell Studio
 specs in `assets/console_shells/`, exported to `assets/consoles_drawn/`, one set with "CartShelf"
 wording for every build) and the desk wood behind the start-up screen and the Cart Editor
-(`scene.backdrop`). The deleted pictures are still in the git history; before the repository goes
-public, consider removing them from the history too.
+(`scene.backdrop`).
 
 Everything else is drawn in code by CartShelf too: the bottom bar (cartridge bay), the desk
 wood, the logo, the menus, icons and printed labels.
@@ -42,7 +41,7 @@ CartShelf. Their pictures belong to their owners.
 
 ## What each program is built from (checked 2026-11-25)
 
-PC = CartShelf for Windows (zip and setup), Helper = the Scrape Helper, SP = the handheld zip (`retroshelf.zip`). <!-- RENAME-STEP2 -->
+PC = CartShelf for Windows (zip and setup), Helper = the Scrape Helper, SP = the handheld zip (`cartshelf.zip`).
 "Text" says where the licence text lies in that program.
 
 | Part | In | Licence | Text |
@@ -114,8 +113,8 @@ THE SOFTWARE.
 
 ## Steam trailers (Windows, can be switched off)
 
-Trailers of your Steam games are streamed from Steam while you rest on a game. They belong to their publishers; none is in RetroShelf or saved by it.
-Steam is a trademark of Valve Corporation. RetroShelf is not affiliated with or endorsed by Valve.
+Trailers of your Steam games are streamed from Steam while you rest on a game. They belong to their publishers; none is in CartShelf or saved by it.
+Steam is a trademark of Valve Corporation. CartShelf is not affiliated with or endorsed by Valve.
 
 ## Arcade titles (2026-11-22)
 

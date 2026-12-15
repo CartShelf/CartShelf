@@ -72,6 +72,22 @@ class LoadingScreenTests(unittest.TestCase):
         self.app.on_action("a")
         self.assertIsNone(self.app.loading)
 
+    def test_the_ended_card_closes_by_itself(self):
+        """Owner 2026-12-08: "it should close auto" (a remote run left DEADBOLT's card up for an hour)."""
+        self.launch((False, "Emulator exited with code -15"))
+        self.app.loading["start"] -= loading_look.ERROR_SHOW - 1.0
+        self.app._loading_tick()
+        self.assertIsNotNone(self.app.loading)               # still readable for a moment
+        self.app.loading["start"] -= 2.0
+        self.app._loading_tick()
+        self.assertIsNone(self.app.loading)
+
+    def test_a_new_game_clears_the_last_ended_card(self):
+        self.launch((False, "Emulator exited with code -15"))
+        self.assertIsNotNone(self.app.loading)
+        self.launch()                                        # the next game (a remote launch too) starts and ends fine
+        self.assertIsNone(self.app.loading)
+
     def test_a_drawing_failure_never_stops_the_game(self):
         order = self.launch(draw=mock.Mock(side_effect=RuntimeError("boom")))
         self.assertIn("run", order)

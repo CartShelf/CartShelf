@@ -86,10 +86,10 @@ class DrawnConsoleTests(unittest.TestCase):
         self.assertEqual(cache.drawn, [PROJECT_ROOT / "assets" / "consoles_drawn"])   # one set, every build
         self.assertIsNone(cache.badge)                                # the AI badges are gone
         self.assertEqual(cache.dirs, [])
-        from cartshelf.consoles import STAND_IN
+        from cartshelf.consoles import ICON_OF
         from cartshelf.systems import SYSTEMS
-        for s in SYSTEMS:                     # every system has a drawn icon (its own, or a stand-in's until its own is drawn)
-            name = STAND_IN.get(s.id, s.id)
+        for s in SYSTEMS:                     # every system has a drawn icon (its own, a shared one, or a stand-in's until its own is drawn)
+            name = ICON_OF.get(s.id, s.id)
             self.assertTrue((PROJECT_ROOT / "assets" / "consoles_drawn" / f"{name}.png").is_file(), s.id)
             self.assertEqual(cache.aliases.get(s.id, s.id), name, s.id)
 
@@ -105,7 +105,7 @@ class DrawnConsoleTests(unittest.TestCase):
         app.set_console_art("own")
         self.assertEqual(self.centre(app.renderer.consoles, "gb"), BLUE)
         self.assertEqual(app.toast[0], "Own pictures: 1 of 1 systems")
-        app.set_console_art("retroshelf")  # RENAME-STEP2
+        app.set_console_art("cartshelf")
         self.assertNotEqual(self.centre(app.renderer.consoles, "gb"), BLUE)
 
 

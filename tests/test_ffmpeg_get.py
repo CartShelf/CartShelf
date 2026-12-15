@@ -181,7 +181,7 @@ class RenameTests(Base):
         ffmpeg_get.use(self.new)                                        # the app's own data folder: the same
         self.assertEqual(ffmpeg_get.installed(), exe)
         if sys.platform == "win32":
-            with mock.patch.object(video.shutil, "which", return_value=None),                     mock.patch.dict(os.environ, {"CARTSHELF_FFMPEG": ""}):
+            with mock.patch("shutil.which", return_value=None),                     mock.patch.dict(os.environ, {"CARTSHELF_FFMPEG": ""}):
                 self.assertEqual(video.ffmpeg(), exe)
 
     def test_the_new_folders_copy_comes_first(self):
@@ -220,11 +220,11 @@ class FindTests(Base):
     def test_found_last_after_todays_search(self):
         exe = self.install()
         ffmpeg_get.use(self.data)                              # CartShelf PC (main.py's PC branch)
-        with mock.patch.object(video.shutil, "which", return_value=None), \
+        with mock.patch("shutil.which", return_value=None), \
                 mock.patch.dict(os.environ, {"CARTSHELF_FFMPEG": ""}):
             self.assertEqual(video.ffmpeg(), exe)
             self.assertIsNone(video.ffmpeg(fetched=False))
-        with mock.patch.object(video.shutil, "which", return_value=r"C:\tools\ffmpeg.exe"):
+        with mock.patch("shutil.which", return_value=r"C:\tools\ffmpeg.exe"):
             self.assertEqual(video.ffmpeg(), r"C:\tools\ffmpeg.exe")             # today's search first
 
     def test_never_for_the_handheld_or_android(self):
@@ -235,7 +235,7 @@ class FindTests(Base):
         (self.appdata / "RetroShelf" / "ffmpeg" / "bin").mkdir(parents=True)
         (self.appdata / "RetroShelf" / "ffmpeg" / "bin" / "ffmpeg.exe").write_bytes(b"MZ")
         self.assertFalse(ffmpeg_get.in_use())
-        with mock.patch.object(video.shutil, "which", return_value=None), \
+        with mock.patch("shutil.which", return_value=None), \
                 mock.patch.dict(os.environ, {"CARTSHELF_FFMPEG": "", "CARTSHELF_PROFILE": "android"}), \
                 mock.patch.object(video.sys, "platform", "win32"), \
                 mock.patch.object(ffmpeg_get, "installed", side_effect=AssertionError("looked in %APPDATA%")):

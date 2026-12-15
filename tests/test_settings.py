@@ -242,7 +242,10 @@ class KeyConfTests(unittest.TestCase):
         self.assertEqual(len([l for l in routed if "volume-key.sh release" in l]), 4)
         for l in routed:   # each falls back to Knulli's own script if CartShelf is gone
             self.assertIn("else exec /usr/bin/volume-button", l)
-        self.assertIn("KEY_POWER 1                  /usr/bin/power-button", conf)
+        power = next(l for l in rules if l.startswith("KEY_POWER 1 "))      # (2026-12-10: through power-key.sh, Knulli's without it)
+        self.assertIn("power-key.sh", power)
+        self.assertIn("else exec /usr/bin/power-button", power)
+        self.assertIn("KEY_POWER 0                  /usr/bin/power-button-release", conf)
 
 
 class PowerTests(unittest.TestCase):
@@ -290,7 +293,8 @@ class PowerTests(unittest.TestCase):
 
     def test_boot_script_does_not_start_es_while_powering_off(self):
         text = (Path(__file__).resolve().parent.parent / "device" / "knulli" / "custom.sh").read_text()
-        self.assertIn("/tmp/shutdown.please", text)
+        self.assertIn("T=${CARTSHELF_TMP:-/tmp}", text)                     # Knulli's flag files live in /tmp
+        self.assertIn('"$T/shutdown.please"', text)
 
     def test_cartshelf_is_not_on_its_own_ports_shelf(self):
         from cartshelf.library import SYSTEMS, _accepts
@@ -331,7 +335,7 @@ class PictureSettingsTests(unittest.TestCase):
         from types import SimpleNamespace
         from cartshelf.ui import Renderer
         with tempfile.TemporaryDirectory() as tmp:
-            r = SimpleNamespace(cfg=SimpleNamespace(data_dir=Path(tmp), console_art="retroshelf"))  # RENAME-STEP2
+            r = SimpleNamespace(cfg=SimpleNamespace(data_dir=Path(tmp), console_art="cartshelf"))
             dirs = Renderer.console_dirs(r)
             self.assertEqual([d.name for d in dirs], ["consoles_drawn"])     # one "CartShelf" set (2026-11-22)
             self.assertNotIn(Path(tmp) / "consoles", dirs)
@@ -366,7 +370,7 @@ class PixelArtTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "config.json").write_text(json.dumps(
                 {"system_icons": {"nes": "rocket"}, "system_icon_colours": {"nes": "#1e1e22"},
-                 "console_art": "retroshelf"}), encoding="utf-8")  # RENAME-STEP2
+                 "console_art": "retroshelf"}), encoding="utf-8")  # OLD-NAME: saved before the rename
             cfg = load_config(tmp, tmp)
             self.assertEqual(cfg.console_art, "cartshelf")                          # (saved before the rename: read as today's value)
             self.assertEqual(cfg.backdrop, "walnut")

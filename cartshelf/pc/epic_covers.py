@@ -255,7 +255,7 @@ def configure(cfg) -> None:
     ENABLED[0] = bool(getattr(cfg, "epic_covers", False))
 
 
-NET_ENV = "CARTSHELF_EPIC_COVERS_NET"   # "1" = downloads allowed: set by tools/pc_main.py (RetroShelf.exe) only,  # RENAME-STEP2
+NET_ENV = "CARTSHELF_EPIC_COVERS_NET"   # "1" = downloads allowed: set by tools/pc_main.py (CartShelf.exe) only,
 # so tests, previews and the self-test that build a PC App never touch the network (a dev run of main.py sets it by hand)
 
 

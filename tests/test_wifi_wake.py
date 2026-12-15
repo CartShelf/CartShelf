@@ -1,5 +1,6 @@
 """device/knulli/wifi-wake.sh (2026-11-28): Wi-Fi switched off and on once when it is stuck after a wake, on a fake
-handheld (fake connmanctl / ping / ip / pgrep / sleep / date on PATH, a fake /proc). Never on a real device."""
+handheld (fake connmanctl / ping / ip / pgrep on PATH, a fake sleep / date clock as bash functions, a fake /proc).
+Never on a real device."""
 import os
 import shutil
 import subprocess
@@ -31,17 +32,26 @@ FAKES = {
     # (generic example addresses, tools/dev/example_ips.txt: never a real network's)
     "ip": 'echo "default via 192.168.1.1 dev rename_wlan0"; echo "192.168.1.0/24 dev rename_wlan0 scope link"\n',
     "pgrep": 'cat "$FAKE/games" 2>/dev/null\n',
-    # a fake clock: sleep moves it on (and, once, by 4 hours: the handheld slept); past $FAKE/stop it ends the loop.
-    # sleep and date read their files with bash's own `read`, never cat or $(...): the loop tests run up to 180 ticks and
-    # each extra process costs ~60 ms under Git Bash (test_no_wake_no_more_checks went over its 60 s limit, 2026-11-30).
-    "sleep": ('read -r t < "$FAKE/clock"; n=${1%.*}; t=$((t + n))\n'
+}
+
+# A fake clock: sleep moves it on (and, once, by 4 hours: the handheld slept); past $FAKE/stop it ends the script.
+# These two are bash functions handed to the script in its environment (BASH_FUNC_<name>%%, which bash takes in as it
+# starts), not programs on PATH: the loop tests run up to 180 ticks, and a program there was a new Git Bash process per
+# sleep and per date, ~0.1 s each and far more on a busy PC (test_no_wake_no_more_checks: over 60 s 2026-11-30, over
+# its 240 s limit in a full suite 2026-12-05; 251 s for the module alone). Same clock, same ticks: only no process
+# starts. `local` keeps the script's own variables (t, now, ...) untouched; `exit` ends the script, as the old
+# program's kill of its parent did (sleep is never called in a subshell).
+FUNCS = {
+    "sleep": ('local t n w stop\n'
+              'read -r t < "$FAKE/clock"; n=${1%.*}; t=$((t + n))\n'
               'if [ -f "$FAKE/wake_at" ]; then read -r w < "$FAKE/wake_at"\n'
               '  if [ "$t" -ge "$w" ]; then t=$((t + 14400)); rm -f "$FAKE/wake_at"; fi; fi\n'
               'echo "$t" > "$FAKE/clock"\n'
               'stop=999999999999; [ -f "$FAKE/stop" ] && read -r stop < "$FAKE/stop"\n'
-              '[ "$t" -ge "$stop" ] && kill "$PPID"\n'
-              'exit 0\n'),
-    "date": 'case "$1" in +%s) read -r t < "$FAKE/clock"; echo "$t" ;; *) echo "2026-11-28 12:00:00" ;; esac\n',
+              '[ "$t" -ge "$stop" ] && exit 0\n'
+              'return 0\n'),
+    "date": ('local t\n'
+             'case "$1" in +%s) read -r t < "$FAKE/clock"; echo "$t" ;; *) echo "2026-11-28 12:00:00" ;; esac\n'),
 }
 
 
@@ -79,13 +89,24 @@ class WifiWakeTests(unittest.TestCase):
         t = int((self.fake / "clock").read_text()) - age_s
         os.utime(d, (t, t))
 
-    def run_script(self, mode, timeout=240):   # a hung loop still fails; a busy PC's slow process starts don't
+    def env(self):
         env = dict(os.environ, FAKE=self.fake.as_posix(), PATH=self.bin.as_posix() + os.pathsep + os.environ["PATH"],
                    CARTSHELF_WW_PROC=self.proc.as_posix(), CARTSHELF_WW_PIDFILE=(self.fake / "ww.pid").as_posix(),
                    CARTSHELF_WW_GAP="0")
-        r = subprocess.run([BASH, SCRIPT.as_posix(), mode, self.data.as_posix()], env=env, capture_output=True,
+        for name, body in FUNCS.items():
+            env[f"BASH_FUNC_{name}%%"] = "() { " + body + "}"
+        return env
+
+    def run_script(self, mode, timeout=240):   # a hung loop still fails; a busy PC's slow process starts don't
+        r = subprocess.run([BASH, SCRIPT.as_posix(), mode, self.data.as_posix()], env=self.env(), capture_output=True,
                            text=True, timeout=timeout)
         return r.returncode
+
+    def test_the_fake_clock_reaches_the_script(self):
+        """bash took the fake sleep / date in (else the loop tests would wait on the real ones until their timeout)"""
+        r = subprocess.run([BASH, "-c", 'type -t sleep date; date +%s; sleep 5; date +%s'], env=self.env(),
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.stdout.split(), ["function", "function", "1000000", "1000005"], r.stderr)
 
     def toggles(self):
         f = self.fake / "connman.calls"
@@ -165,7 +186,7 @@ class WiringTests(unittest.TestCase):
     def test_custom_sh_starts_it_in_the_background(self):
         s = (ROOT / "device" / "knulli" / "custom.sh").read_text(encoding="utf-8")
         self.assertIn('/bin/bash "$APP/device/knulli/wifi-wake.sh" run "$DATA" > /dev/null 2>&1 < /dev/null &', s)
-        self.assertLess(s.index("wifi-wake.sh\" run"), s.index("python3 main.py"))   # also when CartShelf can't start
+        self.assertLess(s.index("wifi-wake.sh\" run"), s.index("( run_cartshelf ) &"))   # also when CartShelf can't start
         self.assertGreater(s.index("wifi-wake.sh\" run"), s.index('[ -f "$DATA/disable" ]'))  # not when turned off
 
     def test_lf_line_endings_and_it_only_sleeps_between_checks(self):

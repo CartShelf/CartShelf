@@ -1,6 +1,6 @@
 """PC: an error nothing caught is written down before CartShelf goes (2026-11-24: the .exe has no console, its box was the only trace).
-<data>/crash.log, the newest last, at most KEEP of them; retroshelf.log has it too. The built program says so in a box and ends (no second box by  [RENAME-STEP2]
-PyInstaller). A hard crash (in pygame, a driver): fault.log, by Python's faulthandler; what the last run left is fault-last.log. "closed" in retroshelf.log =  [RENAME-STEP2]
+<data>/crash.log, the newest last, at most KEEP of them; cartshelf.log has it too. The built program says so in a box and ends (no second box by
+PyInstaller). A hard crash (in pygame, a driver): fault.log, by Python's faulthandler; what the last run left is fault-last.log. "closed" in cartshelf.log =
 a normal end; a program that is stopped from outside (Task Manager, a virus scanner) writes nothing, so that line is missing.
 
 A user may send these files to someone: log-ins, keys, the query of an address and the home folder's name never go in (clean). Nothing is sent by itself."""
@@ -103,7 +103,7 @@ def faults(data_dir) -> None:
 
 
 def box(data_dir, report=None) -> None:
-    """The built program only: there is no console to say it. `report`: where RetroShelf-report.zip was saved (pc/report_zip.py), to send."""  # RENAME-STEP2
+    """The built program only: there is no console to say it. `report`: where CartShelf-report.zip was saved (pc/report_zip.py), to send."""
     try:
         import ctypes
         import pygame

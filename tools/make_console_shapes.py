@@ -7,11 +7,11 @@ import os
 IDS = {"md": "megadrive", "sms": "mastersystem"}
 # the specs' colours that are the body's own plastic beside its "colour" (the rest: screens, buttons, lights, vents stay)
 FAM = {"n64": ("38383e",), "gba": ("4d4290", "3a3070"), "gc": ("2e2d6e", "3f3d8e", "2a2966"), "wii": ("d4d4d8",), "ps2": ("2c2c32",),
-       "gb": ("c4c4cc", "9c9ca6", "8e8f99"), "nes": ("d9d7d3",), "psx": ("cdccd1", "b3b2b8"), "megadrive": ("141416", "17171a"),
+       "gb": ("c4c4cc", "9c9ca6", "8e8f99"), "nes": ("d9d7d3",), "psx": ("cdccd1", "b3b2b8"), "megadrive": ("141416", "17171a"), "sega32x": ("141416", "17171a"),
        "mastersystem": ("3a3a40",), "snes": ("b9b8be", "a9a8ae"), "dreamcast": ("f3f2ef",), "pcenginecd": ("f2f1ec",),
        "ps3": ("26262b",), "nds": ("1d1d20",), "n3ds": ("23262d", "3a3e48"), "switch": ("2b2b30",), "xbox": ("2a2a2e", "16161a"),
        "segacd": ("2b2b31",), "ports": ("1b1b1e",)}
-INK = {"megadrive": "c9a43a", "nes": "c8102e", "pcengine": "e0402a", "pcenginecd": "e0402a", "gb": "2b2f80"}        # printed words that keep their colour
+INK = {"megadrive": "c9a43a", "sega32x": "c9a43a", "nes": "c8102e", "pcengine": "e0402a", "pcenginecd": "e0402a", "gb": "2b2f80"}        # printed words that keep their colour
 out = ['"""The body of each drawn console (assets/console_shells), for console_colours.recolour. Made by tools/make_console_shapes.py (the specs do not ship on',
        'Android): size in mm, the body\'s colour, its parts in drawing order (x, y, w, h, r, 1 = body / 0 = stays), printed words that stay."""', "", "SHAPES = {"]
 for f in sorted(glob.glob("assets/console_shells/*.json")):

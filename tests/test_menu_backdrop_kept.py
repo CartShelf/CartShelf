@@ -81,6 +81,94 @@ class Kept(unittest.TestCase):
         self.opened()
         self.assertIsNot(self.renderer_kept()[2], before)
 
+    def test_made_at_rest_is_the_same_picture_and_used(self):
+        """Beta speed fix (2026-12-06): App.step makes it once a still screen has rested 1 s (warm_backdrop)."""
+        made = self.opened(fresh=True)
+        app, r = self.app, self.app.renderer
+        app.menu = None
+        r._backdrop = r._backdrop_kept = None
+        app.render()
+        rest = (1.0, "cart bob")
+        r.warm_backdrop(app, rest)
+        warm = r._backdrop_kept
+        if self.SCENE == "shelf":                                    # a background per shelf: never made at rest
+            self.assertIsNone(warm)
+            return
+        self.assertIsNotNone(warm)
+        r._backdrop_kept = None
+        r.warm_backdrop(app, rest)                                   # once per rest
+        self.assertIsNone(r._backdrop_kept)
+        r._backdrop_kept = warm
+        r.warm_backdrop(app, (2.0, "cart bob"))                      # a new rest, but the kept one fits: kept as is
+        self.assertIs(r._backdrop_kept, warm)
+        app.open_menu()
+        app.render()
+        self.assertEqual(pygame.image.tobytes(app.canvas, "RGB"), made)
+        self.assertIs(r._backdrop_kept[2], warm[2])                  # the menu's first frame used it
+
+    def test_browsing_makes_it_at_rest_once_not_at_every_rest(self):
+        """Manager, 2026-12-06: a build in every rest would be the first-press lag the fix is for. Resting on the Systems
+        page and on each shelf in turn: one build on the shared wall / desk, none on per-shelf backgrounds."""
+        from unittest import mock
+        app, r = self.app, self.app.renderer
+        r._backdrop_kept = None
+        built = []
+        real = r._dim_backdrop
+        with mock.patch.object(r, "_dim_backdrop", side_effect=lambda *a: built.append(1) or real(*a)):
+            for i, (mode, k) in enumerate([("home", 0), ("shelf", 0), ("shelf", 1), ("home", 0), ("shelf", 0)] * 2):
+                app.mode = mode
+                if mode == "shelf":
+                    app.shelf_i = k % len(app.shelves)
+                app.render()
+                r.warm_backdrop(app, (float(i), None))
+        self.assertEqual(len(built), 0 if self.SCENE == "shelf" else 1)
+
+    def test_not_made_at_rest_behind_a_menu(self):
+        app, r = self.app, self.app.renderer
+        app.open_menu()
+        r._backdrop_kept = None
+        r.warm_backdrop(app, (1.0, None))
+        self.assertIsNone(r._backdrop_kept)
+
+    def test_app_makes_it_a_second_after_the_last_press(self):
+        """SP 2026-12-06: never made when keyed on redraw's rest (a status redraw every second on Systems, the cart's bob on a
+        shelf: no skipped frame for 1 s). Keyed on the last press: drawn or skipped frame alike, never while moving or behind a menu."""
+        from unittest import mock
+        app, r = self.app, self.app.renderer
+        app.menu = None
+        for mode in ("home", "shelf"):
+            app.mode = mode
+            for why in (None, "cart bob", "state:status"):
+                with mock.patch.object(app.redraw, "plan", return_value=why), mock.patch.object(r, "warm_backdrop") as warm:
+                    app.saver.last_input = app.saver.clock()              # just pressed
+                    app.step()
+                    warm.assert_not_called()
+                    app.saver.last_input = app.saver.clock() - 1.5        # 1.5 s since
+                    app.step()
+                    warm.assert_called_once_with(app, app.saver.last_input)
+                    with mock.patch.object(type(app), "animating", new_callable=mock.PropertyMock, return_value=True):
+                        app.step()                                        # moving: never
+                    app.open_menu()
+                    app.step()                                            # behind a menu: never
+                    app.menu = None
+                    self.assertEqual(warm.call_count, 1)
+
+    def test_made_once_per_quiet_spell(self):
+        app, r = self.app, self.app.renderer
+        app.menu, app.mode = None, "home"
+        app.render()
+        r._backdrop_kept = None
+        app.saver.last_input = app.saver.clock() - 1.5
+        app.step()
+        first = r._backdrop_kept
+        if self.SCENE == "shelf":
+            self.assertIsNone(first)
+            return
+        self.assertIsNotNone(first)
+        for _ in range(5):
+            app.step()                                                    # the same spell: the kept one fits, kept as is
+        self.assertIs(r._backdrop_kept, first)
+
     def renderer_kept(self):
         return self.app.renderer._backdrop_kept
 

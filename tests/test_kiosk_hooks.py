@@ -76,6 +76,8 @@ class KioskHookTests(unittest.TestCase):
     def test_turning_it_on_shows_the_buttons_and_saves(self):
         page = menus.advanced(self.app)
         self.assertLessEqual(len(page.items), 7)
+        if any(i.label == "Security" for i in page.items):              # the handheld: Kiosk mode is under Security (2026-12-08)
+            page = next(i for i in page.items if i.label == "Security").action()
         kiosk_page = next(i for i in page.items if i.label == "Kiosk mode").action()
         switch = kiosk_page.items[0]
         switch.change(True)

@@ -160,7 +160,7 @@ def library_row(app) -> list:
 
 def game_rows(app, game) -> list:
     """This game on a port: ONE row (This game keeps its 7 rows; the cart-shape row gives way for it). In order of need:
-    "Version 1.2" + the shared update words (update_words, owner 2026-12-15): "Download update 1.3?", "Downloading 42%" (Y stops),
+    "Version 1.2" + the shared update words (update_words, owner, 2026-12-15): "Download update 1.3?", "Downloading 42%" (Y stops),
     "Check for update" / "Checking..." / "1.3 is the latest"; or "Game files needed  How to add" (A shows the port's steps). Y on it rolls the last update back, when there
     is one. Only with a key the store accepted, for a port the store has."""
     from .menus import Item, LiveRow

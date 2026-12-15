@@ -43,7 +43,7 @@ STEAM_NAMES = {
     "Binding Of Isaac Rebirth": "The Binding of Isaac: Rebirth",
     "DomeRomantik": "Dome Romantik",
     "Dungeons and Degenerate Gamblers": "Dungeons & Degenerate Gamblers",
-    "FTL": "FTL: Faster Than Light",
+    "FTL": "FTL: a port",
     "Fallout 1": "Fallout: A Post Nuclear Role Playing Game",
     "TMNTShreddersRevenge": "Teenage Mutant Ninja Turtles: Shredder's Revenge",
     "Luck be a landlord": "Luck be a Landlord",

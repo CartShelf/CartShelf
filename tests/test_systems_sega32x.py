@@ -21,8 +21,11 @@ class Sega32xTests(unittest.TestCase):
             self.assertIn("sega32x", [s.id for s in systems.for_build(build)], build)
         s = systems.BY_ID["sega32x"]
         self.assertEqual(set(s.extensions), {".32x", ".chd", ".smd", ".bin", ".md", ".zip", ".7z"})
-        self.assertEqual(s.media, "md")
-        self.assertEqual(STAND_IN["sega32x"], "megadrive")
+        self.assertEqual(s.media, "s32x")                                  # its own cart (owner's pick A, 2026-12-01)
+        self.assertNotIn("sega32x", STAND_IN)                               # and its own console icon
+        root = Path(__file__).resolve().parent.parent / "assets"
+        for f in ("carts/s32x.png", "consoles_drawn/sega32x.png", "shells/s32x.json", "console_shells/sega32x.json"):
+            self.assertTrue((root / f).is_file(), f)
         self.assertIn("sega32x", badges.COLOURS)
         self.assertIn("sega32x", demo_games.GAMES)
         self.assertEqual(systems.SYSTEMS[-1].id, "ports")

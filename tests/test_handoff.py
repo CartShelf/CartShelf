@@ -3,6 +3,7 @@ way back (where the user was, the play time without sleep, a failed game), remot
 import json
 import os
 import shlex
+import shutil
 import struct
 import sys
 import tempfile
@@ -86,6 +87,79 @@ class Gates(unittest.TestCase):
         self.assertEqual(json.loads((app.cfg.data_dir / "config.json").read_text())["game_memory"], "stay")
 
 
+class PerGame(unittest.TestCase):
+    """START > This game > While playing (owner 2026-12-01): a game's own choice over the global one, saved in config.json."""
+
+    def cfg(self, value="exit", own=None):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, True))
+        return SimpleNamespace(data_dir=d, game_memory=value, game_memory_games=dict(own or {}), dry_run=False, demo=False,
+                               profile="rg34xx-sp")
+
+    def test_the_games_choice_wins_over_the_global_one(self):
+        sts2, other = SimpleNamespace(key="ports:Slay the Spire 2.sh"), SimpleNamespace(key="gba:Amber.gba")
+        cfg = self.cfg("stay", {sts2.key: "exit"})                 # the owner's example: Stay open, but StS2 closes CartShelf
+        self.assertEqual(handoff.mode(cfg, ON, game=sts2), "exit")
+        self.assertEqual(handoff.mode(cfg, ON, game=other), "stay")    # Default: the global one
+        self.assertEqual(handoff.mode(cfg, ON), "stay")
+        cfg = self.cfg("exit", {sts2.key: "stay"})
+        self.assertEqual(handoff.mode(cfg, ON, game=sts2), "stay")
+        self.assertEqual(handoff.mode(cfg, ON, game=other), "exit")
+        self.assertEqual(handoff.mode(cfg, {}, game=SimpleNamespace(key=sts2.key)), "stay")   # every other gate still counts
+        off = self.cfg("stay", {sts2.key: "exit"})
+        (off.data_dir / handoff.OFF).write_text("")
+        self.assertEqual(handoff.mode(off, ON, game=sts2), "stay")
+
+    def test_damaged_or_old_entries_mean_default(self):
+        game = SimpleNamespace(key="gba:Amber.gba")
+        for own in ({game.key: "maybe"}, {game.key: None}, {game.key: 1}):
+            with self.subTest(own=own):
+                cfg = self.cfg("stay", own)
+                self.assertEqual(handoff.game_choice(cfg, game), "")
+                self.assertEqual(handoff.mode(cfg, ON, game=game), "stay")
+        cfg = self.cfg("exit")
+        cfg.game_memory_games = ["not", "a", "dict"]
+        self.assertEqual(handoff.chosen(cfg, game), "exit")
+        cfg.game_memory = "nonsense"
+        self.assertEqual(handoff.chosen(cfg, game), "exit")       # an unknown global value: the default
+
+    def test_set_saves_per_game_and_default_removes_it(self):
+        cfg = self.cfg("exit", {"gba:Old.gba": "stay"})
+        game = SimpleNamespace(key="ports:Slay the Spire 2.sh")
+        handoff.set_game(cfg, game, "stay")
+        saved = json.loads((cfg.data_dir / "config.json").read_text())[handoff.GAMES]
+        self.assertEqual(saved, {"gba:Old.gba": "stay", game.key: "stay"})       # the other game's choice kept
+        self.assertEqual(cfg.game_memory_games, saved)
+        handoff.set_game(cfg, game, "")
+        self.assertEqual(json.loads((cfg.data_dir / "config.json").read_text())[handoff.GAMES], {"gba:Old.gba": "stay"})
+
+    def test_it_comes_back_after_a_restart(self):
+        from cartshelf.config import load_config
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, True))
+        (tmp / "roms").mkdir()
+        cfg = load_config(str(tmp / "roms"), str(tmp / "data"), dry_run=True, windowed=True, profile="rg34xx-sp")
+        game = SimpleNamespace(key="gba:Amber.gba")
+        handoff.set_game(cfg, game, "stay")
+        again = load_config(str(tmp / "roms"), str(tmp / "data"), dry_run=True, windowed=True, profile="rg34xx-sp")
+        self.assertEqual(handoff.game_choice(again, game), "stay")
+
+    def test_the_row(self):
+        game = SimpleNamespace(key="ports:Slay the Spire 2.sh")
+        app = SimpleNamespace(cfg=self.cfg("stay"))
+        item = handoff.game_item(app, game)
+        self.assertEqual(item.label, "While playing")
+        self.assertEqual(item.options, [("", "Default: Stay open"), ("exit", "Close CartShelf"), ("stay", "Stay open")])
+        self.assertIn("now: Stay open", item.help)
+        item.load()
+        self.assertEqual(item.value, "")
+        item.change("exit")
+        self.assertEqual(handoff.game_choice(app.cfg, game), "exit")
+        self.assertEqual(handoff.mode(app.cfg, ON, game=game), "exit")
+        app.cfg.game_memory = "exit"                             # the global one changes: Default says so next time
+        self.assertEqual(handoff.game_item(app, game).options[0], ("", "Default: Close CartShelf"))
+
+
 class Launches(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -143,6 +217,21 @@ class Launches(unittest.TestCase):
         self.assertFalse((h / "remote").exists())
         self.assertIn(game.key, app.state.recents)                             # what a launch saves, saved
 
+    def test_a_launch_asks_for_this_games_choice(self):
+        app = self.make(ON)
+        self.at(app)
+        handoff.set_game(app.cfg, app.game, "stay")              # this game: Stay open, the global one Close CartShelf
+        ran = self.launch(app)
+        self.assertEqual(len(ran), 1)                            # inside CartShelf
+        self.assertEqual((app.exit_code, app.running), (0, True))
+        self.assertFalse((self.base / "data" / "handoff" / "run.sh").exists())
+        other = self.make(ON)
+        self.at(other)
+        other.cfg.game_memory = "stay"
+        handoff.set_game(other.cfg, other.game, "exit")          # the other way round: handed over
+        self.assertEqual(self.launch(other), [])
+        self.assertEqual((other.exit_code, other.running), (handoff.EXIT, False))
+
     def test_it_stays_open_without_the_loop_with_a_job_or_set_to_stay(self):
         for why in ("no loop", "job", "stay", "pc"):
             with self.subTest(why=why):
@@ -198,8 +287,10 @@ class Launches(unittest.TestCase):
         self.assertIsNone(app.loading)
         h = self.base / "data" / "handoff"
         self.assertFalse((h / "place.json").exists() or (h / "result").exists())
+        self.assertFalse((h / handoff.SHOWN).exists())
         app.update(1 / 60, 0)
         app.render()
+        self.assertTrue((h / handoff.SHOWN).exists())                          # the start loop stops waiting (cartshelf-loop.sh)
 
     def test_a_failed_game_shows_why(self):
         app, key = self.back(code=1)
@@ -226,6 +317,61 @@ class Launches(unittest.TestCase):
         self.back()
         app = self.make(ON)                                                    # no CARTSHELF_AFTER_GAME: a power-on
         self.assertIsNone(app._after)
+        app.update(1 / 60, 0)
+        app.render()
+        self.assertFalse((self.base / "data" / "handoff" / handoff.SHOWN).exists())   # nobody waits for it
+
+    def test_the_loop_hears_of_the_first_frame_even_without_the_games_record(self):
+        """A missing or damaged place.json: CartShelf starts as at a power-on, and the loop (cartshelf-loop.sh) must not end it."""
+        app = self.make({**ON, "CARTSHELF_AFTER_GAME": "1"})
+        self.assertIsNone(app._after)
+        h = self.base / "data" / "handoff"
+        self.assertFalse((h / handoff.SHOWN).exists())
+        app.update(1 / 60, 0)
+        app.render()
+        self.assertTrue((h / handoff.SHOWN).exists())
+
+    def test_the_first_frame_reaches_the_loop_through_ram_even_when_the_card_cant_be_written(self):
+        """Manager 2026-12-03 (d): card full or read-only: the loop's file in /tmp is still written, so it doesn't end CartShelf."""
+        ram = self.base / "tmp" / "cartshelf_first_frame"
+        ram.parent.mkdir()
+        app = self.make({**ON, "CARTSHELF_AFTER_GAME": "1", "CARTSHELF_FIRST_FRAME": str(ram)})
+        self.assertEqual(app._loop_waits, str(ram))
+        h = self.base / "data" / "handoff"
+        h.parent.mkdir(parents=True, exist_ok=True)
+        if h.is_dir():
+            shutil.rmtree(h)
+        h.write_text("a file where the handoff folder should be: nothing can be written there")
+        with self.assertLogs("cartshelf.handoff", "WARNING"):
+            app.update(1 / 60, 0)
+            app.render()
+        self.assertTrue(ram.exists())
+        self.assertFalse(handoff.shown(app.cfg, ""))                           # (neither place: the loop would end it; never here)
+
+    def test_a_game_inside_cartshelf_before_the_first_frame_tells_the_loop_first(self):
+        """Manager 2026-12-03 (b): the loop's wait never runs through a game. A remote launch is read in update(), which comes before
+        the first render: a game set to stay inside CartShelf then runs before any frame."""
+        app = self.make({**ON, "CARTSHELF_AFTER_GAME": "1"})
+        app.mode = "home"
+        app.enter_shelf([s.id for s in app.shelves].index("gba"))
+        app.set_index(1)
+        handoff.set_game(app.cfg, app.game, "stay")
+        h = self.base / "data" / "handoff"
+        seen = []
+        with mock.patch.dict(os.environ, ON), mock.patch.object(launcher, "plan", return_value=["emulatorlauncher"]), \
+                mock.patch.object(launcher, "run", lambda c: (seen.append((h / handoff.SHOWN).exists()), (True, ""))[1]):
+            app.launch(app.game)
+        self.assertEqual(seen, [True])                                         # told before the game ran
+        self.assertEqual(app._renders, 0)
+        (h / handoff.SHOWN).unlink()
+        app.update(1 / 60, 0)
+        app.render()
+        self.assertFalse((h / handoff.SHOWN).exists())                         # once only
+
+    def test_no_loop_no_file(self):
+        self.assertIsNone(handoff.loop_waits({}))
+        self.assertEqual(handoff.loop_waits({"CARTSHELF_AFTER_GAME": "1"}), "")    # an older loop: the card file only
+        self.assertEqual(handoff.loop_waits({"CARTSHELF_AFTER_GAME": "1", "CARTSHELF_FIRST_FRAME": "/tmp/x"}), "/tmp/x")
 
     def test_the_picture_it_left_comes_first(self):
         app = self.make(ON)

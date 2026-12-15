@@ -7,7 +7,7 @@ component of a future Inno Setup installer.
     python tools/make_scrape_helper.py --scan        only re-check an existing build
     python tools/make_scrape_helper.py --with-screenscraper-dev
         PRIVATE build for the owner's own use, only after ScreenScraper's OK: builds in the developer
-        access from %APPDATA%/RetroShelfHelper/screenscraper-dev.json (scrambled) and writes  [RENAME-STEP2]
+        access from %APPDATA%/CartShelfHelper/screenscraper-dev.json (scrambled) and writes
         dist/ScrapeHelper-PRIVATE/ + ScrapeHelper-PRIVATE.zip. Never share or install that one.
 
 Default (2026-11-22, owner's rule via the manager: never ship our dev login): NOTHING of
@@ -67,8 +67,8 @@ SD card. Put the card in your PC, start ScrapeHelper.exe, pick the card, press S
 - It searches with your own game names from CartShelf (About this game > Name) when you gave one.
 - Prefer a full scraping tool? Skraper (https://www.skraper.net/) works with CartShelf too.
 
-Your key is kept on this PC only (%APPDATA%\\RetroShelfHelper). Downloads are cached in
-%LOCALAPPDATA%\\RetroShelfHelper so a second run doesn't ask the servers again.
+Your key is kept on this PC only (%APPDATA%\\CartShelfHelper). Downloads are cached in
+%LOCALAPPDATA%\\CartShelfHelper so a second run doesn't ask the servers again.
 
 LICENCE
 CartShelf is free software under the GNU General Public License, version 3 or later: LICENSE.txt.
@@ -97,7 +97,7 @@ def outputs(with_dev: bool) -> tuple:
 
 def dev_module(with_dev: bool) -> Path | None:
     """ScreenScraper developer access, ONLY for --with-screenscraper-dev: from the owner's own file
-    (%APPDATA%/RetroShelfHelper/screenscraper-dev.json, never in the repo), written as a scrambled  [RENAME-STEP2]
+    (%APPDATA%/CartShelfHelper/screenscraper-dev.json, never in the repo), written as a scrambled
     module into the build folder only. Otherwise None and the build folder holds no such module."""
     sys.path.insert(0, str(ROOT))
     from scrapehelper import devkeys
@@ -137,7 +137,7 @@ def committed_source(ref: str = "HEAD") -> Path:
     commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", ref + "^{commit}"],
                             capture_output=True, text=True, timeout=60, check=True).stdout.strip()
     print(f"building from {ref} = {commit}")
-    tar = subprocess.run(["git", "-C", str(ROOT), "archive", "--format=tar", commit, "scrapehelper", "cartshelf"],
+    tar = subprocess.run(["git", "-C", str(ROOT), "archive", "--format=tar", commit, "scrapehelper", "cartshelf", "romtools"],
                          capture_output=True, timeout=120, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
         members = t.getmembers()
@@ -146,14 +146,14 @@ def committed_source(ref: str = "HEAD") -> Path:
             if name.is_absolute() or ".." in name.parts or not (m.isfile() or m.isdir()):
                 raise SystemExit(f"unexpected entry in git archive: {m.name}")
         t.extractall(src, members=members)
-    dirty = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "--", "scrapehelper", "cartshelf"],
+    dirty = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "--", "scrapehelper", "cartshelf", "romtools"],
                            capture_output=True, text=True, timeout=60).stdout.strip()
     if dirty:
         print("not included (uncommitted in the working folder):")
         for line in dirty.splitlines():
             print("  " + line)
     unpushed = subprocess.run(["git", "-C", str(ROOT), "log", "--oneline", f"{commit}..HEAD", "--",
-                               "scrapehelper", "cartshelf"], capture_output=True, text=True, timeout=60).stdout.strip()
+                               "scrapehelper", "cartshelf", "romtools"], capture_output=True, text=True, timeout=60).stdout.strip()
     if unpushed:
         print(f"not included (committed after {ref}):")
         for line in unpushed.splitlines():

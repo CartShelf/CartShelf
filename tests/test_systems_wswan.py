@@ -21,8 +21,11 @@ class WonderSwanTests(unittest.TestCase):
             self.assertIn("wswanc", [s.id for s in systems.for_build(build)], build)
         s = systems.BY_ID["wswanc"]
         self.assertEqual(set(s.extensions), {".ws", ".wsc", ".pc2", ".zip", ".7z"})
-        self.assertEqual((s.media, s.folders), ("gb", ("wswan", "wonderswan", "wonderswancolor")))
-        self.assertEqual(STAND_IN["wswanc"], "ports")
+        self.assertEqual((s.media, s.folders), ("wsc", ("wswan", "wonderswan", "wonderswancolor")))   # its own cart (2026-12-01)
+        self.assertNotIn("wswanc", STAND_IN)                                 # and its own console icon
+        root = Path(__file__).resolve().parent.parent / "assets"
+        for f in ("carts/wsc.png", "consoles_drawn/wswanc.png", "shells/wsc.json", "console_shells/wswanc.json"):
+            self.assertTrue((root / f).is_file(), f)
         self.assertIn("wswanc", badges.COLOURS)
         self.assertIn("wswanc", demo_games.GAMES)
         self.assertEqual(systems.SYSTEMS[-1].id, "ports")

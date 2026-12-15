@@ -147,7 +147,7 @@ def setup(cfg) -> None:
     from . import epic_covers
     epic_covers.configure(cfg)      # "Download Epic covers" (default off)
     from . import emulator_places
-    emulator_places.warm()          # (RetroShelf.exe only) so the first game doesn't wait for it  # RENAME-STEP2
+    emulator_places.warm()          # (CartShelf.exe only) so the first game doesn't wait for it
     try:
         icons.refresh(cfg.data_dir)   # the launchers' own icons for the Systems page (never shipped)
     except Exception as exc:          # an icon is never worth a failed start

@@ -11,7 +11,7 @@ from __future__ import annotations
 import sys
 
 NAME = "Local\\CartShelf-running"           # this Windows session's; never Global\ (that would need rights)
-OLD_NAME = "Local\\RetroShelf-running"      # the name before the rename: held too (an older Scrape Helper asks for it), and asked for  # RENAME-STEP2
+OLD_NAME = "Local\\RetroShelf-running"      # the name before the rename: held too (an older Scrape Helper asks for it), and asked for  # OLD-NAME
 SYNCHRONIZE = 0x00100000
 NOT_FOUND = 2                                # ERROR_FILE_NOT_FOUND: no such name, nobody holds it
 _HELD: list = []                             # the handle, kept for as long as CartShelf runs

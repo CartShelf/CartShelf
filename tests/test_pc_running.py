@@ -83,7 +83,7 @@ class MutexTests(unittest.TestCase):
 
     def test_main_holds_it_on_the_pc_build_only(self):
         src = (ROOT / "main.py").read_text(encoding="utf-8")
-        pc_branch = src[src.index('== "pc":'):src.index("else:\n        start()")]
+        pc_branch = src[src.index('== "pc":'):src.index("else:\n        _fault_log(")]
         self.assertIn("running.hold()", pc_branch)
         self.assertEqual(src.count("running.hold()"), 1)
 

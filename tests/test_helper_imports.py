@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD_HAS = {"pygame"}                        # the venv's packages the helper may use (PyInstaller's own aren't for it)
-OURS = {"scrapehelper", "cartshelf", "scrapehelper_dev"}   # scrapehelper_dev: the private build's generated module
+OURS = {"scrapehelper", "cartshelf", "romtools", "scrapehelper_dev"}   # scrapehelper_dev: the private build's generated module; romtools: the Games tab (in the build since 2026-12-02)
 VENV = ROOT / "dist" / "demo-build" / "venv-3.11.9" / "Scripts" / "python.exe"
 # CartShelf's Android package only ever runs on Android (its imports of jnius / android are reached through functions the
 # helper never calls); everything else the helper can reach is checked

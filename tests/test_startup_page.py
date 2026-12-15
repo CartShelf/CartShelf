@@ -51,9 +51,12 @@ class Places(Base):
         with mock.patch.object(menus, "on_device", lambda: True), mock.patch.object(menus, "boot_script_installed", lambda: True):
             self.assertNotIn("Start-up", self.labels(menus.system_menu(a)))
             self.assertEqual(self.labels(menus.advanced(a))[-1], "Start-up")
-            self.assertEqual(self.labels(menus.startup_page(a)), ["Start on", "Fast start-up", "Start at power-on"])
+            self.assertEqual(self.labels(menus.startup_page(a)), ["Start on", "Fast start-up", "Start at power-on",
+                                                                   "Never sleep (testing)"])   # (testing, off: knulli_saver.py, 2026-12-01)
             for page in (menus.system_menu(a), menus.advanced(a), menus.library_page(a)):
-                self.assertLessEqual(len(page.items), 7, page.title)
+                # owner 2026-12-01: "we can allow scrolling on sp menus if we must, I just want to avoid it where possible";
+                # Advanced on the handheld may have 8 ("Allow 8 rows": In-game menu under While playing)
+                self.assertLessEqual(len(page.items), 8 if page.title == "Advanced" else 7, page.title)
         self.assertEqual(self.where(a, "Fast start-up"), ["System > Advanced > Start-up"])
         self.assertNotIn("Start-up", self.labels(menus.library_page(a)))
 

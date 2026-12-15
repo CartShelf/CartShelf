@@ -41,7 +41,7 @@ CartShelf is a frontend: it starts your games in the emulators you already have.
 | Platform | Status | Good to know |
 |---|---|---|
 | **Windows PC** | **Beta**, free | Also shows your installed Steam, Epic and Minecraft games |
-| **Handheld** | **Beta**, free | Needs Knulli. Tested on the RG SP; others untested |
+| **Handheld** | **Beta**, free | Needs Knulli. Tested on the Anbernic RG SP; others untested |
 | **Android** | For patrons | Android 11+, 64-bit. Tested on one phone, the Galaxy Z Flip8 |
 
 > **Bring your own games.** CartShelf comes with no ROMs, BIOS files, firmware, keys, emulators or game art.
@@ -127,7 +127,7 @@ The first public version is **0.9 beta**, for Windows and the Knulli handheld.
 
 Every line of CartShelf's code was written by Claude, Anthropic's AI. That includes the code that draws the carts, consoles and menus, the tests, and the build and release tools. A person guides it: they decide what CartShelf should do, how it should look and feel, and they test it on real devices. They did no programming and take no technical credit.
 
-# Using RetroShelf
+# Using CartShelf
 
 ## Try it on a PC
 
@@ -183,7 +183,7 @@ To run the tests:
 python -m unittest discover tests
 ```
 
-## Install on the RG SP (Knulli)
+## Install on the Anbernic RG SP (Knulli)
 
 **Quick way:** put the card Knulli stores your games on into the PC (with two SD
 cards that's usually the second one; check `sharedevice` in the OS card's
@@ -326,7 +326,7 @@ table under [Try it on a PC](#try-it-on-a-pc)). The phone's corners only work if
 Kiosk mode was turned on with a finger.
 
 The full menu opens. To leave kiosk mode, go to **System > Advanced > Kiosk mode**
-and switch **Kiosk mode** off. Close the menu without doing that and it locks again.
+(on the RG SP: **System > Advanced > Security > Kiosk mode**) and switch **Kiosk mode** off. Close the menu without doing that and it locks again.
 
 **The last way out:** close CartShelf (**Alt+F4** on a PC), open `config.json` in a
 text editor, change `"kiosk": true` to `"kiosk": false`, save it and start
@@ -339,11 +339,33 @@ CartShelf again. It is here:
 | Android | `CartShelf/config.json` in the shared storage (`/storage/emulated/0`; a RetroShelf folder is copied over once) |
 | From the source code | `dev_data/config.json` |
 
+## Press-code lock (RG SP)
+
+A security option, off until you turn it on: **System > Advanced > Security >
+Lock with a press code**. Press 4 to 6 buttons (d-pad, A, B, X, Y, L1, R1, L2,
+R2), START, then the same again and START. From then on the RG SP asks for the
+code when it is switched on and when it wakes from sleep. The screen shows one
+dot per press, never the buttons. Five wrong codes in a row mean a 30 second wait.
+Restarting CartShelf without a sleep (for example after a game, when CartShelf
+closes while playing) doesn't ask again.
+
+**Forgot the code?** Either way switches the lock off and changes nothing else:
+
+- Put an empty file called `cartshelf-unlock.txt` at the top of the games SD card
+  (next to the `roms` folder) and switch the RG SP on. CartShelf deletes the file
+  and says the lock is off.
+- Over SSH: in `/userdata/system/cartshelf/config.json` change `"press_lock": true`
+  to `"press_lock": false` and restart CartShelf.
+
+The lock keeps people out of CartShelf. It doesn't encrypt anything: whoever puts
+the SD card in a computer can still read it. A sleep during a game shows the lock
+when the game ends.
+
 ## Cart colours
 
 Like slot, carts can be any colour. START on a game > **Cart colour**:
 
-- **Colour:** Original (the cart picture as it is), From label art (a colour
+- **Colour:** Original (the cart picture as it is), Match label (a colour
   that suits the game's art), a palette (grey, black, white, Atomic purple, red,
   orange, yellow, green, teal, blue, pink), or your own with Hue / Richness /
   Brightness.

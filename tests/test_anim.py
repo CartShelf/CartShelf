@@ -31,7 +31,9 @@ class EasingTests(unittest.TestCase):
 
     def test_kinds(self):
         self.assertEqual(anim.kind_of("disc"), "disc")
-        self.assertEqual(anim.kind_of("port"), "box")
+        self.assertEqual(anim.kind_of("port"), "cart")       # owner 2026-12-11: the Deck goes into the bay like the DS cart
+        self.assertEqual(anim.kind_of("plain"), "box")
+        self.assertEqual(anim.kind_of("port"), anim.kind_of("nds"))
         self.assertEqual(anim.kind_of("gba"), "cart")
 
 
