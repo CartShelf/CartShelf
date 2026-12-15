@@ -33,7 +33,7 @@ class PortsBlack(unittest.TestCase):
 
     def test_a_new_install_gets_no_ports_colour(self):
         self.assertNotIn("ports", first_run.THEME.get("cart_systems", {}))
-        self.assertEqual(first_run.THEME["preset"], "desk")                      # the rest of the built-in look stays
+        self.assertEqual(first_run.THEME["scene"], "wall")                       # the rest of the built-in look stays
         self.assertEqual(shells.resolve(Theme(**{k: v for k, v in first_run.THEME.items()}), PORT), ("original", "solid"))
 
     def test_the_built_in_blue_goes_once(self):

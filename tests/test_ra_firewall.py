@@ -187,7 +187,8 @@ class Boot(unittest.TestCase):
         self.assertLess(s.index("\tra_guard\n", start), s.index('[ -f "$DATA/disable" ]', start))
         guard = s[s.index("ra_guard() {"):s.index("}\n", s.index("ra_guard() {"))]
         self.assertIn('/bin/sh "$fw" ensure', guard)
-        self.assertIn("knulli-settings-set global.retroarch.network_cmd_enable false", guard)
+        self.assertIn('"$KSS" global.retroarch.network_cmd_enable false', guard)
+        self.assertIn("KSS=$KB/knulli-settings-set", s)          # (batocera-settings-set only where Knulli's isn't: Gladiator II)
 
 
 if __name__ == "__main__":

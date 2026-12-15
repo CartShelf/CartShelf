@@ -148,6 +148,7 @@ class Wizard:
         self.deadline = time.monotonic() + self.SKIP_AFTER
         self.guid = None           # PC: the controller it is for (pc/pads.py); the first one pressed, if not given
         self.held = None           # START down now: (signature, since), until it is let go (wizard_hold.py)
+        self.last_set = None       # (action, monotonic time) of the button just set: drawn with a short flash
 
 
 # Android (A5): screen size changes, going to / coming back from the background (another app, an emulator)
@@ -176,6 +177,8 @@ class App:
         self._steps = None if headless else start_steps.Steps()   # cartshelf.log's "start-up steps" line at the first frame
         self.cfg = cfg
         safe_fs.only_for(cfg.data_dir, getattr(cfg, "secrets_dir", None))
+        from . import first_run        # asked before the welcome page's save below: after it no folder looks new (2026-12-15)
+        new = not headless and first_run.is_new(cfg.data_dir)
         from . import welcome          # a new handheld: every choice that changes Knulli saved Off first, before anything else writes
         welcome.first_start(cfg, headless)       # config.json (welcome.py; owner 2026-12-01)
         from . import handoff
@@ -189,9 +192,8 @@ class App:
         self._warm_later = []                   # any start with a screen: the warm-up's other pieces, one per still frame (_warm_tick)
         self._awards_due = False                # after a handed-over game: RetroAchievements' refresh, once the shelf is still
         video.SCREEN = (cfg.width, cfg.height)   # "behind" video frames at the canvas size (PC: 852 wide)
-        if not headless:   # a new install starts with the built-in look (owner's theme, 2026-11-22); headless
-            from . import first_run   # runs (tests, previews, the self-test, diagnostics) keep the plain defaults
-            first_run.apply(cfg)
+        if new:            # a new install starts with the built-in look (owner's theme, 2026-11-22); headless
+            first_run.apply(cfg, new=True)   # runs (tests, previews, the self-test, diagnostics) keep the plain defaults
         self.state = State.load(cfg.data_dir / "state.json")
         pygame.display.init()
         pygame.font.init()
@@ -512,7 +514,14 @@ class App:
         # the button setup starts by itself on the device only; a PC uses the keyboard and SDL's
         # standard pad mapping (START > Controllers > Set up controller is still there) (2026-11-22)
         if on_device() and not headless and self.input.joysticks and not self.state.joy_map:
-            self.wizard = Wizard()
+            from . import knulli_pads      # Knulli already knows the built-in pad: its buttons, no setup (owner, 2026-12-15)
+            known = knulli_pads.for_pads(self.input.joysticks)
+            if known:
+                self.state.joy_map = known
+                self.input.joy_map = dict(known)
+                self.state.save()
+            else:                          # a pad Knulli doesn't know: Button setup as before
+                self.wizard = Wizard()
         elif on_device() and self.needs_trigger_setup():   # a button map from before L2 / R2 were used: ask once
             self.state.asked_triggers = True
             self.state.save()
@@ -607,6 +616,9 @@ class App:
     def _normal_units(self) -> tuple:
         """The profile's canvas in the handheld's units (the PC: 852 x 480)."""
         prof = profiles.PROFILES.get(getattr(self.cfg, "profile", "") or "", profiles.DESKTOP_DEV)
+        if prof.device:   # a handheld profile run on a PC (CARTSHELF_SCREEN tests): the units its screen gave (config.load_config)
+            k = getattr(self.cfg, "draw_scale", 1.0) or 1.0
+            return int(round(self.cfg.width / k)), int(round(self.cfg.height / k))
         return prof.width or 852, prof.height
 
     def _fit_canvas(self, units) -> None:
@@ -3294,6 +3306,7 @@ class App:
                     continue
                 wz.guid = pad[0]
             wz.map[sig] = wz.steps[wz.step][0]
+            wz.last_set = (wz.steps[wz.step][0], time.monotonic())   # its symbol flashes green (button_symbols.py)
             self._wizard_next(now)
             break
 
@@ -3373,6 +3386,23 @@ class App:
         except Exception:  # noqa: BLE001 - a head start must never stop CartShelf
             log.exception("warm-up piece failed")
 
+    def _levels_to_menu(self) -> None:
+        """A volume / brightness key pressed while Display & Sound is open: its row shows the new level (RG35XX SP test
+        2026-12-15: the keys changed it, the row kept the old one). Only the row's value: nothing is set again."""
+        levels = self.levels
+        latest = getattr(levels, "latest", None) if levels is not None else None
+        if latest is None or latest is getattr(self, "_levels_seen", None):
+            return
+        self._levels_seen = latest
+        if self.menu is None:
+            return
+        label = {"volume": "Volume", "brightness": "Brightness"}.get(latest[0])
+        for item in self.menu.items:
+            if item.label == label and item.kind == "slider" and item.value != latest[1]:
+                item.value = latest[1]
+                if getattr(self, "redraw", None) is not None:
+                    self.redraw.force("level row")
+
     def update(self, dt: float, now: float):
         dt = min(dt, 0.1)  # a game just ran for minutes: don't skip animations
         self.t += dt
@@ -3383,6 +3413,7 @@ class App:
             self._prep_at = None
             self.renderer.art.start_prep(self._prep_order())
         self._warm_tick()
+        self._levels_to_menu()
         if self.loading:
             self._loading_tick()
         seal_stamp.tick(self)
@@ -3435,6 +3466,9 @@ class App:
         self._r_tick()
         self.check_remote_launch(now)
         self.remote_cmd.check(self, now)
+        if self.t > 5.0:                          # (not during start-up)
+            from . import drop_sort
+            drop_sort.tick(self, now)             # the drop folder over File sharing (drop_sort.py; the handheld only)
         self._update_video(now)
         if self.ffmpeg_line is not None:
             self.ffmpeg_line.tick(self)

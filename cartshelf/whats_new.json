@@ -1,5 +1,56 @@
 {
   "_about": "Made by tools/release_notes.py sync from the GitHub releases' 'Notable changes' lists: edit the release notes, not this file. Newest version first; inside a version, most important first. rank 1 = notable, 3 = smaller (shown only after a one-version update).",
+  "0.9.11": [
+    {
+      "icon": "network",
+      "head": "Drop folder",
+      "line": "Copy games into \"Drop games here\"; CartShelf puts each on its shelf.",
+      "where": "Controls & Wi-Fi > File sharing",
+      "rank": 1
+    },
+    {
+      "icon": "",
+      "head": "Button setup",
+      "line": "CartShelf reads your buttons from Knulli, so setup is rarely needed.",
+      "where": "",
+      "rank": 1
+    },
+    {
+      "icon": "",
+      "head": "640x480 screens",
+      "line": "CartShelf fits 4:3 handhelds like the RG35XX SP.",
+      "where": "",
+      "rank": 1
+    },
+    {
+      "icon": "",
+      "head": "Volume keys",
+      "line": "They now work properly on older Knulli versions.",
+      "where": "",
+      "rank": 1
+    },
+    {
+      "icon": "",
+      "head": "New default look",
+      "line": "New installs start with a blue wall, Gumbo the cat and a rocket.",
+      "where": "",
+      "rank": 3
+    },
+    {
+      "icon": "",
+      "head": "Update check",
+      "line": "It looks once per power-on, at most every 6 hours.",
+      "where": "",
+      "rank": 3
+    },
+    {
+      "icon": "",
+      "head": "Video previews",
+      "line": "They no longer stay off when CartShelf is installed as a port.",
+      "where": "",
+      "rank": 3
+    }
+  ],
   "0.9.10": [
     {
       "icon": "",
@@ -32,13 +83,6 @@
       "rank": 1
     },
     {
-      "icon": "game",
-      "head": "Port updates",
-      "line": "With a store key, ports update and roll back.",
-      "where": "This game > Update",
-      "rank": 1
-    },
-    {
       "icon": "network",
       "head": "Sharing timer",
       "line": "File sharing can turn itself off after a while.",
@@ -50,13 +94,6 @@
       "head": "Updates ask first",
       "line": "Press A on \"Download update\" to get it.",
       "where": "System > System Information",
-      "rank": 3
-    },
-    {
-      "icon": "game",
-      "head": "Game files help",
-      "line": "A port missing its game files says what to copy.",
-      "where": "This game",
       "rank": 3
     }
   ],

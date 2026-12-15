@@ -23,6 +23,7 @@ What it does, on the handheld build only (the PC and Android keep their own idle
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import threading
 import time
 
@@ -37,6 +38,8 @@ POLL_REST_S = 0.04   # ... and while resting (r5: was 0.02; only the press that 
 FOREIGN_EVERY = 5.0  # seconds between looks for a game CartShelf didn't start (device only)
 FOREIGN_FULL = 60.0  # ... and between looks that read every process again (the others read only new ones)
 GAME_PATHS = ("/userdata/roms/",)    # a process with one of these in its command line is a game (emulatorlauncher -rom, a port's .sh)
+OWN_APP = str(Path(__file__).resolve().parent.parent) + os.sep   # CartShelf's own folder: a Port install lives under roms/ports/,
+# and its helpers (device/knulli/wifi-wake.sh ...) are no game (RG35XX SP test 2026-12-15: "a game outside CartShelf" after every start)
 
 _WAKE = [None]       # (no longer posted: kept so drop_wakes stays harmless)
 _WOKEN = threading.Event()   # wake() sets it; wait_for_event ends on it
@@ -83,7 +86,7 @@ def wait_for_event(seconds: float, poll: float = POLL_S, clock=time.monotonic, s
         sleep(min(poll, left))
 
 
-def foreign_game(proc: str = "/proc", me: int | None = None, paths=GAME_PATHS, seen: dict | None = None):
+def foreign_game(proc: str = "/proc", me: int | None = None, paths=GAME_PATHS, seen: dict | None = None, own: str = OWN_APP):
     """The command line (shortened) of a running game that isn't CartShelf's own (not this process, not its children, e.g. the
     video snap's ffmpeg reading a clip under /userdata/roms), or None. ~one small read per process; never raises.
     `seen` (App keeps one): pid -> False for a process already found not to be a game, so each look reads only the processes
@@ -107,7 +110,7 @@ def foreign_game(proc: str = "/proc", me: int | None = None, paths=GAME_PATHS, s
         except OSError:
             continue
         argv = " ".join(args)
-        if not is_game(args, paths):
+        if not is_game(args, paths) or (own and own in argv):
             if seen is not None:
                 seen[d] = False
             continue

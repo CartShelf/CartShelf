@@ -99,7 +99,8 @@ class SwitchTests(unittest.TestCase):
 
     def test_off_and_nothing_done_by_looking(self):
         self.assertEqual((self.row().kind, self.row().value), ("toggle", False))
-        self.assertIn("asks how long", self.row().help)
+        self.assertIn("never public wi-fi", self.row().help.lower())     # owner 12-15: never on public Wi-Fi
+        self.assertIn("Drop games here", self.row().help)          # the drop folder (drop_sort.py)
         self.assertEqual(self.app.menu.items[2].value, "Home (192.168.1.60)")     # network and address on one row
         self.app.render()
         self.assertEqual(self.did(), [])
@@ -165,7 +166,7 @@ class SwitchTests(unittest.TestCase):
         self.assertTrue(kw["start_new_session"])
         for w in ("\\\\192.168.1.60\\share", "user root", "password linux", "until"):
             self.assertIn(w, self.row().help)
-        self.assertTrue(self.app.toast[0].startswith("File sharing is on: \\\\192.168.1.60\\share, until"))
+        self.assertTrue(self.app.toast[0].startswith("File sharing is on: \\\\192.168.1.60\\share\\Drop games here, until"))
         self.dev.calls.clear()
         self.press("a")                                          # On -> Off: no question
         self.wait()
@@ -191,7 +192,7 @@ class SwitchTests(unittest.TestCase):
     def test_never_off_is_in_the_start_up_list_then_off_again(self):
         self.turn_on(rights=4)
         self.assertEqual(self.did(), ["knulli-services enable samba", "knulli-services start samba"])
-        self.assertEqual(self.app.toast[0], "File sharing is on: \\\\192.168.1.60\\share")
+        self.assertEqual(self.app.toast[0], "File sharing is on: \\\\192.168.1.60\\share\\Drop games here")
         self.assertEqual((self.row().value, sw.mode(self.app)), (True, "never"))
         self.assertIn("until you turn it off", self.row().help)
         self.assertEqual(self.dev.conf.get("system.services").split(), ["ssh", "other_service", "samba"])
@@ -203,7 +204,8 @@ class SwitchTests(unittest.TestCase):
         self.wait()
         self.assertEqual(self.did(), ["knulli-services stop samba", "knulli-services disable samba"])
         self.assertEqual((self.app.toast[0], self.row().value), ("File sharing is off", False))
-        self.assertIn("asks how long", self.row().help)
+        self.assertIn("never public wi-fi", self.row().help.lower())     # owner 12-15: never on public Wi-Fi
+        self.assertIn("Drop games here", self.row().help)          # the drop folder (drop_sort.py)
         self.assertEqual(self.dev.conf.get("system.services").split(), ["ssh", "other_service"])
 
     def test_a_timer_past_its_time_ends_it(self):
@@ -258,7 +260,7 @@ class SwitchTests(unittest.TestCase):
         said = [ln for words in ls for ln in ml.wrap(words, font(Px(20)), 720 - Px(180), 3)]
         self.assertLessEqual(len(said), 3, said)                  # 3 lines: the three buttons stay clear of the help line
         self.assertNotIn("...", " ".join(said))
-        for w in ("\\\\192.168.1.60\\share", "root", "linux", "Anyone"):
+        for w in ("\\\\192.168.1.60\\share\\Drop games here", "root", "linux", "anyone", "public Wi-Fi", "trust"):
             self.assertIn(w, " ".join(ls))
         q = self.question()
         q.sel = 1

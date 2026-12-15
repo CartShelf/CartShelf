@@ -27,6 +27,7 @@ from .bars import (BAY_STYLES, CONSOLE_BARS, OLD_STYLES, ZOOM, bar_height, bar_l
                    draw_bar_front, fitted_width, slot_for)    # functions: they run several times a frame; SP render, 2026-12-06)
 from . import desk_look, wall_scene   # (slot_show stays in its functions: PC only, never loaded on other builds)
 from .shapes import bottom_of
+from .profiles import NORMAL_LAYOUT
 from .state import played_text
 
 log = logging.getLogger(__name__)
@@ -931,7 +932,7 @@ class Renderer:
             self._backdrop = c.copy()
             self._panel_in_backdrop = None
             self._backdrop_kept = (bg, made, self._backdrop.copy()) if made is not None else None
-        elif self.w * 2 < self.h * 3:
+        elif self.w * 2 < self.h * 3 and not NORMAL_LAYOUT[0]:   # (= compact_look.is_compact; the d-pad handhelds never)
             # narrower than 3:2 (Android: the Flip's cover screen, square / 4:3 handhelds): the owner's "cover B"
             # compact view replaces the shelf / Systems scene only (compact_look.py). Never true on the SP (exactly
             # 3:2), 16:9 or wider canvases; everything above (menus, search, studio...) and the overlays are unchanged.
@@ -970,8 +971,8 @@ class Renderer:
         self._status_drop = P(34) if self._status_where(app) == "top-busy" else 0   # level card under the pill
         if app.job:
             self._job(c, app.job.progress)
-        if app.menu and not self._typing(app):
-            self._menu(c, app)
+        if app.menu and not self._typing(app) and not app.wizard:   # button setup first: a first start opens both (welcome
+            self._menu(c, app)                                         # page + setup), and the setup gets the presses (RG35XX SP 12-15)
         if app.entry:
             inp = getattr(app, "input", None)
             if getattr(inp, "remote", False) and inp.last_device == "touch":   # Android and a finger
@@ -2132,26 +2133,40 @@ class Renderer:
             c.blit(img, (rect.centerx - img.get_width() / 2, rect.y + P(30) + i * P(42)))
 
     def _wizard(self, c, app):
+        """Button setup's card: "Press (A)" with the button's own little symbol, and a small handheld face with that
+        button lit and the ones already set in green (owner, 2026-12-15: "I want little button symbols")."""
         wz = app.wizard
-        from . import wizard_hold
-        _, label, optional = wz.steps[wz.step]
+        from . import button_symbols as bs, wizard_hold
+        action, label, optional = wz.steps[wz.step]
         hint = wizard_hold.extra_line(app, wz, optional)   # "Hold START to cancel.": a handheld says it in the step's line,
-        rect = self._panel(c, 520, 262 if wizard_hold.can_cancel(app, wz) else 230)   # else a line under the bar (owner, 2026-12-06)
+        extra = bs.PAD_H + 4                                # else a line under the bar (owner, 2026-12-06)
+        rect = self._panel(c, 520, (262 if wizard_hold.can_cancel(app, wz) else 230) + extra)
         c.blit(font(P(22)).render("Button setup", True, (200, 200, 210)), (rect.x + P(26), rect.y + P(20)))
         c.blit(font(P(18)).render(f"{wz.step + 1} / {len(wz.steps)}", True, (160, 160, 170)),
                (rect.right - P(70), rect.y + P(22)))
-        big = font(P(46)).render(f"Press {label}", True, (255, 255, 255))
-        c.blit(big, (rect.centerx - big.get_width() / 2, rect.y + P(80)))
+        press = font(P(46)).render("Press", True, (255, 255, 255))
+        mid = rect.y + P(80) + press.get_height() // 2
+        size = 40
+        scratch = pygame.Surface((P(size * 5), P(size) + 2), pygame.SRCALPHA)
+        bw = bs.badge(scratch, 0, P(size) // 2, action, size)
+        x = rect.centerx - (press.get_width() + P(14) + bw) // 2
+        c.blit(press, (x, mid - press.get_height() // 2))
+        bs.badge(c, x + press.get_width() + P(14), mid, action, size)
+        flash = None
+        if wz.last_set is not None:
+            flash = (wz.last_set[0], time.monotonic() - wz.last_set[1])
+        bs.pad(c, rect.centerx - P(bs.PAD_W) // 2, rect.y + P(132), action, set(wz.map.values()), flash)
+        y = rect.y + extra
         note = wizard_hold.note(app, wz, optional)
         small = font(P(18)).render(note, True, (180, 180, 190))
-        c.blit(small, (rect.centerx - small.get_width() / 2, rect.y + P(160)))
+        c.blit(small, (rect.centerx - small.get_width() / 2, y + P(160)))
         if optional:
             left = max(0.0, wz.deadline - time.monotonic())
-            pygame.draw.rect(c, (90, 90, 100), (rect.x + P(40), rect.y + P(196), rect.w - P(80), P(6)),
+            pygame.draw.rect(c, (90, 90, 100), (rect.x + P(40), y + P(196), rect.w - P(80), P(6)),
                              border_radius=P(3))
             pygame.draw.rect(c, (200, 200, 210),
-                             (rect.x + P(40), rect.y + P(196), int((rect.w - P(80)) * left / wz.SKIP_AFTER), P(6)),
+                             (rect.x + P(40), y + P(196), int((rect.w - P(80)) * left / wz.SKIP_AFTER), P(6)),
                              border_radius=P(3))
         if hint:                                     # info text, a line of its own (not a row)
             line = font(P(18)).render(wizard_hold.HINT, True, (180, 180, 190))
-            c.blit(line, (rect.centerx - line.get_width() / 2, rect.y + P(218)))
+            c.blit(line, (rect.centerx - line.get_width() / 2, y + P(218)))

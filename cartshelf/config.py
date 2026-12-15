@@ -241,6 +241,13 @@ def load_config(roms: str | None = None, data: str | None = None,
     from . import scale as scale_module
     cfg.draw_scale = draw if draw > 0 else 1.0
     units = (prof.width, prof.height)
+    profiles.NORMAL_LAYOUT[0] = prof.device   # a d-pad handheld: the normal shelf at any shape (compact_look.is_compact)
+    if prof.device:   # a Knulli handheld: the canvas from its screen (owner 2026-12-15); the RG SP's 720x480 = as before
+        screen = profiles.handheld_screen(sdl=on_device())   # (not screen_size: that one is Android's)
+        if screen and tuple(screen) != profiles.HANDHELD_SCREEN:
+            units, cfg.draw_scale = profiles.handheld_units(*screen)
+            cfg.width, cfg.height = units
+            log.info("screen %dx%d: canvas %dx%d units, drawn x%g", screen[0], screen[1], units[0], units[1], cfg.draw_scale)
     if prof.width == 0:   # "from the display" (Android): the width (or a compact height) from the screen's shape
         cfg.layout, units = profiles.units_for(*(screen_size or DEFAULT_SCREEN))
         cfg.width, cfg.height = units

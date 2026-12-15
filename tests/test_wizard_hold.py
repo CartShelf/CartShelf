@@ -224,7 +224,7 @@ class HoldStart(unittest.TestCase):
     def test_the_handheld_card_says_hold_start_in_place_of_the_keyboard(self):
         self.assertEqual(self.app.build, "lite")
         drawn = self.card()
-        self.assertIn("Press UP", drawn)
+        self.assertIn("Press", drawn)   # the button is its symbol now (button_symbols.py)
         self.assertEqual(drawn.count(wizard_hold.HINT), 1)
         self.assertNotIn("Any key on a keyboard cancels setup.", drawn)
         x = next(i for i, s in enumerate(self.app.wizard.steps) if s[0] == "x")
@@ -240,7 +240,7 @@ class HoldStart(unittest.TestCase):
     def test_no_start_known_no_hint(self):
         self.app.state.joy_map, self.app.input.joy_map = {}, {}
         drawn = self.card()
-        self.assertIn("Press UP", drawn)
+        self.assertIn("Press", drawn)   # the button is its symbol now (button_symbols.py)
         self.assertNotIn(wizard_hold.HINT, drawn)           # nothing to hold yet: no promise on screen
         self.assertIn("Any key on a keyboard cancels setup.", drawn)    # (as before)
 

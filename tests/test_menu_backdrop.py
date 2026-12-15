@@ -26,7 +26,7 @@ class MenuBackdropTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         cfg = load_config(str(ROOT / "dev_roms"), str(Path(self.tmp.name) / "data"), dry_run=True, windowed=True,
                           profile="rg34xx-sp")
-        first_run.apply(cfg)              # the desk scene with stickers: the costly backdrop
+        first_run.apply(cfg)              # the house wall with stickers: a costly backdrop
         self.app = App(cfg, headless=True)
         for i in range(10):
             self.app.update(1 / 60, time.monotonic() + i / 60)

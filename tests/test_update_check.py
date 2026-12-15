@@ -87,18 +87,28 @@ class Base(unittest.TestCase):
         self.routes.write_text(UP)
         self.app = FakeApp(self.data)
 
-    def run_check(self, gh, wait_max=30.0, sleeps=None):
+    def run_check(self, gh, wait_max=30.0, sleeps=None, boot="boot-1", now=None):
         def sleep(s):
             if sleeps is not None:
                 sleeps.append(s)
                 if len(sleeps) == 3:
                     self.routes.write_text(UP)     # Wi-Fi comes up while it waits
-        update_check.after_start(self.app, opener=gh, routes=self.routes, sleep=sleep, step=1.0, wait_max=wait_max)
+        bp = self.dir / "boot_id"
+        bp.write_text(boot + "\n")
+        update_check.after_start(self.app, opener=gh, routes=self.routes, sleep=sleep, step=1.0, wait_max=wait_max,
+                                 boot_path=bp, clock=(lambda: now) if now is not None else time.time)
+        job = getattr(self.app, "_update_check", None)
+        if job is None:
+            return None
         for _ in range(200):
-            if self.app._update_check["done"]:
-                return self.app._update_check
+            if job["done"]:
+                return job
             time.sleep(0.01)
         self.fail("the check didn't finish")
+
+    def restart(self):
+        """CartShelf starts again (a crash, after Melee): a new App, the same data folder."""
+        self.app = FakeApp(self.data)
 
 
 class Online(unittest.TestCase):
@@ -157,6 +167,56 @@ class Check(Base):
         self.app.cfg.update_check = False
         update_check.after_start(self.app, opener=FakeGitHub(newer_version()), routes=self.routes)
         self.assertIsNone(getattr(self.app, "_update_check", None))
+
+
+class OncePerPowerOn(Base):
+    def test_a_restart_in_the_same_boot_never_checks_again(self):
+        gh = FakeGitHub(__version__)
+        self.run_check(gh, boot="A")
+        self.restart()
+        self.assertIsNone(self.run_check(gh, boot="A"))
+        self.assertEqual(gh.asked, [self_update.API])
+
+    def test_a_new_boot_within_6_hours_doesnt_look(self):
+        gh = FakeGitHub(__version__)
+        self.run_check(gh, boot="A", now=1_000_000)
+        self.restart()
+        self.run_check(gh, boot="B", now=1_000_000 + 5 * 3600)
+        self.assertEqual(gh.asked, [self_update.API])
+        self.restart()
+        self.run_check(gh, boot="C", now=1_000_000 + 7 * 3600)
+        self.assertEqual(gh.asked, [self_update.API] * 2)
+
+    def test_a_last_check_in_the_future_is_stale(self):
+        (self.data / "update").mkdir()
+        (self.data / "update" / "last-check").write_text("9999999999\n")
+        gh = FakeGitHub(__version__)
+        self.run_check(gh, now=1_000_000)
+        self.assertEqual(gh.asked, [self_update.API])
+
+    def test_no_answer_isnt_a_last_check(self):
+        self.run_check(FakeGitHub(newer_version(), broken=True), boot="A", now=1_000_000)
+        self.restart()
+        gh = FakeGitHub(newer_version())
+        job = self.run_check(gh, boot="B", now=1_000_100)
+        self.assertEqual(job["offer"]["version"], newer_version())
+
+    def test_no_wifi_this_boot_gives_up_until_the_next(self):
+        self.routes.write_text(DOWN)
+        gh = FakeGitHub(newer_version())
+        self.run_check(gh, wait_max=3.0, sleeps=[0, 0, 0, 0], boot="A")
+        self.restart()
+        self.routes.write_text(UP)
+        self.assertIsNone(self.run_check(gh, boot="A"))
+        self.assertEqual(gh.asked, [])
+
+    def test_wifi_off_in_settings_does_nothing(self):
+        self.app.device = SimpleNamespace(conf={"wifi.enabled": "0"})
+        gh = FakeGitHub(newer_version())
+        job = self.run_check(gh)
+        self.assertTrue(job["done"])
+        self.assertIsNone(job["offer"])
+        self.assertEqual(gh.asked, [])
 
 
 class PopUp(Base):

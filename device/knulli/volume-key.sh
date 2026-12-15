@@ -47,6 +47,9 @@
 MARK=${CARTSHELF_BRI_MARK:-/var/run/cartshelf-brightness-key}
 OLD_MARK=${CARTSHELF_BRI_OLD_MARK:-/var/run/retroshelf-brightness-key}  # OLD-NAME: read by CartShelf builds from before the rename
 HELD=${CARTSHELF_HELD:-/var/run/volume-button.held}         # Knulli's: volume-button-release deletes it when the key is let go
+if [ -z "$CARTSHELF_HELD" ] && grep -q 'volume-button-state\.flag' "${CARTSHELF_VOLUME_BUTTON:-/usr/bin/volume-button}" 2>/dev/null; then
+	HELD=/var/run/volume-button-state.flag                  # older Knulli (Gladiator II, RG35XX SP 2026-12-15) names it so (osd.knulli_held)
+fi
 LOOP=${CARTSHELF_BRI_LOOP:-/var/run/cartshelf-brightness-loop}
 DOWN=${CARTSHELF_KEY_DOWN:-/var/run/cartshelf-volume-key.down}   # a volume key is down since (time); gone when let go
 UP=${CARTSHELF_KEY_UP:-/var/run/cartshelf-volume-key.up}         # the last time one was let go

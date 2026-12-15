@@ -143,6 +143,8 @@ def draw(c, s: Search, backdrop=None) -> None:
     # the typed words in a cream box (project B: handheld units through P; centred on a wider canvas)
     dx = (c.get_width() - P(720)) // 2
     box = pygame.Rect(dx + P(250), P(26), P(430), P(38))
+    if box.right > c.get_width() - P(16):   # a canvas narrower than 720 (640, RG35XX SP): the box ends short of the edge
+        box.width = c.get_width() - P(16) - box.x
     if c.get_width() > P(WIDE_16_9 + 16):
         # wider than 16:9 (Android phones, flexible width 2026-11-22): the box is centred like the keyboard;
         # the SP (720) and the PC (1280) keep it beside the title exactly as before

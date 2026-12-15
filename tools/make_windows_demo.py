@@ -24,7 +24,7 @@ PYINSTALLER = "pyinstaller==6.22.3"
 # top-level files only: no backup sub-folders. 2026-11-21 (all Firefly art removed): the carts and the
 # drawn console icons; the start-up screen and Cart Editor backdrops are drawn in code (scene.backdrop).
 # assets/consoles_drawn is the one "CartShelf" set for every build (owner, 2026-11-22: no real names).
-ASSET_DIRS = ("carts", "consoles_drawn", "demo_labels")
+ASSET_DIRS = ("carts", "consoles_drawn", "demo_labels", "stickers")     # (stickers: a new install's Gumbo, first_run.PICTURES)
 ASSET_EXTS = {".png", ".json"}
 ASSET_SKIP: dict = {}
 

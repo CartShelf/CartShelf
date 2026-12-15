@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT))
 class BuildAssetTests(unittest.TestCase):
     def test_build_ships_only_existing_code_drawn_folders(self):
         import make_windows_demo as demo
-        self.assertEqual(demo.ASSET_DIRS, ("carts", "consoles_drawn", "demo_labels"))
+        self.assertEqual(demo.ASSET_DIRS, ("carts", "consoles_drawn", "demo_labels", "stickers"))
         for sub in demo.ASSET_DIRS:
             self.assertTrue((ROOT / "assets" / sub).is_dir(), sub)
         self.assertFalse({"consoles", "scenes"} & set(demo.ASSET_DIRS))
