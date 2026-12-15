@@ -220,6 +220,10 @@ class PopUp(Base):
         self.assertEqual(p.words()[2], ("Restart", "Not now"))
 
     def test_draws(self):
+        from cartshelf import art
+        pygame.init()
+        art._fonts.clear()                       # an earlier test may have quit pygame, leaving dead cached fonts
+        art._texts.clear()
         pygame.init()
         c = pygame.Surface((720, 480))
         update_check.draw_prompt(c, update_check.UpdatePrompt("1.2.3", size=1_700_000))
