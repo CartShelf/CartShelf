@@ -565,4 +565,4 @@ On a PC this is a dry run of the handheld version: it reads `dev_roms/` and only
 starts from `tools/pc_main.py`. Tests: `python tools/dev/test_brief.py`. This repository holds the Windows and handheld versions;
 the Android version's own files go to the people who receive that app.
 
-[Contributing](CONTRIBUTING.md) · [Handheld guide](docs/HANDHELD.md) · [Credits](CREDITS.md) · [Privacy](docs/PRIVACY.md) and [code signing](docs/CODE_SIGNING.md) (drafts)
+[Contributing](CONTRIBUTING.md) · [Handheld guide](docs/HANDHELD.md) · [Credits](CREDITS.md) · [Privacy](docs/PRIVACY.md) (draft) · [Code signing policy](docs/CODE_SIGNING.md)

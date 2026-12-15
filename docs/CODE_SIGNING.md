@@ -1,6 +1,6 @@
 # Code signing policy
 
-**DRAFT. CartShelf 0.9 is a beta and is NOT signed.** Nothing has been applied for or accepted.
+**CartShelf 0.9 is a beta and its downloads are not signed yet.** Signing through SignPath Foundation is being applied for (below).
 
 ## Today: the unsigned beta
 
