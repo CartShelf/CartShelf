@@ -44,6 +44,31 @@ class ReleaseCopyTests(unittest.TestCase):
             line = (Path(d) / "release" / "cartshelf.zip.sha256").read_text(encoding="ascii")
             self.assertEqual(line, hashlib.sha256(b"zip bytes").hexdigest() + "  cartshelf.zip\n")
 
+    def test_a_test_build_says_so_and_only_the_final_gets_a_release_copy(self):
+        import contextlib
+        import io
+        import tempfile
+        import zipfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(make_port, "DIST", Path(d)), \
+                mock.patch.object(make_port, "APP_ITEMS", ["main.py"]), contextlib.redirect_stdout(io.StringIO()):
+            def names():
+                with zipfile.ZipFile(Path(d) / "cartshelf.zip") as z:
+                    return {n: z.read(n) for n in z.namelist()}
+            make_port.main(["--test", "rc2"])
+            test = names()
+            self.assertEqual(test.pop(make_port.TEST_BUILD), b"rc2\n")
+            self.assertFalse((Path(d) / "release").exists())
+            make_port.main(["--release"])
+            self.assertEqual(names(), test)                              # the marker is the only difference
+            self.assertTrue((Path(d) / "release" / "cartshelf.zip.sha256").is_file())
+            make_port.main([])
+            self.assertEqual(names()[make_port.TEST_BUILD], b"test\n")   # without --release never taken for the final
+
+    def test_the_marker_is_where_the_update_check_looks(self):
+        from cartshelf import self_update
+        self.assertTrue(make_port.TEST_BUILD.endswith("app/" + self_update.TEST_BUILD.relative_to(make_port.ROOT).as_posix()))
+
     def test_names_in_the_zip(self):
         self.assertEqual(make_port.port_json()["name"], "cartshelf.zip")
         self.assertEqual(make_port.port_json()["items"], ["CartShelf.sh", "CartShelf Diagnostics.sh", "cartshelf/"])

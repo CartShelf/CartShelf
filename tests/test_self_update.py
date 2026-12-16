@@ -77,6 +77,49 @@ class Versions(unittest.TestCase):
         self.assertFalse(self_update.newer("0.9.4-beta", "0.9.3"))     # never a tag that isn't a plain version
 
 
+class TestBuilds(Tmp):
+    """A release candidate already has the release's number: the final one must still reach it (SP 4, 2026-12-16)"""
+    def build(self, name):
+        f = self.data / "test_build.txt"
+        if name is not None:
+            f.write_text(name + "\n", encoding="utf-8")
+        p = mock.patch.object(self_update, "TEST_BUILD", f)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def checked(self, version):
+        u = self_update.Updater(self.data, release(version, make_zip(version)))
+        u._check()
+        return u.state
+
+    def test_a_test_build_is_offered_the_final_of_its_version(self):
+        self.build("rc2")
+        self.assertEqual(self.checked(__version__), "available")
+        self.assertEqual(self.checked("9.9.9"), "available")
+        self.assertEqual(self.checked("0.0.1"), "up-to-date")              # never an older one
+        self.assertEqual(self_update.name(), f"{__version__} rc2")
+
+    def test_a_release_is_not_offered_itself(self):
+        self.build(None)
+        self.assertEqual(self.checked(__version__), "up-to-date")
+        self.assertEqual(self_update.name(), __version__)
+
+    def test_a_marker_without_a_name_still_counts(self):
+        self.build("")
+        self.assertEqual(self.checked(__version__), "available")
+
+    def test_what_was_released_is_final_even_when_the_marker_slipped_in(self):
+        """else it would be offered to itself at every check"""
+        data = make_zip("9.9.9", extra=[("cartshelf/app/cartshelf/test_build.txt", "rc2\n")])
+        gh = release("9.9.9", data)
+        new = self_update.stage(self_update.download(self_update.latest_release(gh), self.data, opener=gh), self.data, "9.9.9")
+        self.assertFalse((new / "cartshelf" / "test_build.txt").exists())
+        self.assertTrue((new / "cartshelf" / "__init__.py").exists())
+
+    def test_the_source_has_no_marker(self):
+        self.assertFalse(self_update.TEST_BUILD.exists())
+
+
 class Download(Tmp):
     def test_checked_download_and_stage(self):
         data = make_zip("9.9.9")

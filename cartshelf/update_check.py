@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pygame
 
-from . import __version__, self_update
+from . import self_update
 
 log = logging.getLogger(__name__)
 
@@ -146,11 +146,11 @@ def after_start(app, opener=None, routes: Path = ROUTES, sleep=time.sleep, step:
             _write(data, LAST, f"{clock():.0f}")
             _write(data, BOOT_MARK, boot)
             v = info["version"]
-            if v in self_update.failed_versions(app.cfg.data_dir) or not self_update.newer(v):
-                log.info("update check at start: nothing new (latest %s, this %s)", v, __version__)
+            if v in self_update.failed_versions(app.cfg.data_dir) or not self_update.offered(v):
+                log.info("update check at start: nothing new (latest %s, this %s)", v, self_update.name())
                 return
             job["offer"] = {**info, "staged": staged == v}
-            log.info("update check at start: CartShelf %s is out (this %s)%s", v, __version__, ", already downloaded" if staged == v else "")
+            log.info("update check at start: CartShelf %s is out (this %s)%s", v, self_update.name(), ", already downloaded" if staged == v else "")
         finally:
             job["done"] = True
 

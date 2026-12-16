@@ -87,6 +87,7 @@ swap_update() {
 	rm -f "$h/app/.ready"
 	stamp_now "$h/app/main.py"                 # newer than a PortMaster copy: this one starts
 	mkdir -p "$h/update"
+	rm -f "$h/update/ok-$new"                  # a test build of the same version started here: it says nothing about this one (roll_back)
 	echo "$new from ${old:-none}" > "$h/update/trial"
 	guard_log "update: CartShelf $new in place (${old:-no system copy} kept as app.prev)"
 	pick_app

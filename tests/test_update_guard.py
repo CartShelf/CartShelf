@@ -118,6 +118,13 @@ class Guard(unittest.TestCase):
         self.assertFalse((self.data / "app.prev").exists() or (self.data / "update" / "trial").exists())
         self.assertEqual((self.data / "update" / "fell-back").read_text(), "0.9.4 didn't start (exit 1)\n")
 
+    def test_roll_back_to_the_test_build_of_the_same_version(self):
+        """its ok mark (written by the test build's own starts) doesn't vouch for the final one (2026-12-16)"""
+        self.stage("0.9.3")
+        code, out = self.run_block('mkdir -p "$DATA/update"; echo ok > "$DATA/update/ok-0.9.3"; swap_update; '
+                                   'roll_back 1 && echo back || echo stays')
+        self.assertEqual(out.split()[-1], "back")
+
     def test_no_roll_back_once_it_had_started(self):
         self.stage("0.9.4")
         code, out = self.run_block('swap_update; mkdir -p "$DATA/update"; echo ok > "$DATA/update/ok-0.9.4"; '

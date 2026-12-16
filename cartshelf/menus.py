@@ -1919,7 +1919,7 @@ def update_rows(app) -> tuple:
     kc, cs = app._updates
     cs.refresh()                                   # a version staged since the page was last open (SP T3, 2026-12-02)
     return (LiveRow(f"Knulli {app.device.os_version()}", kc.words, lambda: kc.press(app)),
-            LiveRow(f"CartShelf {__version__}", cs.words, lambda: cs.press(app)))
+            LiveRow(f"CartShelf {self_update.name()}", cs.words, lambda: cs.press(app)))
 
 
 def selftest_result(app, summary, lines) -> Menu:
