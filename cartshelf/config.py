@@ -21,8 +21,8 @@ from . import profiles, safe_fs
 log = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEVICE_ROMS = profiles.RG34XX_SP.roms_dir
-DEVICE_DATA = profiles.RG34XX_SP.data_dir
+DEVICE_ROMS = profiles.RG_SP.roms_dir
+DEVICE_DATA = profiles.RG_SP.data_dir
 
 
 def on_device() -> bool:

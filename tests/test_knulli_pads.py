@@ -75,7 +75,7 @@ class KnulliPads(unittest.TestCase):
         self.assertIsNotNone(knulli_pads.match("ffff", "Anbernic RG34XX-SP Controller", (self.system,)))
 
     def test_shared_guid_goes_by_name(self):
-        # every Anbernic pad has the same GUID: the RG35XX SP must get its own entry, not the RG34XX SP's
+        # every Anbernic pad has the same GUID: the RG35XX SP must get its own entry, not the RG SP's
         m = knulli_pads.match("19000000010000000100000000010000", "Anbernic RG35XX-SP Controller", (self.system,))
         self.assertEqual(m["b0"], "a")
         self.assertNotIn("b3", m)

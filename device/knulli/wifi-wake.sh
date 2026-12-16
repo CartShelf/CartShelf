@@ -1,7 +1,7 @@
 #!/bin/bash
 # CartShelf: Wi-Fi back after the handheld wakes up (2026-11-28, SP operator; owner: "Yes, add the watcher").
 #
-# Why: on the RG34XX-SP (Realtek 8821cs), after a long sleep the router can drop the first reconnection at once
+# Why: on the RG SP (Realtek 8821cs), after a long sleep the router can drop the first reconnection at once
 # (a deauth before the WPA handshake), and the driver never tries again. Knulli's menu still says
 # "Connected" with the old IP, but nothing gets through until Wi-Fi is switched off and on.
 #

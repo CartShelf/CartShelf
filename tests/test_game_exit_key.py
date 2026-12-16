@@ -1,7 +1,7 @@
 """A game closed with MENU + START while CartShelf is closed is a normal quit, not an error (owner, 2026-11-30, "Hold-key way back";
 Knulli's own MENU + START double press ends a hung game: knulli-softreset -> knulli-es-swissknife --emukill, TERM then kill -9).
 device/knulli/game-exit-key.sh only marks the press while the start loop waits for a game; the key file's rules send MENU + START
-(START = BTN_TR on the RG34XX-SP's pad) there and keep Knulli's own; CartShelf's installers copy the script. Nothing real is signalled."""
+(START = BTN_TR on the RG SP's pad) there and keep Knulli's own; CartShelf's installers copy the script. Nothing real is signalled."""
 import shutil
 import subprocess
 import tempfile
@@ -64,7 +64,7 @@ class Rules(unittest.TestCase):
                 trigger, value, cmd = line.split(None, 2)
                 rules.setdefault((trigger, value), []).append(cmd)
         script = "/userdata/system/cartshelf/game-exit-key.sh"
-        # the RG34XX-SP's pad (SP operator, Knulli's es_input.cfg): START = BTN_TR (311), MENU = BTN_TL2 (312); either order
+        # the RG SP's pad (SP operator, Knulli's es_input.cfg): START = BTN_TR (311), MENU = BTN_TL2 (312); either order
         for trigger in ("BTN_TR+BTN_TL2", "BTN_TL2+BTN_TR"):
             cmds = rules[(trigger, "1")]
             self.assertEqual(len(cmds), 1, trigger)

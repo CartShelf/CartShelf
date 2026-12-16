@@ -427,7 +427,7 @@ class Handheld(unittest.TestCase):
     def test_its_folder_and_files(self):
         import cartshelf
         from cartshelf import remote_cmd
-        self.assertEqual(profiles.RG34XX_SP.data_dir, Path("/userdata/system/cartshelf"))
+        self.assertEqual(profiles.RG_SP.data_dir, Path("/userdata/system/cartshelf"))
         self.assertEqual((remote_cmd.REQUEST, remote_cmd.RESULT), ("cartshelf_cmd", "cartshelf_cmd.result"))
         self.assertEqual(cartshelf.LOG_NAME, "cartshelf.log")
         src = Path(__file__).resolve().parent.parent.joinpath("cartshelf", "app.py").read_text(encoding="utf-8")

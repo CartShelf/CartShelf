@@ -1,7 +1,7 @@
 """The SP's pad for the in-game menu: read its keys and D-pad without taking it, take it (EVIOCGRAB) while the menu is open, and
 know which keys are down now (EVIOCGKEY / EVIOCGABS).
 
-The RG34XX-SP has ONE input device for the pad AND the volume keys ("Anbernic RG34XX-SP Controller", event1; the power key is
+The RG SP has ONE input device for the pad AND the volume keys ("Anbernic RG34XX-SP Controller", event1; the power key is
 event0): taking it hides the volume keys from Knulli's key service too, so the menu handles them itself (SP operator, 2026-12-01).
 The D-pad is a hat (ABS_HAT0X / ABS_HAT0Y), reported here as four pseudo keys. The pad is only ever taken and given back while no
 key is down: a game that saw a key go down but never up thinks it is still held (proof test, 2026-12-01: DraStic after a grab

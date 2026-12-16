@@ -13,7 +13,7 @@ The watcher also checks the real key state before it opens (pad.keys_down): a ke
 """
 from __future__ import annotations
 
-MENU = 312            # BTN_TL2 on the RG34XX-SP's pad
+MENU = 312            # BTN_TL2 on the RG SP's pad
 AFTER_MENU = 354      # sent by the pad itself 0-180 ms after every MENU release: never a key press
 BOUNCE_S = 0.1
 SETTLE_S = 0.1
