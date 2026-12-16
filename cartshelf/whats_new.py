@@ -35,6 +35,12 @@ class Slide(NamedTuple):
     line: str          # one short sentence
     where: str = ""    # where to find it, "" = nothing
     rank: int = 2      # 1 big (most users care), 2 notable, 3 small (shown only after a one-version update)
+    importance: int = 0   # 1-100 across ALL versions (owner, 2026-12-16: a long jump shows the 6 most important); 0 = from rank
+
+
+def score(s: Slide) -> int:
+    """How important a slide is, comparable across versions: its own importance, else one from its rank (big 60, notable 50, small 20)."""
+    return s.importance if s.importance > 0 else {1: 60, 2: 50}.get(s.rank, 20)
 
 
 SOURCE = Path(__file__).with_name("whats_new.json")     # made from the GitHub releases' notes (tools/release_notes.py sync)
@@ -51,7 +57,8 @@ def load(path: Path = SOURCE) -> dict:
     for v, items in raw.items():
         if v.startswith("_") or not isinstance(items, list):
             continue
-        out[v] = tuple(Slide(str(i.get("icon", "")), str(i["head"]), str(i["line"]), str(i.get("where", "")), int(i.get("rank", 2)))
+        out[v] = tuple(Slide(str(i.get("icon", "")), str(i["head"]), str(i["line"]), str(i.get("where", "")), int(i.get("rank", 2)),
+                             int(i.get("importance", 0)))
                        for i in items if isinstance(i, dict) and i.get("head") and i.get("line"))
     return out
 
@@ -90,18 +97,19 @@ def before(data_dir, version: str = __version__) -> str | None:
 
 
 def slides_between(old: str, new: str, notes=None) -> list:
-    """The slides for an update from `old` to `new`. One version with notes: all its slides, in order. Several (owner, 2026-12-15: "cap it
-    at 6 slides, but choose the most important ones from all the versions"): the MAX_SLIDES most important by rank (a tie: the
-    place in its release's list, then the newer version), small ones (rank 3) only when nothing bigger came; shown newest version first,
-    each in its order, slides about the same thing side by side (_together)."""
+    """The slides for an update from `old` to `new`, worked out from whatever versions lie between (owner, 2026-12-15: "cap it at 6
+    slides, but choose the most important ones from all the versions"; 2026-12-16: "this card picker should be dynamic"). Every slide
+    of every version skipped is a candidate; the MAX_SLIDES with the highest score() win (owner, 2026-12-16, a tie: the newer
+    version, then the order in its release's list). The score is never shown: it only picks. Several versions: small ones (rank 3) only when nothing bigger came. One version: all of its
+    slides when they fit, else its most important. Shown newest version first, each in its own order, slides about the same thing
+    side by side (_together)."""
     notes = NOTES if notes is None else notes
     lo, hi = version_key(old), version_key(new)
     versions = [v for v in sorted(notes, key=version_key, reverse=True) if lo < version_key(v) <= hi and notes[v]]
-    if len(versions) <= 1:
-        return _together([s for v in versions for s in notes[v]][:MAX_SLIDES])
     every = [(s.rank, n, k, s) for n, v in enumerate(versions) for k, s in enumerate(notes[v])]
-    bigger = [e for e in every if e[0] < 3]
-    chosen = sorted(bigger or every, key=lambda e: (e[0], e[2], e[1]))[:MAX_SLIDES]    # rank, place in its list, newest
+    if len(versions) > 1:
+        every = [e for e in every if e[0] < 3] or every
+    chosen = sorted(every, key=lambda e: (-score(e[3]), e[1], e[2]))[:MAX_SLIDES]   # importance, then newest version, then its place
     return _together([e[3] for e in sorted(chosen, key=lambda e: (e[1], e[2]))])
 
 

@@ -216,7 +216,9 @@ def items(app) -> list:
 # -- the question (CartShelf's own look: menu_look.draw_question) -----------------------------------------------------------
 
 def lines(app) -> list:
-    return [f"Drop games in {drop_address(app)} ({USER} / {PASSWORD}) from a PC or phone: they sort themselves.",
+    from . import device_name                         # the name on Wi-Fi (Controls & Wi-Fi > Network renames it, 2026-12-16)
+    return [f"This device is {device_name.current(app)} on Wi-Fi. Drop games in {drop_address(app)} ({USER} / {PASSWORD}) "
+            "from a PC or phone: they sort themselves.",
             "Only on Wi-Fi you trust, never public Wi-Fi: anyone on it can reach your files."]
 
 
