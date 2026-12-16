@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "device" / "knulli" / "wifi-wake.sh"
@@ -32,9 +33,9 @@ HOME = "Home Net".encode().hex()
 
 FAKES = {
     # connman: the state from a file; disable / enable are written down
-    # ("services" lists $FAKE/services; enable runs $FAKE/on_enable, when a test made one: what the switch does to the connection)
+    # ("services" lists $FAKE/services; enable / connect run $FAKE/on_enable / on_connect, when a test made one: what they do to the connection)
     "connmanctl": 'case "$1" in technologies) cat "$FAKE/tech" ;; services) cat "$FAKE/services" 2>/dev/null ;; '
-                  '*) echo "$*" >> "$FAKE/connman.calls"; if [ "$1" = enable ] && [ -f "$FAKE/on_enable" ]; then . "$FAKE/on_enable"; fi ;; '
+                  '*) echo "$*" >> "$FAKE/connman.calls"; if [ -f "$FAKE/on_$1" ]; then . "$FAKE/on_$1"; fi ;; '
                   'esac\n',
     "ping": 'echo "$*" >> "$FAKE/ping.calls"; exit $(cat "$FAKE/ping.exit")\n',
     # (generic example addresses, tools/dev/example_ips.txt: never a real network's)
@@ -107,8 +108,8 @@ class WifiWakeTests(unittest.TestCase):
         env = dict(os.environ, FAKE=self.fake.as_posix(), PATH=self.bin.as_posix() + os.pathsep + os.environ["PATH"],
                    CARTSHELF_WW_PROC=self.proc.as_posix(), CARTSHELF_WW_PIDFILE=(self.fake / "ww.pid").as_posix(),
                    CARTSHELF_WW_ROUTES=(self.fake / "route").as_posix(), CARTSHELF_WIFI_BUSY=(self.fake / "busy").as_posix(),
-                   CARTSHELF_WW_CONFS=(self.fake / "knulli.conf").as_posix(),
-                   CARTSHELF_WW_GAP="0")
+                   CARTSHELF_WW_CONFS=(self.fake / "knulli.conf").as_posix(), CARTSHELF_WW_INIT=(self.fake / "S20connman").as_posix(),
+                   CARTSHELF_WW_GAP="0", CARTSHELF_WW_LISTED="4")
         for name, body in FUNCS.items():
             env[f"BASH_FUNC_{name}%%"] = "() { " + body + "}"
         return env
@@ -126,7 +127,12 @@ class WifiWakeTests(unittest.TestCase):
 
     def toggles(self):
         f = self.fake / "connman.calls"
-        return f.read_text().split("\n")[:-1] if f.exists() else []
+        return [c for c in f.read_text().splitlines() if c in ("disable wifi", "enable wifi")] if f.exists() else []
+
+    def asked(self):
+        """how often connman was asked to join, and which service"""
+        f = self.fake / "connman.calls"
+        return [c.split()[1] for c in f.read_text().splitlines() if c.startswith("connect ")] if f.exists() else []
 
     def log(self):
         f = self.data / "wifi-wake.log"
@@ -201,16 +207,20 @@ class WifiWakeTests(unittest.TestCase):
     ON_OFF = ["disable wifi", "enable wifi"]
 
     def drop(self, services=f"*A  Home Net             wifi_00aa_{HOME}_managed_psk\n", fixed_by=None):
-        """The router dropped it: connman on, not connected, no way out. `fixed_by` = which switch-on brings it back (None: none)"""
+        """The router dropped it: connman on, not connected, no way out. `fixed_by` = which request to join brings it back (None: none)"""
         self.wifi(True, False)
         self.route(False)
         (self.fake / "services").write_text(services, newline="\n")
         (self.fake / "good_route").write_text(ROUTE_HEAD + ROUTE_OUT, newline="\n")
         (self.fake / "good_tech").write_text(TECH.format(powered=True, connected=True), newline="\n")
         if fixed_by:
-            (self.fake / "on_enable").write_text(
-                f'if [ "$(grep -c enable "$FAKE/connman.calls")" -ge {fixed_by} ]; then\n'
-                'cp "$FAKE/good_route" "$FAKE/route"; cp "$FAKE/good_tech" "$FAKE/tech"; fi\n', newline="\n")
+            self.fixed("connect", fixed_by)
+
+    def fixed(self, by, n):
+        """the n-th `connmanctl connect` / `enable` brings the connection back"""
+        (self.fake / f"on_{by}").write_text(
+            f'if [ "$(grep -c "^{by} " "$FAKE/connman.calls")" -ge {n} ]; then\n'
+            'cp "$FAKE/good_route" "$FAKE/route"; cp "$FAKE/good_tech" "$FAKE/tech"; fi\n', newline="\n")
 
     def run_for(self, seconds):
         (self.fake / "stop").write_text(str(int((self.fake / "clock").read_text()) + seconds))
@@ -218,21 +228,60 @@ class WifiWakeTests(unittest.TestCase):
 
     def tries(self):
         self.assertEqual(self.toggles(), self.ON_OFF * (len(self.toggles()) // 2))     # always off then on, never left off
-        return len(self.toggles()) // 2
+        return self.log().count("lost its connection")
 
     def running(self, *argv):
         d = self.proc / "777"
         d.mkdir(exist_ok=True)
         (d / "cmdline").write_bytes("\0".join(argv).encode() + b"\0")
 
-    def test_a_dropped_connection_comes_back_after_one_switch(self):
+    def test_a_dropped_connection_comes_back_when_connman_is_asked(self):
         self.drop(fixed_by=1)
         self.run_for(1800)
-        self.assertEqual(self.tries(), 1)                              # back: no more tries
+        self.assertEqual((self.tries(), self.toggles()), (1, []))      # back: no more tries, Wi-Fi was never switched off
+        self.assertEqual(self.asked(), [f"wifi_00aa_{HOME}_managed_psk"])
         self.assertIn("lost its connection (seen)", self.log())
         self.assertIn("connected again", self.log())
         self.assertNotIn("Home Net", self.log())                       # no network name in the log
         self.assertNotIn(HOME, self.log())
+
+    def test_off_and_on_when_asking_is_not_enough_and_a_second_time(self):
+        """SP 4, 2026-12-16: after the first off / on connman only kept scanning; the second one joined"""
+        for n, switches in ((2, 1), (3, 2)):
+            with self.subTest(n=n):
+                self.setUp()
+                self.drop(fixed_by=n)
+                self.run_for(600)
+                self.assertEqual((self.tries(), self.toggles()), (1, self.ON_OFF * switches))   # all in the first try
+                self.assertIn("connected again", self.log())
+
+    def test_the_third_try_restarts_the_network_service(self):
+        self.drop()
+        (self.fake / "S20connman").write_text(
+            '#!/bin/bash\necho "$1" >> "$FAKE/init.calls"\n'
+            '[ "$1" = start ] && { cp "$FAKE/good_route" "$FAKE/route"; cp "$FAKE/good_tech" "$FAKE/tech"; }\ntrue\n', newline="\n")
+        (self.fake / "S20connman").chmod(0o755)
+        self.run_for(700)
+        self.assertEqual(self.tries(), 3)
+        self.assertEqual((self.fake / "init.calls").read_text().split(), ["stop", "start"])
+        self.assertEqual(len(self.toggles()), 8)                       # the first two tries only
+
+    def test_an_empty_list_after_the_switch_is_not_out_of_range(self):
+        """the network was there at the drop and is missing from the list after the off / on: tried again soon, not in 15 minutes"""
+        self.drop()
+        (self.fake / "on_disable").write_text(': > "$FAKE/services"\n', newline="\n")
+        self.run_for(420)
+        self.assertGreaterEqual(self.tries(), 2)
+
+    def test_every_look_is_in_the_log_when_asked(self):
+        self.drop(services="")
+        self.run_for(240)
+        once = self.log().count("isn't in range")
+        (self.fake / "ww.pid").unlink()
+        with mock.patch.dict(os.environ, {"CARTSHELF_WW_VERBOSE": "1"}):
+            self.run_for(240)
+        self.assertEqual(once, 1)
+        self.assertGreater(self.log().count("isn't in range"), 2)
 
     def test_connman_gets_its_own_chance_first(self):
         self.drop()
@@ -241,9 +290,9 @@ class WifiWakeTests(unittest.TestCase):
 
     def test_the_tries_get_rarer(self):
         self.drop()
-        self.run_for(3600)
-        # about 1, 2, 5, 10, 15 and 15 minutes apart (each a look or so later): 7 in the first hour, not 90
-        self.assertIn(self.tries(), (6, 7))
+        self.run_for(1500)
+        # about 1, 2, 5 and 10 minutes apart (each a look or so later, and a try takes a while): not 70 in 25 minutes
+        self.assertIn(self.tries(), (4, 5))
 
     def test_a_connection_that_is_fine_costs_no_program(self):
         self.ping_ok(True)
@@ -253,7 +302,7 @@ class WifiWakeTests(unittest.TestCase):
     def test_it_waits_for_the_game_to_end(self):
         self.drop(fixed_by=1)
         self.running("/usr/bin/retroarch", "-L", "core.so", "/userdata/roms/snes/A.sfc")
-        self.run_for(1800)
+        self.run_for(400)
         self.assertEqual(self.tries(), 0)
         shutil.rmtree(self.proc / "777")
         (self.fake / "ww.pid").unlink()
@@ -285,7 +334,7 @@ class WifiWakeTests(unittest.TestCase):
                 self.drop()
                 make()
                 self.run_script("lost")
-                self.assertEqual(self.toggles(), [])
+                self.assertEqual((self.toggles(), self.asked()), ([], []))
 
     def test_a_left_over_busy_file_is_ignored(self):
         self.drop()
@@ -296,13 +345,17 @@ class WifiWakeTests(unittest.TestCase):
 
     def test_out_of_range_one_try_in_a_long_while(self):
         self.drop(services="")                                         # away from home (or a hidden network)
-        self.run_for(1400)
+        with mock.patch.dict(os.environ, {"CARTSHELF_WW_FAR": "300"}):  # (900 s on the device)
+            self.run_for(300)
+            self.assertEqual(self.tries(), 0)
+            (self.fake / "ww.pid").unlink()
+            self.run_for(500)
         self.assertEqual(self.tries(), 1)
 
     def test_a_network_without_a_kept_password_gets_two_tries(self):
         self.drop()
         (self.fake / "knulli.conf").write_text("wifi.enabled=1\nwifi.ssid=Home Net\ncartshelf.wifi.unsaved=Home Net\n")
-        self.run_for(1500)
+        self.run_for(800)
         self.assertEqual(self.tries(), 2)
 
     def test_turned_off_while_it_switches_stays_off(self):
@@ -321,7 +374,7 @@ class WifiWakeTests(unittest.TestCase):
             'if [ "$(grep -c enable "$FAKE/connman.calls")" -ge 5 ]; then\n'
             'cp "$FAKE/good_route" "$FAKE/route"; cp "$FAKE/good_tech" "$FAKE/tech"; fi\n', newline="\n")
         self.run_for(900)
-        self.assertEqual(self.toggles(), ["disable wifi"] + ["enable wifi"] * 5)
+        self.assertEqual(self.toggles(), ["disable wifi"] + ["enable wifi"] * 5)     # (no second "disable")
         self.assertIn("connected again", self.log())
 
     def test_settings_are_only_read(self):
@@ -330,7 +383,7 @@ class WifiWakeTests(unittest.TestCase):
         self.run_for(600)
         self.assertEqual((self.fake / "knulli.conf").read_bytes(), before)
         code = [x for x in SCRIPT.read_text(encoding="utf-8").splitlines() if not x.lstrip().startswith("#")]
-        self.assertFalse([x for x in code if "samba" in x or "smbd" in x or "knulli-services" in x or "S20connman" in x])
+        self.assertFalse([x for x in code if "samba" in x or "smbd" in x or "knulli-services" in x or "conf.set" in x or ">> $CONFS" in x])
 
 class WiringTests(unittest.TestCase):
     def test_custom_sh_starts_it_in_the_background(self):
