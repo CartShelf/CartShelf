@@ -72,7 +72,7 @@ class ReadmeKiosk(unittest.TestCase):
         self.assertEqual(profiles.PC.data_dir, profiles._appdata() / "CartShelf")
         with mock.patch.dict(os.environ, {"APPDATA": "C:/A"}):
             self.assertEqual(profiles._appdata(), Path("C:/A"))
-        self.assertIn(f"`{profiles.RG34XX_SP.data_dir.as_posix()}/config.json`", row("RG SP")[1])
+        self.assertIn(f"`{profiles.RG_SP.data_dir.as_posix()}/config.json`", row("RG SP")[1])
         base, name = profiles.ANDROID.data_dir.parent.as_posix(), profiles.ANDROID.data_dir.name
         self.assertIn(f"`{name}/config.json`", row("Android")[1])
         self.assertIn(f"`{base}`", row("Android")[1])

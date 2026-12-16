@@ -3,7 +3,7 @@
 # "Hold-key way back"; manager: drop the hold, Knulli's own double press already ends a hung game).
 #
 # How a game that hangs is ended: Knulli's knulli-softreset, a MENU + START DOUBLE press (its rule BTN_TR+BTN_TL2+ in
-# multimedia_keys.conf; on the RG34XX-SP's pad START is BTN_TR (311) and MENU BTN_TL2 (312), BTN_START (315) is the R2 trigger).
+# multimedia_keys.conf; on the RG SP's pad START is BTN_TR (311) and MENU BTN_TL2 (312), BTN_START (315) is the R2 trigger).
 # With EmulationStation off it runs knulli-es-swissknife --emukill: TERM to every process under the newest emulatorlauncher,
 # deepest first, and kill -9 to any still there after about 4 s (SP operator, 2026-11-30). In "Close CartShelf while playing"
 # (cartshelf/handoff.py) the start loop's run.sh is that emulatorlauncher, so the loop's wait ends and CartShelf comes back.

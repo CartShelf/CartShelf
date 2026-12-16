@@ -40,8 +40,9 @@ def _appdata() -> Path:
     return Path(base) if base else Path.home() / ".config"
 
 
-RG34XX_SP = Profile("rg34xx-sp", "lite", Path("/userdata/roms"), Path("/userdata/system/cartshelf"),   # (device scripts copy system/retroshelf once: 83f185a)
-                    dry_run=False, fullscreen=True, device=True)
+# "rg34xx-sp" is Knulli's board id for the Anbernic RG SP (what the OS reports); the device is the RG SP, not the RG 34XXSP.
+RG_SP = Profile("rg34xx-sp", "lite", Path("/userdata/roms"), Path("/userdata/system/cartshelf"),   # (device scripts copy system/retroshelf once: 83f185a)
+                dry_run=False, fullscreen=True, device=True)
 DESKTOP_DEV = Profile("desktop-dev", "lite", PROJECT_ROOT / "dev_roms", PROJECT_ROOT / "dev_data",
                       dry_run=True, fullscreen=False)
 PC = Profile("pc", "pc", _appdata() / "CartShelf" / "roms", _appdata() / "CartShelf",   # (moved from %APPDATA%\RetroShelf once: pc/data_move.py)
@@ -57,7 +58,7 @@ PC = Profile("pc", "pc", _appdata() / "CartShelf" / "roms", _appdata() / "CartSh
 ANDROID = Profile("android", "android", Path("/storage/emulated/0/ROMs"), Path("/storage/emulated/0/CartShelf"),   # (from RetroShelf: android/move_data.py)
                   dry_run=False, fullscreen=True, width=0, height=480, launcher="android", draw_scale=1.5)
 
-PROFILES = {p.name: p for p in (RG34XX_SP, DESKTOP_DEV, PC, ANDROID)}
+PROFILES = {p.name: p for p in (RG_SP, DESKTOP_DEV, PC, ANDROID)}
 
 CARD_DATA, OLD_CARD_DATA = "cartshelf", "retroshelf"   # OLD-NAME: the settings folder before the rename (2026-11-28)
 
@@ -153,4 +154,4 @@ def pick(device: bool, name: str | None = None) -> Profile:
             return PROFILES[name]
         except KeyError:
             raise SystemExit(f"unknown profile {name!r}: one of {', '.join(PROFILES)}") from None
-    return RG34XX_SP if device else DESKTOP_DEV
+    return RG_SP if device else DESKTOP_DEV
