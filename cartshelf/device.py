@@ -11,6 +11,7 @@ and commands are only logged.
 """
 from __future__ import annotations
 
+import contextlib
 import glob
 import logging
 import os
@@ -46,6 +47,7 @@ def helper(name: str) -> str:
 ES_SYSTEMS = (Path("/userdata/system/configs/emulationstation/es_systems.cfg"),
               Path("/usr/share/emulationstation/es_systems.cfg"))
 VERSION_FILES = (Path("/usr/share/batocera/batocera.version"), Path("/usr/share/knulli/knulli.version"))
+WIFI_BUSY = Path("/var/run/cartshelf-wifi-busy")       # see Device.wifi_busy
 # a key may hold a quoted game name with spaces and brackets: n64["Dr. Mario 64 (USA).zip"].core
 # (Knulli's per-game settings; 2026-11-22, the per-game Emulator item needs to read and replace them)
 _LINE = re.compile(r'^\s*(#?)\s*((?:[A-Za-z0-9_.\-]|\[\"[^"]*\"\])+)\s*=(.*)$')
@@ -228,8 +230,29 @@ class Device:
     def wifi_enabled(self) -> bool:
         return self.conf.get("wifi.enabled") == "1"
 
+    @contextlib.contextmanager
+    def wifi_busy(self):
+        """CartShelf is using Wi-Fi's switch (a scan, a join, off): device/knulli/wifi-wake.sh, which brings a dropped connection
+        back by itself, keeps its hands off while this file is there (2026-12-16). In memory: gone at a restart."""
+        if not self.live:
+            yield
+            return
+        try:
+            WIFI_BUSY.write_text("", encoding="utf-8")
+            os.utime(WIFI_BUSY)                     # (its time says how old it is: a left-over one is ignored after 3 minutes)
+        except OSError:
+            pass
+        try:
+            yield
+        finally:
+            try:
+                WIFI_BUSY.unlink()
+            except OSError:
+                pass
+
     def wifi_scan(self) -> list:
-        out = self.run(helper("wifi"), "scanlist", timeout=20)
+        with self.wifi_busy():
+            out = self.run(helper("wifi"), "scanlist", timeout=20)
         if out is None:
             return [] if self.live else ["Home Network", "Cafe Guest"]
         seen = []
@@ -243,11 +266,13 @@ class Device:
         self.conf.set("wifi.ssid", ssid)
         self.conf.set("wifi.key", key)
         self.conf.set("wifi.enabled", "1")
-        self.run(helper("wifi"), "enable", timeout=30)
+        with self.wifi_busy():
+            self.run(helper("wifi"), "enable", timeout=30)
 
     def wifi_disable(self) -> None:
         self.conf.set("wifi.enabled", "0")
-        self.run(helper("wifi"), "disable", timeout=15)
+        with self.wifi_busy():
+            self.run(helper("wifi"), "disable", timeout=15)
 
     # -- information --------------------------------------------------------
 

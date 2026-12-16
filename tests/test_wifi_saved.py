@@ -1,5 +1,6 @@
 """Saved Wi-Fi networks (wifi_saved.py, owner 2026-12-11): home Wi-Fi <-> phone hotspot without retyping, the password
 optional to keep, never kept as typed, never in config.json or a log, connman's learned copy of the others forgotten."""
+import contextlib
 import hashlib
 import logging
 import os
@@ -26,9 +27,15 @@ class Dev:
         self.live = True
         self.joins = joins
         self.tried = []
+        self.busy = 0
 
     def wifi_enabled(self):
         return self.conf.get("wifi.enabled") == "1"
+
+    @contextlib.contextmanager
+    def wifi_busy(self):
+        self.busy += 1
+        yield
 
 
 class WifiSavedTests(unittest.TestCase):
@@ -69,6 +76,7 @@ class WifiSavedTests(unittest.TestCase):
         self.assertEqual(ws.saved(self.dev.conf)[1], ("Home", PW))      # Knulli's old entry moves to the list as it was
         self.assertNotIn("wifi2.ssid", text)                             # only the chosen network joins by itself
         self.assertEqual(self.forgotten, [["Home"]])                     # connman's learned copy of home Wi-Fi goes
+        self.assertEqual(self.dev.busy, 1)                               # wifi-wake.sh keeps its hands off meanwhile
         self.assertIn("audio.volume=60", text)                           # the rest of the file as it was
 
     def test_switching_back_needs_no_password(self):
@@ -186,6 +194,32 @@ class RestartTests(unittest.TestCase):
         self.assertEqual(calls[:3], ["stop", ("forget", ("Home",)), "start"])
         self.assertIn(("config", f"wifi_00aa_{home}_managed_psk", "--remove"), calls)          # home forgotten on the live connman
         self.assertEqual(calls[-1], ("connect", f"wifi_00aa_{phone}_managed_psk"))
+
+
+class WifiBusyTests(unittest.TestCase):
+    """Device.wifi_busy: the file wifi-wake.sh looks at, there only while CartShelf uses Wi-Fi (2026-12-16)"""
+    def test_there_during_the_job_and_gone_after_also_after_an_error(self):
+        from cartshelf import device
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(device, "WIFI_BUSY", Path(tmp) / "busy"):
+            dev = device.Device(Path(tmp), live=False)
+            with dev.wifi_busy():
+                self.assertFalse(device.WIFI_BUSY.exists())              # a PC: nothing written
+            dev.live = True
+            seen = []
+            with mock.patch.object(dev, "run", side_effect=lambda *a, **k: seen.append(device.WIFI_BUSY.exists()) or ""):
+                dev.wifi_scan()
+                dev.wifi_connect("Home", "k")
+                dev.wifi_disable()
+            self.assertEqual(seen, [True] * 3)
+            self.assertFalse(device.WIFI_BUSY.exists())
+            with self.assertRaises(RuntimeError), dev.wifi_busy():
+                raise RuntimeError
+            self.assertFalse(device.WIFI_BUSY.exists())
+
+    def test_the_script_looks_at_the_same_file(self):
+        from cartshelf import device
+        script = Path(__file__).resolve().parent.parent / "device/knulli/wifi-wake.sh"
+        self.assertIn("{CARTSHELF_WIFI_BUSY:-" + device.WIFI_BUSY.as_posix() + "}", script.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
