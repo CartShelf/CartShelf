@@ -256,6 +256,8 @@ class App:
         self.pads = None           # PC: a button set-up per controller (pc/pads.py)
         self.entry: TextEntry | None = None
         self.device = Device(cfg.data_dir, live=on_device())
+        from . import cpu_speed
+        cpu_speed.at_start(self.device)    # Game Settings > CPU speed, put back if a game's script changed it (cpu_speed.py)
         from .ingame import setting as ingame
         if ingame.here(cfg):
             ingame.apply(cfg, self.device.conf)      # RetroArch listens for the in-game menu while it is On (knulli.conf)
@@ -869,7 +871,7 @@ class App:
             display_mode.put(place)
         if tries:
             self.input.open_joysticks()
-            self.input.reset()
+            self._settle_input("after the screen reopened")
         if tries or self._screen_key() != fmt:
             self.renderer.art.clear()
             self.renderer._warmed.clear()
@@ -2099,8 +2101,8 @@ class App:
             pygame.display.init()
             self._open_display()
             self.input.open_joysticks()
-            self.input.reset()
             pygame.event.clear()
+            self._settle_input("after the game")
         handheld = game_memory.handheld(self.cfg)
         self._game_ended(game, ok, message, secs, awards_later=handheld)
         self.renderer.forget_screen()    # pictures made for the old screen: rebuild (black background bug)
@@ -2158,7 +2160,7 @@ class App:
         if self.loading and self.loading.get("wait"):
             self.loading = None
         self.sounds.resume()
-        self.input.reset()
+        self._settle_input("after the game")
         self.pad_quiet = time.monotonic() + 0.5
         self._game_ended(p.game, p.code == 0, "" if p.code == 0 else f"Emulator exited with code {p.code}",
                          getattr(p, "secs", None))
@@ -2287,7 +2289,7 @@ class App:
                 snd("toggle" if item.kind == "toggle" else "change")
             elif item.kind == "text":
                 snd("select")
-                self.open_keyboard(item.label, str(item.value or ""), item.change, item.secret)
+                self.open_keyboard(getattr(item, "title", None) or item.label, str(item.value or ""), item.change, item.secret)
             elif item.kind == "action" and item.action:
                 if menu.question and item is menu.items[-1] and motion.now() - menu.question < menus.ASK_REST:
                     return                           # it has only just come up
@@ -3188,8 +3190,8 @@ class App:
         finally:
             if files is not None:
                 shutil.rmtree(files, ignore_errors=True)
-            self.input.reset()
             pygame.event.clear()
+            self._settle_input("after the self-test")
             self.renderer._backdrop = None
             self._launched = True   # this frame's time was the self-test: perf.log skips it
         summary, lines = selftest.read_report(self.cfg.data_dir)
@@ -3280,8 +3282,8 @@ class App:
             pygame.display.init()
             self._open_display()
             self.input.open_joysticks()
-            self.input.reset()
             pygame.event.clear()
+            self._settle_input("after the diagnostics")
             self.renderer._backdrop = None
             self._launched = True   # this frame's time was the diagnostics: perf.log skips it
         self.notify("Diagnostics saved: system/retroshelf/diagnostics.txt" if ok  # RENAME-STEP2
@@ -3527,6 +3529,7 @@ class App:
                 or getattr(self.renderer, "slot_moving", False)   # the bar's opening sliding
                 or getattr(self.renderer, "hints_moving", False))  # the hints opening above the bar
 
+    INPUT_GAP_S = 3.0             # a frame later than this (slowest idle frame: 0.5 s) = a sleep / game / stall: input settled anew
     IDLE_STILL_S = rest.REST_S    # (30 s) idle heat (2026-12-08, SP 1 at ~61 C on the menu): after this long without a press the bob rests,
     #                        a video snap stops and a still screen drops to IDLE_FPS; the next press brings all of it back
 
@@ -3877,6 +3880,18 @@ class App:
                 except Exception:  # noqa: BLE001 - a page must never stop the return
                     log.exception("Did it start? not shown")
 
+    def _settle_input(self, why: str) -> None:
+        """Nothing held any more, and buttons still down from the game (or from before a sleep or a stall) press and repeat
+        nothing until let go (inputs.Input.settle; the stuck Down after Strikers, SP 4 2026-12-15)."""
+        try:
+            down = self.input.settle()
+        except Exception:  # noqa: BLE001 - never stop the way back
+            log.exception("input not settled")
+            self.input.reset()
+            return
+        if down:
+            log.info("input settled %s: %s down, ignored until let go", why, " ".join(sorted(down)))
+
     def _between_presses(self) -> bool:
         """A TV, a moment after a press: one cart made ready takes its slow processor 25 to 50 ms (perf.log, 20038), so that waits."""
         return self.input.tv and self.saver.clock() - self.saver.last_input < TV_QUIET
@@ -3905,6 +3920,8 @@ class App:
         self._last_frame = start
         now = time.monotonic()
         pressed = False
+        if dt > self.INPUT_GAP_S and not self.wizard:   # a sleep, a game or a stall since the last frame: releases may be lost
+            self._settle_input(f"after a {dt:.1f} s gap")
         if self.gpu_watch is not None:
             self.gpu_watch.poll()
             for event in events:

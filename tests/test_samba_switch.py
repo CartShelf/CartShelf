@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pygame  # noqa: E402
 
-from cartshelf import device, menus, samba_switch as sw  # noqa: E402
+from cartshelf import device, device_name, menus, samba_switch as sw  # noqa: E402
 from cartshelf.app import App  # noqa: E402
 from cartshelf.config import load_config  # noqa: E402
 
@@ -64,6 +64,10 @@ class SwitchTests(unittest.TestCase):
         self.conf = base / "knulli.conf"
         self.conf.write_text("# services\nsystem.services=ssh other_service\nwifi.ssid=Home\nother=1\n", encoding="utf-8")
         self.app.device = self.dev = Fake(self.conf)
+        (base / "hostname").write_text("SP-1\n", encoding="utf-8")                   # the device's name (device_name.py)
+        h = mock.patch.object(device_name, "HOSTNAME", base / "hostname")
+        h.start()
+        self.addCleanup(h.stop)
         p = mock.patch.object(sw, "here", lambda app: True)
         p.start()
         self.addCleanup(p.stop)
@@ -101,7 +105,7 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual((self.row().kind, self.row().value), ("toggle", False))
         self.assertIn("never public wi-fi", self.row().help.lower())     # owner 12-15: never on public Wi-Fi
         self.assertIn("Drop games here", self.row().help)          # the drop folder (drop_sort.py)
-        self.assertEqual(self.app.menu.items[2].value, "Home (192.168.1.60)")     # network and address on one row
+        self.assertEqual(self.app.menu.items[2].shown(), "SP-1 on Home (192.168.1.60)")   # name, network and address on one row
         self.app.render()
         self.assertEqual(self.did(), [])
 
@@ -260,7 +264,7 @@ class SwitchTests(unittest.TestCase):
         said = [ln for words in ls for ln in ml.wrap(words, font(Px(20)), 720 - Px(180), 3)]
         self.assertLessEqual(len(said), 3, said)                  # 3 lines: the three buttons stay clear of the help line
         self.assertNotIn("...", " ".join(said))
-        for w in ("\\\\192.168.1.60\\share\\Drop games here", "root", "linux", "anyone", "public Wi-Fi", "trust"):
+        for w in ("SP-1", "\\\\192.168.1.60\\share\\Drop games here", "root", "linux", "anyone", "public Wi-Fi", "trust"):
             self.assertIn(w, " ".join(ls))
         q = self.question()
         q.sel = 1

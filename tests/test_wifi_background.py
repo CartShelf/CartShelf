@@ -136,7 +136,7 @@ class WifiBackgroundTests(unittest.TestCase):
             self.app.entry.on_done("phone-pass-1")
             self.wait_done()
         line = next(i for i in page.parent.items if i.label == "Network")
-        self.assertTrue(line.value.startswith("Phone"))
+        self.assertIn(" on Phone", line.shown())          # "<device name> on Phone (IP)" since the device-name row (0.9.12)
 
     def test_a_failing_job_says_so_and_frees_the_slot(self):
         def boom():

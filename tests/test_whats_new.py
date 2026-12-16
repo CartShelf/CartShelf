@@ -81,6 +81,43 @@ class Pending(unittest.TestCase):
         only_small = {"2.0": (SMALL,), "1.9": (Slide("", "s2", "x", rank=3),)}
         self.assertEqual([s.head for s in whats_new.slides_between("1.0", "2.0", only_small)], ["small", "s2"])
 
+    def test_importance_wins_across_versions(self):
+        """owner, 2026-12-16: "decide the 6 most important" for a long jump, "dynamic": any range, by each slide's importance."""
+        I = lambda h, n: Slide("", h, "x", rank=1, importance=n)   # noqa: E731
+        notes = {"3.0": (I("a", 10), I("b", 90), I("c", 20)),
+                 "2.0": (I("d", 80), I("e", 5)),
+                 "1.0": (I("f", 70), I("g", 60), I("h", 15), I("i", 50))}
+        self.assertEqual([s.head for s in whats_new.slides_between("0.9", "3.0", notes)], ["b", "c", "d", "f", "g", "i"])
+        self.assertEqual([s.head for s in whats_new.slides_between("1.0", "3.0", notes)], ["a", "b", "c", "d", "e"])   # all fit
+        one = {"3.0": tuple(I(str(n), n) for n in (10, 70, 30, 90, 50, 20, 60, 40))}
+        self.assertEqual([s.head for s in whats_new.slides_between("2.0", "3.0", one)], ["70", "30", "90", "50", "60", "40"])
+
+    def test_seven_ties(self):
+        """owner, 2026-12-16: "What will you do if there are 7 ties": the newer version wins, then the order in its list."""
+        I = lambda h: Slide("", h, "x", rank=1, importance=50)   # noqa: E731
+        notes = {"3.0": (I("a"), I("b")), "2.0": (I("c"), I("d"), I("e")), "1.0": (I("f"), I("g"))}
+        self.assertEqual([s.head for s in whats_new.slides_between("0.1", "3.0", notes)], ["a", "b", "c", "d", "e", "f"])
+        one = {"3.0": tuple(I(h) for h in "abcdefg")}
+        self.assertEqual([s.head for s in whats_new.slides_between("2.0", "3.0", one)], list("abcdef"))
+
+    def test_huge_jump_keeps_the_biggest(self):
+        """owner, 2026-12-16: "jumping from like 0.9.5 to 1.8.7 ... still pluck out the 6 important changes"."""
+        notes = {f"1.{n}.0": tuple(Slide("", f"{n}-{k}", "x", rank=1, importance=10 + (n * 7 + k * 13) % 60) for k in range(4))
+                 for n in range(40)}
+        notes["1.3.0"] += (Slide("", "big old", "x", rank=1, importance=99),)
+        notes["1.38.0"] += (Slide("", "big new", "x", rank=1, importance=98),)
+        got = whats_new.slides_between("0.9.5", "1.39.0", notes)
+        self.assertEqual(len(got), whats_new.MAX_SLIDES)
+        self.assertIn("big old", [s.head for s in got])
+        self.assertIn("big new", [s.head for s in got])
+        self.assertEqual(sorted((whats_new.score(s) for s in got), reverse=True),
+                         sorted((whats_new.score(s) for v in notes.values() for s in v), reverse=True)[:whats_new.MAX_SLIDES])
+
+    def test_no_importance_falls_back_to_rank(self):
+        self.assertEqual(whats_new.score(Slide("", "a", "x", rank=1)), 60)
+        self.assertEqual(whats_new.score(Slide("", "a", "x", rank=3)), 20)
+        self.assertEqual(whats_new.score(Slide("", "a", "x", rank=3, importance=95)), 95)
+
     def test_toast_says_since_after_a_jump(self):
         from unittest import mock
         (self.data / "update" / "trial").write_text("9.9.9 from 0.0.1\n")
@@ -110,9 +147,10 @@ class EveryStart(unittest.TestCase):
     def test_each_start(self):
         new = ["Update check", "Recovery screen", "What's new"]
         page = new + ["File sharing", "Sharing timer"]   # v0.9.9's page also holds 0.9.7's (no page of its own)
-        first = ["Update check", "Recovery screen", "File sharing", "Sharing timer", "Wi-Fi updates", "In-game menu"]
+        # 8 notable since: the 6 most important by their importance (owner, 2026-12-16), newest version first
+        first = ["Update check", "Recovery screen", "File sharing", "Wi-Fi updates", "In-game menu", "Saves battery"]
         expect = {
-            "0.8.0": first,                                             # 8 notable since: the 6 first-in-their-list, newest first
+            "0.8.0": first,
             "0.9.4": first,
             "0.9.5": page,                                              # the first public version
             "0.9.6": page,
@@ -126,6 +164,17 @@ class EveryStart(unittest.TestCase):
         for old, heads in expect.items():
             with self.subTest(old=old):
                 self.assertEqual(self.heads(old), heads)
+
+    def test_gift_jump_0_9_5_to_0_9_12(self):
+        """owner, 2026-12-16 (the gift handhelds run 0.9.5): the 6 most important of 0.9.9-0.9.12, newest version first."""
+        self.assertEqual(self.heads("0.9.5", "0.9.12"),
+                         ["Time zone", "Game Boy colours", "CPU speed", "Drop folder", "File sharing", "Update check"])
+
+    def test_every_slide_has_an_importance(self):
+        for v, slides in whats_new.NOTES.items():
+            for s in slides:
+                with self.subTest(version=v, head=s.head):
+                    self.assertTrue(1 <= s.importance <= 100)
 
     def test_to_0_9_11(self):
         mine = [s.head for s in whats_new.NOTES["0.9.11"]][:whats_new.MAX_SLIDES]
@@ -357,6 +406,37 @@ class ReleaseNotes(unittest.TestCase):
         self.assertEqual((got[2]["where"], got[2]["icon"]), ("", ""))
         self.assertEqual(got[3]["line"], 'Press A on "Download update" to get it.')
         self.assertEqual(self.rn.parse("No list here.\n- **x**: y"), [])
+
+    def test_importance_from_the_page_and_kept_from_before(self):
+        body = ("## Notable changes\n- **Time zone**: Pick your time zone. *System > Advanced > Clock* <!-- importance 70 -->\n"
+                "- **Device name**: Name it on Wi-Fi. *Controls & Wi-Fi > Network*\n")
+        got = self.rn.parse(body)
+        self.assertEqual((got[0]["importance"], got[0]["where"], got[0]["line"]), (70, "System > Advanced > Clock", "Pick your time zone."))
+        self.assertNotIn("importance", got[1])
+        before = {"0.9.12": [{"head": "Device name", "importance": 45}, {"head": "Time zone", "importance": 10}]}
+        built = self.rn.build({"0.9.12": body}, before)["0.9.12"]
+        self.assertEqual([i["importance"] for i in built], [70, 45])      # the page wins; else the one it had
+
+    def test_page_text_has_no_scores(self):
+        body = "## Notable changes\n- **A**: One. *Look* <!-- importance 70 -->\n- **B**: Two.\n"
+        out = self.rn.public_body(body)
+        self.assertNotIn("importance", out)
+        self.assertEqual(out, "## Notable changes\n- **A**: One. *Look*\n- **B**: Two.\n")
+        self.assertEqual([(i["head"], i["line"], i["where"]) for i in self.rn.parse(out)],
+                         [(i["head"], i["line"], i["where"]) for i in self.rn.parse(body)])
+
+    def test_show_fails_without_a_score(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "notes.md"
+            f.write_text("## Notable changes\n- **A**: One. <!-- importance 70 -->\n- **B**: Two.\n", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(self.rn.main(["show", str(f)]), 1)
+            self.assertIn("FAIL: no <!-- importance N --> on: B", out.getvalue())
+            f.write_text("## Notable changes\n- **A**: One. <!-- importance 70 -->\n", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.rn.main(["show", str(f)]), 0)
 
     def test_build_from_fake_github(self):
         import io
