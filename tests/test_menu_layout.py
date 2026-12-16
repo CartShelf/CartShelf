@@ -53,6 +53,10 @@ HANDHELD_ONLY = {
 }
 
 
+
+EIGHT_ROW_PAGES = ("This game", "Advanced", "Game Settings", "Display & Sound",
+                   "Game Boy", "Game Boy Color", "Game Boy Advance")
+
 class LayoutTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -101,7 +105,11 @@ class LayoutTests(unittest.TestCase):
         for page, item in menus.walk_items(app):
             pages[id(page)] = page
         for page in pages.values():
-            limit = 8 if page.tiles else 7
+            # Owner 2026-12-01: "we can allow scrolling on sp menus if we must, I just want to avoid it where possible". So 8 rows
+            # only where the owner allowed it ("Allow 8 rows"): This game, System > Advanced, Game Settings (CPU speed,
+            # 2026-12-16), Display & Sound (Closing the lid, 2026-12-16) and the Game Boy / Game Boy Color / Game Boy Advance
+            # pages (colour rows, 2026-12-16). Every other page stays at 7.
+            limit = 8 if page.tiles or page.title in EIGHT_ROW_PAGES else 7
             self.assertLessEqual(len(page.items), limit, f"{page.title}: {[i.label for i in page.items]}")
         return pages
 

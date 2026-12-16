@@ -636,6 +636,15 @@ def _resume_switch(app) -> Item:
                 help="Saves when you quit a game; next time asks Resume or Start over.")
 
 
+def _cpu_speed(app) -> Item:
+    """Game Settings > CPU speed (owner's pick, 2026-12-16): Knulli's system.cpu.governor, applied at once (cpu_speed.py)."""
+    from . import cpu_speed
+    # Knulli's own value (schedutil on the SP's knulli.conf) or any other shows as Balanced (SP 4 rc3, 2026-12-16)
+    return Item("CPU speed", "choice", options=list(cpu_speed.CHOICES), help=cpu_speed.HELP,
+                get=lambda: cpu_speed.get(app.device.conf),
+                set=lambda v: cpu_speed.set_choice(app.device, v))
+
+
 def game_settings(app) -> Menu:
     return Menu("Game Settings", [
         conf_choice(app, "Aspect ratio", "global.ratio", RATIOS, "Shape of the game picture."),
@@ -645,6 +654,7 @@ def game_settings(app) -> Menu:
         conf_choice(app, "Shader", "global.shaderset", SHADERS, "Screen effects such as scanlines."),
         conf_choice(app, "Rewind", "global.rewind", ON_OFF, "Uses more power when on."),
         _resume_switch(app),
+        _cpu_speed(app),
         submenu("Per-system settings", lambda: pick_system(app),
                 "Override any of these, or pick the emulator, for one system."),
     ])
@@ -679,11 +689,55 @@ def system_settings(app, sid: str) -> Menu:
         conf_choice(app, "Integer scaling", f"{sid}.integerscale", ON_OFF),
         conf_choice(app, "Smooth picture", f"{sid}.smooth", ON_OFF),
         conf_choice(app, "Shader", f"{sid}.shaderset", SHADERS),
+        *screen_colours(app, sid),
         conf_choice(app, "Rewind", f"{sid}.rewind", ON_OFF),
         conf_choice(app, "Resume prompt", f"{sid}.autosave", ON_OFF,    # the same name as Game Settings' (owner's pick A, 2026-11-30): it was "Auto save / load"
                     "Saves when you quit a game; next time asks Resume or Start over. Default: as in Game Settings."),
     ]
     return Menu(BY_ID[sid].name, items)
+
+
+# Game Boy colours (Knulli settings survey item 3, 2026-12-16). Keys as Knulli's configgen reads them
+# (libretroOptions.py, knulli-main): Gambatte (Knulli's GB / GBC core) reads gb.gb_colorization and
+# gbc.gbc_color_correction; mGBA reads <sys>.color_correction for GB / GBC only, so the GBA row uses the
+# <sys>.retroarchcore.<option> pass-through. Values are Knulli's own (es_features.yml).
+GB_PALETTES = [("", "Default (green)"), ("GB - DMG", "Original Game Boy"), ("GB - Pocket", "Game Boy Pocket"),
+               ("GB - Light", "Game Boy Light"), ("GB - Disabled", "Black and white"),
+               ("GB - SmartColor", "Game Boy Color's pick"), ("GBC - Brown", "Brown"), ("GBC - Red", "Red"),
+               ("GBC - Dark Brown", "Dark brown"), ("GBC - Pastel Mix", "Pastel mix"), ("GBC - Orange", "Orange"),
+               ("GBC - Yellow", "Yellow"), ("GBC - Blue", "Blue"), ("GBC - Dark Blue", "Dark blue"),
+               ("GBC - Green", "Green"), ("GBC - Grayscale", "Greyscale"), ("GBC - Inverted", "Inverted")]
+
+
+def screen_colours(app, sid: str) -> list:
+    """The one extra row on the Game Boy, Game Boy Color and Game Boy Advance pages (an 8th row there)."""
+    conf = app.device.conf
+    if sid == "gb":
+        options = GB_PALETTES
+        saved = conf.get("gb.gb_colorization")
+        if saved and saved not in dict(options):           # set in EmulationStation: kept as a choice of its own
+            options = options + [(saved, saved)]
+        return [Item("Colours", "choice", options=options, get=lambda: conf.get("gb.gb_colorization"),
+                     set=lambda v: conf.set("gb.gb_colorization", v),
+                     help="Colours for black-and-white Game Boy games (Gambatte, Knulli's standard emulator).")]
+    if sid == "gbc":
+        def get():
+            mgba = conf.get("gbc.color_correction")
+            return conf.get("gbc.gbc_color_correction") == "always" or mgba not in ("", "OFF", "False")
+
+        def set_(v):
+            conf.set("gbc.gbc_color_correction", "always" if v else "")    # Gambatte
+            conf.set("gbc.color_correction", "GBC" if v else "")           # mGBA
+        return [Item("LCD colours", "toggle", get=get, set=set_,
+                     help="Softer colours, like the real Game Boy Color screen.")]
+    if sid == "gba":
+        key = "gba.retroarchcore.mgba_color_correction"
+        # Off is written as OFF, not removed: RetroArch keeps core options in one shared file
+        return [Item("LCD colours", "toggle",
+                     get=lambda: conf.get(key) not in ("", "OFF"),
+                     set=lambda v: conf.set(key, "GBA" if v else "OFF"),
+                     help="Softer colours, like the real Game Boy Advance screen (mGBA, Knulli's standard emulator).")]
+    return []
 
 
 def with_saved(options: list, saved: str) -> list:
@@ -826,6 +880,8 @@ def screensaver_items(app) -> list:
         items.append(Item("Sleep after", "choice", options=ks.row_options(), get=lambda: ks.row_value(app), set=sleep,
                           help="After this long without a button the handheld goes to sleep, in games too; the power button wakes it. "
                                "\"Not charging\": on the charger it stays awake."))
+        from . import lid              # Closing the lid: Sleep / Power off (Knulli's system.lid; lid.py, 2026-12-16)
+        items += lid.items(app)
     return items
 
 
@@ -907,7 +963,7 @@ def autostart_items(app) -> list:
 
 
 def wifi_items(app) -> list:
-    from . import samba_switch
+    from . import device_name, samba_switch
     dev = app.device
 
     # knulli-wifi takes seconds (10.8 s on the SP, 2026-11-22): on a thread (App.background), never the screen's
@@ -934,7 +990,7 @@ def wifi_items(app) -> list:
     return [
         Item("Wi-Fi", "toggle", get=dev.wifi_enabled, set=set_wifi),
         submenu("Choose network", lambda: wifi_networks(app), "Scan for networks and connect."),
-        info("Network", lambda: network_line(dev)),
+        device_name.row(app, lambda: network_line(dev)),   # "SP-1 on Home (IP)"; A renames the device (2026-12-16, no new row)
         *samba_switch.items(app),
     ]
 
@@ -1305,14 +1361,25 @@ def _animations_item(cfg) -> Item:
 KIOSK_DARK = "A controller can't wake a screen that Windows has turned off: a key, the mouse or a touch can."     # (owner, 2026-11-25; pc/pause.py)
 
 
+def clock_24h_item(app):
+    return Item("24-hour clock", "toggle", get=lambda: app.cfg.clock_24h, set=_pref(app.cfg, "clock_24h"),
+                help="The clock in 24-hour time (off: 12-hour).")
+
+
+def clock_row(app):
+    """Advanced > Clock on the handheld: 24-hour clock + Knulli's time zone (timezone.py; the owner's pick 2026-12-16)."""
+    from . import timezone
+    return submenu("Clock", lambda: Menu("Clock", [clock_24h_item(app), timezone.row(app), timezone.find_row(app)]),
+                   "12 / 24-hour time and your time zone.")
+
+
 def advanced(app) -> Menu:
     cfg = app.cfg
     pref = lambda key, after=None: _pref(cfg, key, after)    # noqa: E731
     pc = pc_build(app)
     items = [
         _animations_item(cfg),
-        Item("24-hour clock", "toggle", get=lambda: cfg.clock_24h, set=pref("clock_24h"),
-             help="The clock in 24-hour time (off: 12-hour)."),
+        *([clock_row(app)] if knulli_build(app) else [clock_24h_item(app)]),     # the handheld: Clock page (time zone, 2026-12-16)
         Item("Button hints", "toggle", get=lambda: cfg.show_hints, set=pref("show_hints"),
              help="The button names along the bottom of the screen."),
     ]
