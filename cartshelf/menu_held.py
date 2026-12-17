@@ -37,11 +37,14 @@ CHIP_INK = (24, 24, 30)
 W, H = 160, 230
 PLACES = {
     "L1": (10, 112), "L2": (24, 108), "R1": (150, 112), "R2": (136, 108),
-    "UPDOWN": (38, 138), "LEFTRIGHT": (24, 152), "DPAD": (38, 152),
-    "X": (122, 138), "Y": (108, 152), "A": (136, 152), "B": (122, 166),
-    "MENU": (80, 146), "SELECT": (66, 182), "START": (94, 182),
-    "VOL": (162, 140), "POWER": (162, 168),       # side keys on the base's right edge: places NOT checked on the device
+    "UPDOWN": (38, 146), "LEFTRIGHT": (24, 159), "DPAD": (38, 159),
+    "X": (121, 145), "Y": (106, 159), "A": (136, 159), "B": (121, 173),
+    "MENU": (80, 131), "SELECT": (72, 214), "START": (88, 214),
+    "VOL": (162, 132), "POWER": (162, 168),       # side keys on the base's right edge: places NOT checked on the device
 }
+# The base as the RG SP has it (owner 2026-12-17: "it looks like it has control sticks, but we do not"; checked against the product
+# photo on anbernic.com, drawn in our own simple shapes): MENU small and round at the top middle, the D-pad and the four face buttons
+# each in a round dip, the speaker's dots in the middle below, SELECT and START two small round buttons side by side at the bottom.
 
 # per page: (left column, right column); a row = (key on the chip, words, place on the outline)
 PAGES = {
@@ -190,20 +193,25 @@ def outline(k: float) -> pygame.Surface:
     pygame.draw.rect(s, EDGE, r(4, 104, 152, 16), thin, border_radius=round(5 * k))
     for x in (6, 128):                                                   # L / R shoulders on the hinge's ends
         pygame.draw.rect(s, LINE, r(x, 108, 26, 8), border_radius=round(3 * k))
+    for dip in ("DPAD", "FACE"):                                        # the round dips the D-pad and the face buttons sit in
+        x, y = PLACES["DPAD"] if dip == "DPAD" else (PLACES["X"][0], PLACES["Y"][1])
+        pygame.draw.circle(s, GLASS, pt(x, y), round(23 * k))
+        pygame.draw.circle(s, LINE, pt(x, y), round(23 * k), thin)
     cx, cy = PLACES["DPAD"]
-    pygame.draw.rect(s, LINE, r(cx - 13, cy - 4.5, 26, 9), border_radius=round(2 * k))
-    pygame.draw.rect(s, LINE, r(cx - 4.5, cy - 13, 9, 26), border_radius=round(2 * k))
+    pygame.draw.rect(s, LINE, r(cx - 14, cy - 5, 28, 10), border_radius=round(2 * k))
+    pygame.draw.rect(s, LINE, r(cx - 5, cy - 14, 10, 28), border_radius=round(2 * k))
     for name in ("X", "Y", "A", "B"):
         pygame.draw.circle(s, LINE, pt(*PLACES[name]), round(6 * k))
         pygame.draw.circle(s, EDGE, pt(*PLACES[name]), round(6 * k), thin)
-    pygame.draw.circle(s, ACCENT, pt(*PLACES["MENU"]), round(5 * k))
-    for name in ("SELECT", "START"):
-        x, y = PLACES[name]
-        pygame.draw.rect(s, LINE, r(x - 8, y - 3, 16, 6), border_radius=round(3 * k))
-    for top, tall in ((128, 9), (139, 9), (163, 11)):                   # volume up / down and power, on the right edge
+    pygame.draw.circle(s, ACCENT, pt(*PLACES["MENU"]), round(4.5 * k))
+    for name in ("SELECT", "START"):                                    # two small round buttons, side by side
+        pygame.draw.circle(s, LINE, pt(*PLACES[name]), round(5 * k))
+        pygame.draw.circle(s, EDGE, pt(*PLACES[name]), round(5 * k), thin)
+    for row in range(4):                                                # the speaker's dots
+        for col in range(4):
+            pygame.draw.circle(s, EDGE, pt(74 + col * 4, 182 + row * 4), max(1, round(0.8 * k)))
+    for top, tall in ((124, 7), (134, 7), (163, 11)):                   # volume up / down and power, on the right edge
         pygame.draw.rect(s, EDGE, r(159, top, 4, tall), border_radius=round(1.5 * k))
-    for x in (38, 122):                                                  # the two round grilles at the foot
-        pygame.draw.circle(s, EDGE, pt(x, 210), round(9 * k), thin)
     return s
 
 
