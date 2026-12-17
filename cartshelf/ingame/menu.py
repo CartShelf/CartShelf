@@ -128,6 +128,10 @@ CTL_HELP = {
     "reset": "Every button back to what it was. Press A.",
     "dpad": "The D-pad stays as it is. Any other button can act as a D-pad way.",
     "own": "This game has its own Controls page in its menu, so its buttons are changed there.",
+    "hold": "Press A, then the button to hold: L1, R1, L2 or R2. Only when the game starts from CartShelf.",
+    "press_hold": "Press L1, R1, L2 or R2. A button another row holds: the two swap.",
+    "speed": "How fast the pointer moves. Left / Right changes it.",
+    "speed_port": "How fast the pointer moves. Left / Right changes it; the game takes it at its next start.",
 }
 # the cursor's walk over the drawing: Up / Down within a column, Left / Right across (mock-up A5)
 _LEFT_COL = ("L1", "L2", "SELECT")
@@ -229,23 +233,42 @@ class Menu(_Plain):
             return r.key
         return None
 
+    def ctl_extras(self) -> list:
+        """The rows on the page under the drawing (G3 / G4): the hold modes, then the pointer's speed."""
+        out = ["hold:" + r[0] for r in self.ctl.get("hold_rows") or []]
+        if self.ctl.get("speed") is not None:
+            out.append("speed")
+        return out
+
     def _ctl_key(self, code: int):
         """The Controls tab: returns ("ctl", the tab's data) after a change, else None."""
         if self.ctl.get("own"):
             return None
         c = self.csel
+        extras = self.ctl_extras()
         if code in (pad.UP, pad.DOWN):
             down = code == pad.DOWN
             if c == "scope":
                 self.csel = "L1" if down else "reset"
             elif c == "reset":
-                self.csel = "scope" if down else "START"
+                self.csel = "scope" if down else (extras[-1] if extras else "START")
+            elif c in extras:
+                i = extras.index(c) + (1 if down else -1)
+                self.csel = extras[i] if 0 <= i < len(extras) else ("reset" if down else "START")
             else:
                 col = _LEFT_COL if c in _LEFT_COL else _RIGHT_COL
                 i = col.index(c) + (1 if down else -1)
-                self.csel = col[i] if 0 <= i < len(col) else ("reset" if down else "scope")
+                self.csel = col[i] if 0 <= i < len(col) else ((extras[0] if extras else "reset") if down else "scope")
             return None
         if code in (pad.LEFT, pad.RIGHT):
+            if c == "speed":
+                from .controls import SPEED_RANGE
+                lo, hi = SPEED_RANGE
+                new = max(lo, min(hi, int(self.ctl["speed"]) + (1 if code == pad.RIGHT else -1)))
+                if new == self.ctl["speed"]:
+                    return None
+                self.ctl["speed"] = new
+                return ("ctl", self.ctl)
             if c == "scope":
                 new = "system" if self.ctl.get("scope", "game") == "game" else "game"
                 if not self.ctl.get("system"):
@@ -257,11 +280,17 @@ class Menu(_Plain):
             return None
         if code == pad.A:
             if c == "reset":
-                if not self.ctl.get("map"):
-                    return None
+                from .controls import clean_holds
+                was = (dict(self.ctl.get("map") or {}), self.ctl.get("holds"), self.ctl.get("speed"))
                 self.ctl["map"] = {}
+                if isinstance(self.ctl.get("holds"), dict):
+                    self.ctl["holds"] = clean_holds(self.ctl.get("hold_game"), {})
+                if self.ctl.get("speed") is not None:
+                    self.ctl["speed"] = self.ctl.get("speed_default", self.ctl["speed"])
+                if (self.ctl["map"], self.ctl.get("holds"), self.ctl.get("speed")) == was:
+                    return None
                 return ("ctl", self.ctl)
-            if c == "scope":
+            if c in ("scope", "speed"):
                 return None
             self.capture = True
             return ("capture", c)
@@ -272,6 +301,18 @@ class Menu(_Plain):
         name = CODE_NAMES.get(code)
         if name is None:
             return None
+        if self.csel.startswith("hold:"):
+            from .controls import HOLD_CHOICES
+            if name not in HOLD_CHOICES:
+                return None
+            self.capture = False
+            holds, row = dict(self.ctl.get("holds") or {}), self.csel[5:]
+            other = next((k for k, v in holds.items() if v == name and k != row), None)
+            if other is not None:               # held by another row: the two swap (Galaxy thread's rule)
+                holds[other] = holds.get(row)
+            holds[row] = name
+            self.ctl["holds"] = holds
+            return ("ctl", self.ctl)
         self.capture = False
         m = dict(self.ctl.get("map") or {})
         if name == self.csel:
@@ -286,6 +327,10 @@ class Menu(_Plain):
         if self.ctl.get("own"):
             return "own"
         c = self.csel
+        if c.startswith("hold:"):
+            return "press_hold" if self.capture else "hold"
+        if c == "speed":
+            return "speed_port" if self.ctl.get("gptk") else "speed"
         if self.capture:
             return f"press_{c}"
         if c in ("scope", "reset"):
@@ -312,7 +357,11 @@ class Menu(_Plain):
         return {"sel": self.sel, "armed": self.armed, "tab": self.tab, "asel": self.asel,
                 "ctl": {"own": bool(self.ctl.get("own")), "map": dict(self.ctl.get("map") or {}),
                         "scope": self.ctl.get("scope", "game"), "sel": self.csel, "capture": self.capture,
-                        "help": self.ctl_help()},
+                        "help": self.ctl_help(), "extras": self.ctl_extras(),
+                        "page": "extra" if self.csel in self.ctl_extras() or (self.csel == "reset" and self.ctl_extras())
+                        else "main",
+                        "holds": dict(self.ctl.get("holds") or {}), "hold_rows": list(self.ctl.get("hold_rows") or []),
+                        "speed": self.ctl.get("speed"), "speed_default": self.ctl.get("speed_default")},
                 "rows": [{"key": r.key, "label": r.label, "kind": r.kind, "value": r.value, "right": r.right, "help": r.help,
                           **({"help_key": r.help_key} if r.help_key else {}),
                           "off": r.off, "words": (f"< {words_of(r)} >" if i == self.sel and r.kind == "choice" else words_of(r))}

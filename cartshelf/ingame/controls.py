@@ -47,6 +47,125 @@ def is_galaxy(system_id: str, path: str) -> bool:
     return system_id == "ports" and any(stem.startswith(g) for g in GALAXY)
 
 
+# -- the page under the drawing: hold modes and the pointer's speed (owner 2026-12-17, mock-ups G3 / G4) --------------------------
+# Only HELD modes get rows (hold a button: the others do something else); plain moves are on the drawing. The port reads them from
+# its cartshelf-controls.json (Galaxy thread's spec): {"version": 1, "map": {action: button the PORT sees}} -- the port sees the
+# buttons after our layer, so a hold on the case's L1 with L1 acting as R1 is written "r1". Polled once a second by the port.
+HOLD_ROWS = {"galaxy": (("aim_face", "Aim while running", "aim with", "Face buttons"),
+                        ("aim_dpad", "Aim standing still", "aim with", "D-pad"),
+                        ("camera_dpad", "Turn camera", "turn with", "D-pad"))}
+HOLD_DEFAULTS = {"galaxy": {"aim_face": "R1", "aim_dpad": "R2", "camera_dpad": "L2"}}
+HOLD_CHOICES = ("L1", "R1", "L2", "R2")
+PORT_FILE = "cartshelf-controls.json"
+GALAXY_DIR = "smgown"
+# Galaxy 154+ reads the file; how CartShelf tells (a version file?) is asked of the Galaxy thread: until then no hold rows.
+GALAXY_READS = None
+# PortMaster ports whose pointer moves with the D-pad (gptokeyb's dpad_mouse_step in their .gptk; SP 1 scan 2026-12-17)
+SPEED_RANGE = (1, 15)
+
+
+def hold_game(system_id: str, path: str) -> str | None:
+    """"galaxy" when this is our Galaxy port and it reads the file; else None (no hold rows)."""
+    if not is_galaxy(system_id, path) or GALAXY_READS is None:
+        return None
+    return "galaxy" if os.path.exists(os.path.join(os.path.dirname(str(path)), GALAXY_DIR, GALAXY_READS)) else None
+
+
+def clean_holds(game: str | None, holds) -> dict:
+    if not game:
+        return {}
+    out = dict(HOLD_DEFAULTS[game])
+    for k, v in (holds or {}).items() if isinstance(holds, dict) else ():
+        if k in out and str(v).upper() in HOLD_CHOICES:
+            out[k] = str(v).upper()
+    return out
+
+
+def port_file(game: str | None, path: str) -> str:
+    return os.path.join(os.path.dirname(str(path)), GALAXY_DIR, PORT_FILE) if game == "galaxy" else ""
+
+
+def write_port_file(ctl: dict) -> bool:
+    """The hold buttons, as the port sees them (through the mapping), into the port's file (new file renamed over: the port never
+    reads half of it). Only buttons that changed from the port's defaults are written; none changed: the file goes."""
+    path, holds = ctl.get("port_file"), ctl.get("holds")
+    if not path or not isinstance(holds, dict):
+        return False
+    mapping = clean(ctl.get("map"))
+    seen = {k: mapping.get(v, v).lower() for k, v in holds.items()}
+    try:
+        if not os.path.isdir(os.path.dirname(path)):
+            return False
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "map": seen}, f)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False
+
+
+def gptk_of(script: str) -> str:
+    """A port's .gptk (gptokeyb's controls), read from its launcher: "" when there is none or its pointer isn't on the D-pad."""
+    import re
+    try:
+        with open(script, encoding="utf-8", errors="replace") as f:
+            text = f.read(65536)
+    except OSError:
+        return ""
+    gd = re.search(r'^\s*GAMEDIR="?([^"\n]+)"?', text, re.M)
+    gp = re.search(r'([\w${}./-]*\.gptk)\b', text)
+    if not gd or not gp:
+        return ""
+    sub = gd.group(1).split("ports/", 1)[-1].strip("/")
+    path = os.path.join(os.path.dirname(script), sub, os.path.basename(gp.group(1)))
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return path if re.search(r"^\s*dpad_mouse_step\s*=", f.read(), re.M) else ""
+    except OSError:
+        return ""
+
+
+def gptk_speed(path: str):
+    import re
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            m = re.search(r"^\s*dpad_mouse_step\s*=\s*(\d+)", f.read(), re.M)
+        return int(m.group(1)) if m else None
+    except (OSError, ValueError):
+        return None
+
+
+ORIG = ".cartshelf-orig"
+
+
+def set_gptk_speed(path: str, speed) -> bool:
+    """CartShelf, after the game: the pointer speed into the port's .gptk (its first copy kept as <file>.cartshelf-orig; None =
+    put the original back). Takes effect at the game's next start (gptokeyb reads it once)."""
+    import re
+    import shutil
+    try:
+        if speed is None:
+            if os.path.exists(path + ORIG):
+                shutil.copyfile(path + ORIG, path)
+            return True
+        lo, hi = SPEED_RANGE
+        speed = max(lo, min(hi, int(speed)))
+        if not os.path.exists(path + ORIG):
+            shutil.copyfile(path, path + ORIG)
+        with open(path, encoding="utf-8", errors="replace", newline="") as f:
+            text = f.read()
+        new = re.sub(r"^(\s*dpad_mouse_step\s*=\s*)\d+", lambda m: m.group(1) + str(speed), text, count=1, flags=re.M)
+        if new != text:
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8", newline="") as f:
+                f.write(new)
+            os.replace(tmp, path)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def clean(mapping) -> dict:
     """Only real changes of known buttons (a button set to itself is no change). (L2 = 314, R2 = 315 on the SP.)"""
     out = {}
@@ -64,7 +183,10 @@ def load(data_dir) -> dict:
     except (OSError, ValueError):
         got = {}
     got = got if isinstance(got, dict) else {}
-    return {"games": {str(k): clean(v) for k, v in (got.get("games") or {}).items() if clean(v)},
+    holds = got.get("holds") if isinstance(got.get("holds"), dict) else {}
+    holds = {str(k): {a: str(b).upper() for a, b in v.items() if str(b).upper() in HOLD_CHOICES}
+             for k, v in holds.items() if isinstance(v, dict)}
+    return {**({"holds": {k: v for k, v in holds.items() if v}} if any(holds.values()) else {}), "games": {str(k): clean(v) for k, v in (got.get("games") or {}).items() if clean(v)},
             "systems": {str(k): clean(v) for k, v in (got.get("systems") or {}).items() if clean(v)}}
 
 
@@ -74,6 +196,9 @@ def save(data_dir, store: dict) -> None:
     tmp = path + ".tmp"
     data = {"games": {k: v for k, v in store.get("games", {}).items() if v},
             "systems": {k: v for k, v in store.get("systems", {}).items() if v}}
+    holds = {k: v for k, v in store.get("holds", {}).items() if v}
+    if holds:
+        data["holds"] = holds
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1, sort_keys=True)
     safe_fs.replace(tmp, path)
@@ -92,8 +217,20 @@ def for_game(data_dir, key: str, system_id: str, system_name: str, path: str) ->
     """game.json's "controls": what the watcher and its tab need."""
     if own_controls(system_id, path):
         return {"own": True}
-    mapping, scope = resolve(load(data_dir), key, system_id)
-    return {"own": False, "map": mapping, "scope": scope, "key": key, "system": system_id, "system_name": system_name}
+    store = load(data_dir)
+    mapping, scope = resolve(store, key, system_id)
+    out = {"own": False, "map": mapping, "scope": scope, "key": key, "system": system_id, "system_name": system_name}
+    game = hold_game(system_id, path)
+    if game:
+        out.update(hold_game=game, holds=clean_holds(game, store.get("holds", {}).get(key)), port_file=port_file(game, path),
+                   hold_rows=[list(r) for r in HOLD_ROWS[game]])
+    gptk = gptk_of(path) if system_id == "ports" else ""
+    if gptk:
+        now = gptk_speed(gptk)
+        orig = gptk_speed(gptk + ORIG) if os.path.exists(gptk + ORIG) else now
+        if now is not None:
+            out.update(speed=now, speed_default=orig, gptk=gptk)
+    return out
 
 
 def write_changes(ingame_dir: str, ctl: dict) -> None:
@@ -102,13 +239,17 @@ def write_changes(ingame_dir: str, ctl: dict) -> None:
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"key": ctl.get("key", ""), "system": ctl.get("system", ""), "scope": ctl.get("scope", "game"),
-                   "map": clean(ctl.get("map"))}, f)
+                   "map": clean(ctl.get("map")),
+                   **({"holds": ctl["holds"]} if isinstance(ctl.get("holds"), dict) else {}),
+                   **({"speed": ctl.get("speed"), "speed_default": ctl.get("speed_default"), "gptk": ctl["gptk"]}
+                      if ctl.get("gptk") else {})}, f)
     os.replace(tmp, path)
 
 
 def apply(store: dict, key: str, system_id: str, scope: str, mapping: dict) -> dict:
     """The tab's result into the store: "game" keeps it on the game; "system" puts it on the system and the game follows it."""
-    store = {"games": dict(store.get("games", {})), "systems": dict(store.get("systems", {}))}
+    holds = {k: v for k, v in (store.get("holds") or {}).items() if v}
+    store = {"games": dict(store.get("games", {})), "systems": dict(store.get("systems", {})), **({"holds": holds} if holds else {})}
     mapping = clean(mapping)
     if scope == "system" and system_id:
         store["games"].pop(key, None)
@@ -135,8 +276,16 @@ def apply_changes(data_dir) -> bool:
         pass
     if not isinstance(ch, dict) or not ch.get("key"):
         return False
-    store = apply(load(data_dir), str(ch["key"]), str(ch.get("system", "")), str(ch.get("scope", "game")), ch.get("map") or {})
+    key = str(ch["key"])
+    store = apply(load(data_dir), key, str(ch.get("system", "")), str(ch.get("scope", "game")), ch.get("map") or {})
+    if isinstance(ch.get("holds"), dict):
+        holds = {k: str(v).upper() for k, v in ch["holds"].items() if str(v).upper() in HOLD_CHOICES}
+        store.setdefault("holds", {})[key] = holds
     save(data_dir, store)
+    gptk = ch.get("gptk")
+    if gptk and str(gptk).endswith(".gptk") and os.path.isfile(gptk):     # (only a port's own .gptk, as for_game found it)
+        sp = ch.get("speed")
+        set_gptk_speed(gptk, None if sp is None or sp == ch.get("speed_default") else sp)
     return True
 
 
@@ -149,3 +298,15 @@ def chip_state(view_ctl: dict, name: str) -> tuple:
         return words(now), "q"
     changed = now != name
     return words(now), ("rs" if changed and chosen else "r" if changed else "s" if chosen else "n")
+
+
+def hold_state(view_ctl: dict, key: str) -> tuple:
+    """A hold row's chip: (the button held, its state as chip_state's)."""
+    holds = view_ctl.get("holds") or {}
+    now = holds.get(key, "")
+    chosen = view_ctl.get("sel") == "hold:" + key
+    if chosen and view_ctl.get("capture"):
+        return now, "q"
+    default = next((d[key] for d in HOLD_DEFAULTS.values() if key in d), now)
+    changed = now != default
+    return now, ("rs" if changed and chosen else "r" if changed else "s" if chosen else "n")

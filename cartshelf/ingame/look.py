@@ -349,6 +349,72 @@ def ctl_help_keys() -> list:
     return list(menu.CTL_HELP) + [f"press_{n}" for n in names] + [f"none_{n}" for n in names]
 
 
+def ctl_extra_head() -> pygame.Surface:
+    """ "Hold buttons" with a small arrow up (the drawing is above)."""
+    from .. import menu_held as mh
+    from ..art import text
+    from . import screen
+    ml = _ml()
+    t = text(16, "Hold buttons", ml.CREAM)
+    s = pygame.Surface((screen.PANEL_W - 48, t.get_height() + 4), pygame.SRCALPHA)
+    s.blit(t, (20, 0))
+    m = t.get_height() // 2
+    pygame.draw.polygon(s, mh.DIM, ((s.get_width() - 10, m + 3), (s.get_width() - 2, m + 3), (s.get_width() - 6, m - 3)))
+    return s
+
+
+def ctl_hold_base(label: str, i: int, chosen: bool) -> pygame.Surface:
+    from ..menus import Item
+    from . import screen
+    return _ml()._row(Item(label, "action", right=" "), i, chosen, screen.PANEL_W - 48)
+
+
+def ctl_hold_words(verb: str, pointer: str) -> pygame.Surface:
+    """A hold row's words around its chip: "hold [chip] aim with Face buttons"."""
+    from ..art import text
+    from . import screen
+    ml = _ml()
+    w = screen.PANEL_W - 48
+    s = pygame.Surface((w, 24), pygame.SRCALPHA)
+    hold = text(13, "hold", ml.DIM)
+    s.blit(hold, (geom.CTL_HOLD_CHIP_X - 6 - hold.get_width(), 12 - hold.get_height() // 2))
+    x = geom.CTL_HOLD_CHIP_X + 46
+    for words, col in ((verb, ml.DIM), (pointer, ml.GREY)):
+        for word in words.split():            # (one word at a time: the small font's spaces are narrow)
+            t = text(13, word, col)
+            s.blit(t, (x, 12 - t.get_height() // 2))
+            x += t.get_width() + 4
+        x += 2
+    return s
+
+
+def ctl_speed_row(value: int, chosen: bool) -> pygame.Surface:
+    from ..menus import Item
+    from . import controls, screen
+    lo, hi = controls.SPEED_RANGE
+    item = Item("Pointer speed", "slider", lo=lo, hi=hi, step=1, unit="", value=value)
+    return _ml()._row(item, 0, chosen, screen.PANEL_W - 48)
+
+
+def ctl_extra(c, v: dict) -> None:
+    """The page under the drawing: the hold rows (their chips) and the pointer's speed."""
+    from . import controls
+    sel, rows = v.get("sel"), v.get("hold_rows") or []
+    if rows:
+        c.blit(ctl_extra_head(), (24, geom.CTL_EXTRA_HEAD_Y))
+    y = geom.CTL_EXTRA_TOP
+    for i, (key, label, verb, pointer) in enumerate(rows):
+        c.blit(ctl_hold_base(label, 1, sel == "hold:" + key), (24, y))
+        mid = y + _ml().ROW_PITCH // 2 - 2
+        c.blit(ctl_hold_words(verb, pointer), (24, mid - 12))
+        label_now, state = controls.hold_state(v, key)
+        p = ctl_chip(label_now, state)
+        c.blit(p, (24 + geom.CTL_HOLD_CHIP_X, mid - p.get_height() // 2))
+        y += geom.CTL_EXTRA_PITCH
+    if v.get("speed") is not None:
+        c.blit(ctl_speed_row(int(v["speed"]), sel == "speed"), (24, y))
+
+
 def ctl_page(c, view: dict) -> None:
     """The whole tab drawn on `c` (draw.compose: the cold start and the tests' reference for kit.compose)."""
     v = view.get("ctl") or {}
@@ -356,6 +422,11 @@ def ctl_page(c, view: dict) -> None:
         c.blit(paragraph(ctl_help_words("own")), (geom.PARA_XY[0], geom.PARA_XY[1] + 20))
         return
     sel = v.get("sel")
+    if v.get("page") == "extra":
+        ctl_extra(c, v)
+        c.blit(ctl_help(v.get("help") or "pick"), (44, geom.CTL_HELP_Y))
+        c.blit(ctl_row("Reset to default", "All buttons", 2, sel == "reset", kind="action"), (24, geom.CTL_RESET_Y))
+        return
     c.blit(ctl_row("Applies to", SCOPE_WORDS.get(v.get("scope", "game"), ""), 0, sel == "scope"), (24, geom.CTL_SCOPE_Y))
     dev, at, anchors = ctl_device()
     c.blit(dev, at)

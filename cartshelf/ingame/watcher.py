@@ -1416,6 +1416,9 @@ class Watcher:
         ctl = getattr(m, "ctl", None) or {}
         if ctl.get("own"):
             return
+        if ctl.get("port_file"):
+            from . import controls
+            controls.write_port_file(ctl)      # the port's hold buttons (it reads the file once a second)
         mapping = dict(ctl.get("map") or {})
         if self.layer is not None:
             self.layer.set_mapping(mapping)

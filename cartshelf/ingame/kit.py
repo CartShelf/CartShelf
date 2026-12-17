@@ -318,8 +318,9 @@ def draw_menu_pieces() -> tuple:
 
 def ctl_words() -> dict:
     """What ctl.kit was drawn for: drawn again when the tab's words or chips change."""
-    from . import menu
-    return {"help": dict(menu.CTL_HELP), "labels": ctl_labels()}
+    from . import controls, menu
+    return {"help": dict(menu.CTL_HELP), "labels": ctl_labels(), "holds": {g: [list(r) for r in rows] for g, rows in
+            controls.HOLD_ROWS.items()}, "speed": list(controls.SPEED_RANGE), "page": 2}
 
 
 def ctl_labels() -> list:
@@ -350,6 +351,17 @@ def draw_ctl_pieces() -> tuple:
     for key in look.ctl_help_keys():
         out[f"ctl_h_{key}"] = _see(look.ctl_help(key))
     out["ctl_own"] = _see(look.paragraph(look.ctl_help_words("own")))
+    from . import controls                         # the page under the drawing (G3 / G4)
+    out["ctl_xhead"] = _see(look.ctl_extra_head())
+    for game, rows in controls.HOLD_ROWS.items():
+        for i, (key, label, verb, pointer) in enumerate(rows):
+            for on in (0, 1):
+                out[f"ctl_hb_{game}_{i}_{on}"] = _see(look.ctl_hold_base(label, 1, bool(on)))
+            out[f"ctl_hw_{game}_{i}"] = _see(look.ctl_hold_words(verb, pointer))
+    lo, hi = controls.SPEED_RANGE
+    for v in range(lo, hi + 1):
+        for on in (0, 1):
+            out[f"ctl_sp_{v}_{on}"] = _see(look.ctl_speed_row(v, bool(on)))
     return out, {"at": list(at), "anchors": {n: list(a) for n, a in anchors.items()}, "labels": labels}
 
 
@@ -936,6 +948,11 @@ def _ctl_tab(buf, stride, view, pieces, meta) -> bytearray:
         return buf
     cm = meta
     sel = v.get("sel")
+    if v.get("page") == "extra":
+        _ctl_extra(buf, stride, v, pieces, cm)
+        _paste(buf, stride, f"ctl_h_{v.get('help') or 'pick'}", HELP_X, geom.CTL_HELP_Y, pieces)
+        _paste(buf, stride, f"ctl_reset_{int(sel == 'reset')}", ROW_X, geom.CTL_RESET_Y, pieces)
+        return buf
     _paste(buf, stride, f"ctl_scope_{v.get('scope', 'game')}_{int(sel == 'scope')}", ROW_X, geom.CTL_SCOPE_Y, pieces)
     at = cm.get("at", (0, 0))
     _paste(buf, stride, "ctl_dev", at[0], at[1], pieces)
@@ -949,6 +966,28 @@ def _ctl_tab(buf, stride, view, pieces, meta) -> bytearray:
     _paste(buf, stride, f"ctl_h_{v.get('help') or 'pick'}", HELP_X, geom.CTL_HELP_Y, pieces)
     _paste(buf, stride, f"ctl_reset_{int(sel == 'reset')}", ROW_X, geom.CTL_RESET_Y, pieces)
     return buf
+
+
+def _ctl_extra(buf, stride, v, pieces, cm) -> None:
+    """look.ctl_extra from the pieces."""
+    from . import controls, geom
+    sel, rows = v.get("sel"), v.get("hold_rows") or []
+    game = next((g for g, r in controls.HOLD_ROWS.items() if [list(x) for x in r] == [list(x) for x in rows]), None)
+    if rows and game is not None:
+        _paste(buf, stride, "ctl_xhead", ROW_X, geom.CTL_EXTRA_HEAD_Y, pieces)
+    y = geom.CTL_EXTRA_TOP
+    mid_off = ROW_PITCH // 2 - 2
+    labels = cm.get("labels", [])
+    for i, (key, _label, _verb, _pointer) in enumerate(rows if game is not None else []):
+        _paste(buf, stride, f"ctl_hb_{game}_{i}_{int(sel == 'hold:' + key)}", ROW_X, y, pieces)
+        _paste(buf, stride, f"ctl_hw_{game}_{i}", ROW_X, y + mid_off - 12, pieces)
+        label, state = controls.hold_state(v, key)
+        name = "ctl_c_0_q" if state == "q" else (f"ctl_c_{labels.index(label)}_{state}" if label in labels else "")
+        if name in pieces:
+            _paste(buf, stride, name, ROW_X + geom.CTL_HOLD_CHIP_X, y + mid_off - pieces[name][1] // 2, pieces)
+        y += geom.CTL_EXTRA_PITCH
+    if v.get("speed") is not None:
+        _paste(buf, stride, f"ctl_sp_{int(v['speed'])}_{int(sel == 'speed')}", ROW_X, y, pieces)
 
 
 def ach_status(ach) -> str:

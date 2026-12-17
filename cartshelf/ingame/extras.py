@@ -94,6 +94,7 @@ def game_data(app, game) -> dict:
         sysm = getattr(game, "system", None)
         out["controls"] = controls.for_game(app.cfg.data_dir, out["key"], getattr(sysm, "id", ""), getattr(sysm, "name", ""),
                                             str(getattr(game, "path", "") or ""))
+        controls.write_port_file(out["controls"])      # (a port with hold rows: its file as the store says, before it starts)
     except Exception as exc:       # noqa: BLE001 - no layer, the game's own buttons
         log.warning("in-game menu: controls not prepared: %s", exc)
     try:

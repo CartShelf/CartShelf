@@ -142,9 +142,14 @@ class Pages(unittest.TestCase):
         page = bytes([200, 150, 100, 0]) * (W * H)
         info = {"stride": S, "xres": W, "yres": H}
         for case in ({}, {"map": {"A": "B", "START": "LEFT"}}, {"own": True}, {"capture": True}, {"sel": "scope"},
-                     {"sel": "reset", "scope": "system"}):
+                     {"sel": "reset", "scope": "system"}, {"galaxy": True, "sel": "hold:aim_dpad"},
+                     {"galaxy": True, "sel": "speed", "speed": 9}, {"speed": 4, "sel": "speed"},
+                     {"galaxy": True, "sel": "hold:aim_face", "capture": True}):
             with self.subTest(case=case):
-                m = ctl_menu(**{k: v for k, v in case.items() if k in ("map", "own", "scope")})
+                more = {k: v for k, v in case.items() if k in ("map", "own", "scope")}
+                if "speed" in case:
+                    more.update(speed=case["speed"], speed_default=6)
+                m = galaxy_menu(**more) if case.get("galaxy") else ctl_menu(**more)
                 m.capture = case.get("capture", False)
                 m.csel = case.get("sel", "A")
                 view = {**m.view(), "title": "Kirby & The Amazing Mirror"}
@@ -153,6 +158,102 @@ class Pages(unittest.TestCase):
                 diff = sum(1 for i in range(0, len(ours), 4) if abs(ours[i] - theirs[i]) + abs(ours[i + 1] - theirs[i + 1])
                            + abs(ours[i + 2] - theirs[i + 2]) > 24)
                 self.assertLess(diff, W * H // 300)
+
+
+def galaxy_menu(**more):
+    return ctl_menu(hold_game="galaxy", holds=dict(controls.HOLD_DEFAULTS["galaxy"]), port_file="",
+                    hold_rows=[list(r) for r in controls.HOLD_ROWS["galaxy"]], **more)
+
+
+class Extras(unittest.TestCase):
+    """The page under the drawing (G3 / G4): hold rows, pointer speed."""
+
+    def test_down_from_the_drawing_reaches_the_holds_then_speed_then_reset(self):
+        m = galaxy_menu(speed=6, speed_default=6)
+        m.csel = "START"
+        seen = []
+        for _ in range(5):
+            m.key(pad.DOWN)
+            seen.append(m.csel)
+        self.assertEqual(seen, ["hold:aim_face", "hold:aim_dpad", "hold:camera_dpad", "speed", "reset"])
+        self.assertEqual(m.view()["ctl"]["page"], "extra")
+        m.key(pad.UP)
+        self.assertEqual(m.csel, "speed")
+        m.csel = "hold:aim_face"
+        m.key(pad.UP)
+        self.assertEqual(m.csel, "START")
+        self.assertEqual(m.view()["ctl"]["page"], "main")
+
+    def test_without_extras_reset_follows_the_drawing(self):
+        m = ctl_menu()
+        m.csel = "START"
+        m.key(pad.DOWN)
+        self.assertEqual(m.csel, "reset")
+        self.assertEqual(m.view()["ctl"]["page"], "main")
+
+    def test_a_hold_takes_only_shoulder_buttons_and_swaps(self):
+        m = galaxy_menu()
+        m.csel = "hold:aim_face"
+        self.assertEqual(m.key(pad.A), ("capture", "hold:aim_face"))
+        self.assertIsNone(m.key(pad.A))                  # not a shoulder button: still waiting
+        act = m.key(pad.L2)
+        self.assertEqual(act[1]["holds"], {"aim_face": "L2", "aim_dpad": "R2", "camera_dpad": "R1"})
+        self.assertEqual(controls.hold_state(m.view()["ctl"], "aim_face"), ("L2", "rs"))
+
+    def test_speed_steps_and_stops_at_the_ends(self):
+        m = galaxy_menu(speed=14, speed_default=6)
+        m.csel = "speed"
+        self.assertEqual(m.key(pad.RIGHT)[1]["speed"], 15)
+        self.assertIsNone(m.key(pad.RIGHT))
+        m.csel = "reset"
+        act = m.key(pad.A)
+        self.assertEqual((act[1]["speed"], act[1]["holds"]), (6, controls.HOLD_DEFAULTS["galaxy"]))
+        self.assertIsNone(m.key(pad.A))                  # already as it was
+
+    def test_port_file_is_what_the_port_sees(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        f = d / controls.PORT_FILE
+        ctl = {"port_file": str(f), "holds": {"aim_face": "L1", "aim_dpad": "R2", "camera_dpad": "L2"}, "map": {"L1": "R1"}}
+        self.assertTrue(controls.write_port_file(ctl))
+        self.assertEqual(json.loads(f.read_text()), {"version": 1, "map": {"aim_face": "r1", "aim_dpad": "r2",
+                                                                            "camera_dpad": "l2"}})
+
+    def test_hold_rows_only_when_the_port_reads_the_file(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        script = d / "Super Mario Galaxy (GalaxyQuest).sh"
+        (d / controls.GALAXY_DIR).mkdir()
+        self.assertIsNone(controls.hold_game("ports", str(script)))
+        old = controls.GALAXY_READS
+        self.addCleanup(setattr, controls, "GALAXY_READS", old)
+        controls.GALAXY_READS = "reads-cartshelf-controls"
+        self.assertIsNone(controls.hold_game("ports", str(script)))
+        (d / controls.GALAXY_DIR / "reads-cartshelf-controls").write_text("")
+        self.assertEqual(controls.hold_game("ports", str(script)), "galaxy")
+        got = controls.for_game(d, "ports:g", "ports", "Ports", str(script))
+        self.assertEqual(got["holds"], controls.HOLD_DEFAULTS["galaxy"])
+
+    def test_gptk_pointer_speed_found_changed_and_put_back(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        (d / "caseidol").mkdir()
+        g = d / "caseidol" / "caseidol.gptk"
+        g.write_text("back = esc\ndpad_mouse_step = 6\nmouse_scale = 512\n")
+        script = d / "The Case of the Golden Idol.sh"
+        script.write_text('GAMEDIR="/$directory/ports/caseidol"\n$GPTOKEYB "x" -c "$GAMEDIR/caseidol.gptk" &\n')
+        self.assertEqual(controls.gptk_of(str(script)), str(g))
+        got = controls.for_game(d, "ports:c", "ports", "Ports", str(script))
+        self.assertEqual((got["speed"], got["speed_default"]), (6, 6))
+        self.assertTrue(controls.set_gptk_speed(str(g), 11))
+        self.assertIn("dpad_mouse_step = 11", g.read_text())
+        self.assertIn("dpad_mouse_step = 6", Path(str(g) + controls.ORIG).read_text())
+        got = controls.for_game(d, "ports:c", "ports", "Ports", str(script))
+        self.assertEqual((got["speed"], got["speed_default"]), (11, 6))
+        controls.set_gptk_speed(str(g), None)
+        self.assertIn("dpad_mouse_step = 6", g.read_text())
+        script.write_text('GAMEDIR="/$directory/ports/x"\n')
+        self.assertEqual(controls.gptk_of(str(script)), "")
 
 
 class Wiring(unittest.TestCase):
