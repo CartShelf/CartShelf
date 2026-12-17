@@ -40,6 +40,9 @@ REPO = Path(__file__).resolve().parents[2]
 WORDS_FILE = REPO / "tools" / "dev" / "private_words.txt"
 # not addresses: GitHub noreply, example.com / .org, and Windows DLL imports such as 'Func@user32.dll' (Inno Setup)
 NOREPLY = re.compile(rb"users\.noreply\.github\.com$|@example\.(com|org)$|\.(dll|exe|ocx)$", re.I)
+# GitHub's own committer on merges made on its website: allowed as a commit identity only, and only exactly this address
+# (in pieces, so this file never trips the gate itself)
+GITHUB_IDENTITY = "<noreply" + "@github.com>"
 LAN_IP = re.compile(rb"(?<![0-9.])(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|"
                     rb"172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?![0-9.])")
 EMAIL = re.compile(rb"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
@@ -219,6 +222,15 @@ def _maybe_zip(name: str, data: bytes, depth: int):
             pass
 
 
+def check_identity(line: str, words, user_rx, examples) -> list:
+    """Hits in one "Name <e-mail>" of a commit. GitHub's own address passes; the name beside it is still checked."""
+    name = line.split("<")[0].strip()
+    if line == f"{name} {GITHUB_IDENTITY}":
+        line = name
+    p, n = check_blob(f"commit identity {name}", line.encode(), words, user_rx, examples)
+    return p + n
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--rev", default="HEAD", help="revision whose committed files are checked (default HEAD)")
@@ -243,8 +255,7 @@ def main(argv=None) -> int:
             print(f"FAIL: git error: {exc.stderr.strip()}")
             return 2
         for line in sorted(set(who.splitlines())):
-            p, n = check_blob(f"commit identity {line.split('<')[0].strip()}", line.encode(), words, user_rx, examples)
-            fails += p + n
+            fails += check_identity(line, words, user_rx, examples)
         not_public = load_public_exclude()
         for name, data in committed(a.rev):
             count += 1
