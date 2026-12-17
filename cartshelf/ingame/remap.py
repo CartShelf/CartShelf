@@ -540,7 +540,7 @@ def main(argv=None) -> int:
     if "--end" in opts:                    # the start loop after a game: end a layer still up, put back what it couldn't
         end(data)
         return 0
-    logf = os.path.join(_folder(data), "ingame.log")
+    logf = os.path.join(str(data), "ingame.log")     # (the watcher's log: watcher.LOG_NAME in the data folder)
 
     def note(line: str) -> None:
         import time
