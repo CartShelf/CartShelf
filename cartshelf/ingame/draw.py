@@ -52,6 +52,8 @@ def compose(base, view: dict):
     c.blit(look.tab_bar(tab), geom.TABBAR)
     if tab == geom.TAB_ACH:
         _ach_tab(c, view)
+    elif tab == geom.TAB_CTL:
+        look.ctl_page(c, view)
     else:
         _menu_tab(c, view)
     hs = look.hints(look.HINTS.get(tab, look.HINTS[geom.TAB_MENU]))

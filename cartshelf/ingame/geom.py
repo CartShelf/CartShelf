@@ -3,8 +3,8 @@ them, look.py draws with them. 720x480 (the SP), the panel 430 px wide on the le
 """
 from __future__ import annotations
 
-TABS = ("Menu", "Achievements")   # (owner 2026-12-01: "I just want the first 2 tabs": no This game tab)
-TAB_MENU, TAB_ACH = 0, 1
+TABS = ("Menu", "Achievements", "Controls")   # (owner 2026-12-01: "I just want the first 2 tabs"; 2026-12-17: Controls, the
+TAB_MENU, TAB_ACH, TAB_CTL = 0, 1, 2           # button mapper, mock-up A5)
 # The header (owner 2026-12-02, pick A: "i dont like how big the cartshelf logo is ... it is like falling on top of the menu
 # options"): a smaller logo with clear space under it (its foot at y ~45, the tabs at 70), the game's name beside it.
 LOGO_SCALE, LOGO_XY = 0.20, (24, 12)
@@ -39,3 +39,18 @@ PCT_TOKENS = tuple("0123456789%")
 # Owner 2026-12-02: "a tiny tiny bit slower? may slow at start and then speed up?": 0.20 s (was 0.15), eased in (kit.sweep).
 REVEAL_S = 0.20
 SWEEP_LEAD = 0.2                   # the ease-in's straight part: the first frame already shows a sliver (never a blank first frame)
+
+# Controls (the button mapper, owner's pick A5 2026-12-17): the RG SP's base drawn (menu_held.outline), each button's chip beside it
+CTL_SCOPE_Y = 100                  # the "Applies to" row's top
+CTL_K = 1.2                        # the drawing's px per outline unit
+CTL_DEV = (112, 140)                # its top left (the base only: from the hinge down)
+CTL_LEFT = ("L1", "L2", "D-pad")   # chips left of it, top down, CTL_LEFT_PITCH apart
+CTL_RIGHT = ("R1", "R2", "X", "Y", "A", "B")
+CTL_FOOT = ("SELECT", "START")     # under it, beside their buttons
+CTL_LEFT_PITCH, CTL_PITCH = 50, 34 # a chip with its ring is 30 px high: 4 px clear between two rings (owner)
+CTL_HELP_Y = 352
+CTL_RESET_Y = 392
+CTL_EXTRA_HEAD_Y = 104             # the page under the drawing (G3 / G4): "Hold buttons", then its rows
+CTL_EXTRA_TOP, CTL_EXTRA_PITCH = 128, 42
+CTL_HOLD_CHIP_X = 236              # a hold row's chip: its left, in the row (the words "hold" before it, "aim with ..." after)
+CTL_RING = (255, 166, 38)          # a changed button's ring (owner: orange, "just a ring around the button")

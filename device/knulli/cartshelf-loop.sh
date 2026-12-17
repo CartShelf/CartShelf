@@ -71,6 +71,11 @@ watch_stop() {   # TERM: the watcher always gives the game, the pad and the scre
 	wpid=""
 	# It ends 0 after a TERM. Anything else (kill -9, the OOM killer) may have left the menu's hardware layer on over the screen:
 	# switch it off (layer.py: only ch0 lyr0, never the screen's own layer; nothing when it is already off).
+	# The button layer (its own process, so a dead watcher never takes the game's buttons) ends after it; what it couldn't put
+	# back of the pad is made again (remap.py --end).
+	if [ -f "$APP/cartshelf/ingame/remap.py" ] && [ -z "$WATCH" ]; then
+		"$PY" -S -m cartshelf.ingame.remap --data "$DATA" --end now < /dev/null > /dev/null 2>&1
+	fi
 	if [ "$rc" != 0 ] && [ -f "$APP/cartshelf/ingame/layer.py" ]; then
 		log "in-game watcher ended with $rc: hardware layer off"
 		if [ -n "$LAYER_OFF" ]; then

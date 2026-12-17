@@ -115,7 +115,7 @@ class Said(str):
 NAMES = {"state.json": "favourites and play time", "theme.json": "look and colours", "desk.json": "desk stickers", "folders.json": "custom folders",
          "config.json": "settings", "accounts.json": "accounts", "pads.json": "controller set-ups", "moonlight.json": "streaming settings", "background.json": "desktop background",
          "custom_shelves.json": "added programs", "rom_folders.json": "game folders", "not_sure.json": "your answers about files",
-         "found_emulators.json": "chosen emulators"}
+         "found_emulators.json": "chosen emulators", "controls.json": "button mappings"}
 PRIVATE = ("accounts.json",)
 NO_BACKUP = PRIVATE + ("moonlight.json", "background.json")
 CANT_READ = ("Can't read", "Left as they are. Restart to try again", ", or System > Backup & restore")

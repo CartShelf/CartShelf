@@ -44,6 +44,16 @@ class PrivacyGateTests(unittest.TestCase):
         _, net = self.hits(f"{noreply} a@example.com v10.0.19041.1 110.1.2.3".encode(), words=())
         self.assertEqual(net, [])
 
+    def test_githubs_own_commit_identity_passes_and_nothing_near_it(self):
+        def identity(line):
+            return gate.check_identity(line, [WORD], gate.user_folder_rx(USER), set())
+        github = "noreply" + "@" + "github.com"
+        self.assertEqual(identity(f"GitHub <{github}>"), [])
+        self.assertTrue(identity(f"{WORD} <{github}>"))                  # the name is still checked
+        for near in ("x" + github, "no" + github, github + ".test", github.replace("noreply", "someone"), MAIL):
+            self.assertTrue(identity(f"GitHub <{near}>"), near)
+        self.assertTrue(self.hits(github.encode())[1])                   # in a file it is still a hit
+
     def test_dll_imports_are_not_emails_and_listed_example_ips_pass(self):
         line = "external 'SystemParametersInfoW@user32.dll stdcall'; Func@kernel32.DLL"
         self.assertEqual(self.hits(line.encode(), words=())[1], [])

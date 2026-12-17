@@ -39,16 +39,18 @@ class Tabs(unittest.TestCase):
         m.ach = list(PORT_ACH["items"])
         return m
 
-    def test_two_tabs_l1_r1_and_b_resumes_from_both(self):
-        """Owner 2026-12-01: "I just want the first 2 tabs": Menu | Achievements, no This game."""
-        self.assertEqual(geom.TABS, ("Menu", "Achievements"))
+    def test_three_tabs_l1_r1_and_b_resumes_from_all(self):
+        """Owner 2026-12-01: "I just want the first 2 tabs": Menu | Achievements, no This game; 2026-12-17: Controls (the button
+        mapper) as the third, so L1 from Menu goes straight to it."""
+        self.assertEqual(geom.TABS, ("Menu", "Achievements", "Controls"))
         self.assertFalse(hasattr(geom, "TAB_GAME"))
         m = self.menu()
         self.assertEqual(m.key(pad.R1), ("tab", geom.TAB_ACH))           # Achievements: MENU, R1
+        self.assertEqual(m.key(pad.R1), ("tab", geom.TAB_CTL))
         self.assertEqual(m.key(pad.R1), ("tab", geom.TAB_MENU))
-        self.assertEqual(m.key(pad.L1), ("tab", geom.TAB_ACH))           # either shoulder
+        self.assertEqual(m.key(pad.L1), ("tab", geom.TAB_CTL))           # Controls: MENU, L1
         self.assertNotIn("game", m.view())
-        for tab in range(2):
+        for tab in range(3):
             m.tab = tab
             self.assertEqual(m.key(pad.B), "resume")
 
