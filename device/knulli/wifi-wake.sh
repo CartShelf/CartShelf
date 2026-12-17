@@ -18,11 +18,13 @@
 # once about 2 s later, failed, and then only kept scanning: it leaves a network that failed alone until Wi-Fi goes off and on.
 # So at each look at the clock the route table is read (/proc/net/route, no program started). With no way out for LOST s, and only
 # when Wi-Fi is on in Knulli's settings with a network chosen, connman says on + not connected, and that network is in range:
-# connman is asked to join it; when that doesn't help the same off / on and asked again (see try); then again after 1, 2, 5, 10 and every
-# 15 minutes. Out of range since the drop: one try every FAR s (a hidden network never shows as in range). It waits
+# connman is asked to join it; when that doesn't help the same off / on and asked again (see try); then again after the GAPS: often in
+# the first half hour (a router's restart takes minutes), then every 15 minutes. Out of range since the drop: one try every FAR s (a hidden network never shows as in range). It waits
 #   - while any game runs (games first): the try comes within a minute after the game,
 #   - while CartShelf itself scans, joins or switches Wi-Fi off (its BUSY file; cartshelf/device.py, wifi_busy),
 #   - while connman is joining.
+# A way out over a link that is down counts as none: connman can go on saying "online" (SP 4, 2026-12-16, after the link was cut).
+# A test handheld can have the tries during games too: an empty file system/cartshelf/wifi-wake.games.
 # A network whose password isn't kept gets two tries per drop. No setting is written, and
 # File sharing, its timer and SSH run on untouched (the router normally gives the same address again).
 # It never keeps the handheld awake: between checks it only sleeps, and it presses no keys.
@@ -35,6 +37,7 @@
 DATA=${2:-/userdata/system/cartshelf}
 LOG="$DATA/wifi-wake.log"
 OFF="$DATA/wifi-wake.off"
+GAMES="$DATA/wifi-wake.games"
 PIDFILE=${CARTSHELF_WW_PIDFILE:-/var/run/cartshelf-wifi-wake.pid}
 TICK=${CARTSHELF_WW_TICK:-20}          # s between looks at the clock
 JUMP=${CARTSHELF_WW_JUMP:-60}          # the clock moved this much more than TICK: the handheld slept
@@ -45,7 +48,8 @@ MAX_LOG=${CARTSHELF_WW_MAX_LOG:-32768}
 PROC=${CARTSHELF_WW_PROC:-/proc}
 ROUTES=${CARTSHELF_WW_ROUTES:-/proc/net/route}
 LOST=${CARTSHELF_WW_LOST:-40}          # s without a way out before the first try: connman's own retry comes first
-GAPS=${CARTSHELF_WW_GAPS:-60 120 300 600 900}   # s until the next try; the last one repeats
+NET=${CARTSHELF_WW_NET:-/sys/class/net}
+GAPS=${CARTSHELF_WW_GAPS:-60 60 120 180 300 300 600 900}   # s until the next try; the last one repeats
 FAR=${CARTSHELF_WW_FAR:-900}           # the network isn't in range: s between tries
 GAME_LOOK=${CARTSHELF_WW_GAME_LOOK:-60} # s between looks while a game runs
 BUSY=${CARTSHELF_WIFI_BUSY:-/var/run/cartshelf-wifi-busy}   # CartShelf is using Wi-Fi's switch (cartshelf/device.py)
@@ -119,12 +123,19 @@ check() {
 }
 
 # -- a dropped connection --------------------------------------------------------------------------------------------
-# true while there is a way out (a default route, over anything). Only bash reads: this runs every TICK s, also beside a game.
+# true while there is a way out (a default route, over anything whose link is up). Only bash reads: this runs every TICK s, also
+# beside a game. $stale = 1: there is one, but only over a link that is down.
 has_route() {
-	local dev dest rest
+	local dev dest rest up
+	stale=
 	[ -r "$ROUTES" ] || return 0             # can't tell: nothing to repair
 	while read -r dev dest rest; do
-		[ "$dest" = "00000000" ] && return 0
+		[ "$dest" = "00000000" ] || continue
+		[ -e "$NET/$dev/carrier" ] || { stale=; return 0; }
+		up=
+		{ read -r up < "$NET/$dev/carrier"; } 2>/dev/null   # (an error when the interface is off)
+		[ "$up" = 1 ] && { stale=; return 0; }
+		stale=1
 	done < "$ROUTES"
 	return 1
 }
@@ -262,8 +273,10 @@ restart_connman() {   # Knulli's own network service, as after a boot (wifi_save
 # From the third try on the network service is restarted instead.
 try() {
 	log "Wi-Fi lost its connection ($1): try $tries"
-	join && return 0
-	theirs && return 1
+	if [ -z "$stale" ]; then                   # (connman thinks it is connected: asking would do nothing)
+		join && return 0
+		theirs && return 1
+	fi
 	if [ "$tries" -ge 3 ] && restart_connman; then
 		join
 		return
@@ -283,7 +296,7 @@ lost() {
 	[ -e "$OFF" ] && { next=$GAME_LOOK; return; }
 	busy && { note "CartShelf is using Wi-Fi"; return; }
 	wanted || { next=120; tries=0; note "Wi-Fi is off in the settings, or no network chosen"; return; }   # (before the game check: cheaper)
-	if game_running; then
+	if [ ! -e "$GAMES" ] && game_running; then
 		next=$GAME_LOOK
 		note "a game is running: after it"
 		return
@@ -298,7 +311,9 @@ lost() {
 		fi
 		return
 	fi
-	if [ "$state" = "on connected" ]; then         # no way out all the same: a network without one, or an address still to come
+	if [ "$state" = "on connected" ] && [ -n "$stale" ]; then
+		note "connman says connected, but the link is down"
+	elif [ "$state" = "on connected" ]; then         # no way out all the same: a network without one, or an address still to come
 		note "connman says connected, but there is no way out"
 		noway=$((${noway:-0} + 1))
 		[ "${tries:-0}" = 0 ] && { next=300; return; }

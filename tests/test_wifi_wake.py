@@ -108,7 +108,8 @@ class WifiWakeTests(unittest.TestCase):
         env = dict(os.environ, FAKE=self.fake.as_posix(), PATH=self.bin.as_posix() + os.pathsep + os.environ["PATH"],
                    CARTSHELF_WW_PROC=self.proc.as_posix(), CARTSHELF_WW_PIDFILE=(self.fake / "ww.pid").as_posix(),
                    CARTSHELF_WW_ROUTES=(self.fake / "route").as_posix(), CARTSHELF_WIFI_BUSY=(self.fake / "busy").as_posix(),
-                   CARTSHELF_WW_CONFS=(self.fake / "knulli.conf").as_posix(), CARTSHELF_WW_INIT=(self.fake / "S20connman").as_posix(),
+                   CARTSHELF_WW_CONFS=(self.fake / "knulli.conf").as_posix(), CARTSHELF_WW_NET=(self.fake / "net").as_posix(),
+                   CARTSHELF_WW_INIT=(self.fake / "S20connman").as_posix(),
                    CARTSHELF_WW_GAP="0", CARTSHELF_WW_LISTED="4")
         for name, body in FUNCS.items():
             env[f"BASH_FUNC_{name}%%"] = "() { " + body + "}"
@@ -283,6 +284,32 @@ class WifiWakeTests(unittest.TestCase):
         self.assertEqual(once, 1)
         self.assertGreater(self.log().count("isn't in range"), 2)
 
+    def test_connected_in_name_only(self):
+        """SP 4's second check: the link was cut, and connman went on saying online, with its route still there"""
+        self.drop()
+        self.wifi(True, True)
+        self.route(True)
+        carrier = self.fake / "net/wlan0/carrier"
+        carrier.parent.mkdir(parents=True)
+        for up, tries in (("1", 0), ("0", 1), ("", 1)):               # "": what a switched-off interface gives
+            with self.subTest(up=up):
+                (self.fake / "connman.calls").unlink(missing_ok=True)
+                (self.data / "wifi-wake.log").unlink(missing_ok=True)
+                (self.fake / "ww.pid").unlink(missing_ok=True)
+                self.ping_ok(True)                                    # (not the check after a boot: this one's own job)
+                carrier.write_text(up + "\n" * bool(up), newline="\n")
+                (self.fake / "on_enable").write_text('echo 1 > "$FAKE/net/wlan0/carrier"\n', newline="\n")
+                self.run_for(200)
+                self.assertEqual((self.tries(), self.toggles()), (tries, self.ON_OFF * tries))
+                self.assertEqual("but the link is down" in self.log(), bool(tries))
+
+    def test_a_test_handheld_can_have_it_during_games(self):
+        self.drop(fixed_by=1)
+        self.running("/usr/bin/retroarch", "-L", "core.so", "/userdata/roms/snes/A.sfc")
+        (self.data / "wifi-wake.games").write_text("")
+        self.run_script("lost")
+        self.assertEqual(self.tries(), 1)
+
     def test_connman_gets_its_own_chance_first(self):
         self.drop()
         self.run_for(60)                                               # 40 s without a way out are over at the third look
@@ -291,8 +318,8 @@ class WifiWakeTests(unittest.TestCase):
     def test_the_tries_get_rarer(self):
         self.drop()
         self.run_for(1500)
-        # about 1, 2, 5 and 10 minutes apart (each a look or so later, and a try takes a while): not 70 in 25 minutes
-        self.assertIn(self.tries(), (4, 5))
+        # 1, 1, 2, 3, 5 and 5 minutes apart (each a look or so later, and a try takes a while): not 70 in 25 minutes
+        self.assertIn(self.tries(), (6, 7))
 
     def test_a_connection_that_is_fine_costs_no_program(self):
         self.ping_ok(True)
