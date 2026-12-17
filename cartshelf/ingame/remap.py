@@ -10,7 +10,10 @@ ports) reads the copy. Each real event goes to the copy with its button changed 
   hotkeys, Knulli's MENU combos and the in-game menu work whatever the mapping (owner 2026-12-17, "make sure the two don't stack");
 - the D-pad is a hat on the RG SP: its four directions are buttons here (pad.UP ...), sent back as a hat when they land on the
   D-pad, as keys when they land on a button (and the other way round).
-Plain python3, no pygame: it runs in the watcher beside the game. SP 4 probe 2026-12-17 (no game): the copy had the real pad's
+Plain python3, no pygame. It runs as its OWN small process beside the game (`main`, started by the watcher), so a watcher that
+dies mid-game never takes the buttons with it (SP 4 test 2026-12-17: with the layer inside the watcher, a dead watcher put the
+real nodes back, but RetroArch never opened them again: no buttons until the game was quit). Nodes put back are announced to
+udev ("add" into their uevent), the way a plugged-in pad is, so a game that watches for pads opens them again. SP 4 probe 2026-12-17 (no game): the copy had the real pad's
 name and ids, SDL saw exactly one pad with the same GUID, the pad came back after. Rumble passthrough and hiding js0 came from
 that probe and are NOT yet tried on a device.
 """
@@ -166,7 +169,7 @@ class Hidden:
             self.nodes.append((path, st.st_rdev, st.st_mode, st.st_uid, st.st_gid))
             os.unlink(path)
 
-    def restore(self) -> None:
+    def restore(self, sys_input: str = "/sys/class/input") -> None:
         for path, rdev, mode, uid, gid in self.nodes:
             if os.path.exists(path):
                 continue
@@ -176,9 +179,59 @@ class Hidden:
                 os.chown(path, uid, gid)
             except OSError:
                 pass
+            announce(os.path.basename(path), sys_input)
 
     def note(self) -> str:
         return "; ".join(f"mknod {p} c {os.major(r)} {os.minor(r)}; chmod {m & 0o777:o} {p}" for p, r, m, _u, _g in self.nodes)
+
+
+def announce(name: str, sys_input: str = "/sys/class/input") -> None:
+    """Tell udev the node is there again ("add" into its uevent): games that watch for pads (RetroArch's udev driver, SDL) open it
+    as a plugged-in pad. A node made with mknod alone is never seen by them."""
+    try:
+        with open(os.path.join(sys_input, name, "uevent"), "w") as f:
+            f.write("add")
+    except OSError:
+        pass
+
+
+def restore_missing(dev: str = "/dev/input", sys_input: str = "/sys/class/input", log=lambda line: None) -> list:
+    """After a game (CartShelf, the start loop): any event / js node the kernel has but /dev lacks is made again (from sysfs's
+    major:minor, mode 0660 / 0664 and /dev/input's group, as Knulli has them) and announced. For a layer that was killed before it
+    could put the real pad back (kill -9, the OOM killer). Returns the names made."""
+    made = []
+    try:
+        names = sorted(os.listdir(sys_input))
+    except OSError:
+        return made
+    try:
+        gid = os.stat(dev).st_gid
+    except OSError:
+        gid = 0
+    for name in names:
+        if not (name.startswith("event") or name.startswith("js")):
+            continue
+        path = os.path.join(dev, name)
+        if os.path.exists(path):
+            continue
+        try:
+            with open(os.path.join(sys_input, name, "dev")) as f:
+                major, minor = (int(x) for x in f.read().strip().split(":"))
+            mode = 0o660 if name.startswith("event") else 0o664
+            import stat
+            os.mknod(path, stat.S_IFCHR | mode, os.makedev(major, minor))
+            os.chmod(path, mode)
+            try:
+                os.chown(path, 0, gid)
+            except OSError:
+                pass
+        except (OSError, ValueError):
+            continue
+        announce(name, sys_input)
+        made.append(name)
+    if made:
+        log("pad nodes made again after a game: " + ", ".join(made))
+    return made
 
 
 # rumble through the copy (SP 4 probe: the real pad has EV_FF, the copy had none): a game uploads its effects to the copy, uinput
@@ -398,3 +451,139 @@ def run(mapping: dict, stop=lambda: False, hide: bool = False, log=lambda line: 
     finally:
         r.stop()
         t.join(2)
+
+
+# -- the layer's own process (started by the watcher; CartShelf / the start loop end it after the game) ---------------------------
+PID = "layer.pid"          # <data>/ingame/: this process's pid (CartShelf ends it after the game even if the watcher died)
+READY = "layer-ready"      # its copy's event node, once the copy is up (the watcher reads the copy; CartShelf waits for it)
+MAP = "layer-map.json"     # the watcher's newest mapping; SIGUSR1 says "read it"
+
+
+def _folder(data: str) -> str:
+    return os.path.join(str(data), "ingame")
+
+
+def _write(path: str, text: str) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.rename(tmp, path)       # (same folder; plain python3 -S: no safe_fs here, and this is no CartShelf save)
+
+
+def read_map(data: str) -> dict:
+    import json
+    try:
+        with open(os.path.join(_folder(data), MAP), encoding="utf-8") as f:
+            got = json.load(f)
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def send_map(data: str, pid: int, mapping: dict) -> bool:
+    """The watcher: a new mapping for the running layer."""
+    import json
+    import signal
+    try:
+        _write(os.path.join(_folder(data), MAP), json.dumps(mapping or {}))
+        os.kill(pid, signal.SIGUSR1)
+        return True
+    except OSError:
+        return False
+
+
+def end(data: str, wait_s: float = 2.0, log=lambda line: None) -> bool:
+    """CartShelf / the start loop after the game: the layer (if one is still up) is asked to end (TERM: it puts the pad back),
+    then whatever it couldn't put back is made again (restore_missing). True when a layer was running."""
+    import signal
+    import time
+    path = os.path.join(_folder(data), PID)
+    ran = False
+    try:
+        with open(path) as f:
+            pid = int(f.read().strip())
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            ours = b"cartshelf.ingame.remap" in f.read()
+    except (OSError, ValueError):
+        pid, ours = None, False
+    if pid and ours:
+        ran = True
+        try:
+            os.kill(pid, signal.SIGTERM)
+            end_at = time.monotonic() + wait_s
+            while time.monotonic() < end_at and os.path.exists(f"/proc/{pid}"):
+                time.sleep(0.05)
+            if os.path.exists(f"/proc/{pid}"):
+                os.kill(pid, signal.SIGKILL)
+                log("button layer didn't end: killed")
+        except OSError:
+            pass
+    for name in (PID, READY, MAP):
+        try:
+            os.unlink(os.path.join(_folder(data), name))
+        except OSError:
+            pass
+    restore_missing(log=log)
+    return ran
+
+
+def main(argv=None) -> int:
+    """python3 -S -m cartshelf.ingame.remap --data DIR: the layer with layer-map.json's mapping until SIGTERM."""
+    import signal
+    import sys
+    argv = list(sys.argv[1:] if argv is None else argv)
+    opts = dict(zip(argv[::2], argv[1::2]))
+    data = opts.get("--data")
+    if not data:
+        print("usage: python3 -m cartshelf.ingame.remap --data DIR [--end now]", file=sys.stderr)
+        return 2
+    if "--end" in opts:                    # the start loop after a game: end a layer still up, put back what it couldn't
+        end(data)
+        return 0
+    logf = os.path.join(_folder(data), "ingame.log")
+
+    def note(line: str) -> None:
+        import time
+        try:
+            with open(logf, "a", encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + "layer: " + line + "\n")
+        except OSError:
+            pass
+
+    runner = Runner(read_map(data), log=note)
+    stop = {"now": False}
+
+    def on_term(_s, _f):
+        stop["now"] = True
+        runner._stop = True
+
+    def on_map(_s, _f):
+        runner.set_mapping(read_map(data))
+
+    signal.signal(signal.SIGTERM, on_term)
+    signal.signal(signal.SIGHUP, on_term)
+    signal.signal(signal.SIGINT, on_term)
+    signal.signal(signal.SIGUSR1, on_map)
+    try:
+        _write(os.path.join(_folder(data), PID), str(os.getpid()))
+        copy = runner.start()
+        if copy is None:
+            return 1
+        _write(os.path.join(_folder(data), READY), copy)
+        while not stop["now"]:
+            runner.run()                   # (returns on stop; select is woken by the signal)
+            if not stop["now"]:
+                break                      # (the pad went away)
+    finally:
+        runner.stop()
+        for name in (PID, READY):
+            try:
+                os.unlink(os.path.join(_folder(data), name))
+            except OSError:
+                pass
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())

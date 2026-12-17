@@ -176,7 +176,7 @@ def start(app):
 
 
 LAYER_READY = "layer-ready"               # (watcher.LAYER_READY)
-LAYER_WAIT_S = 1.5
+LAYER_WAIT_S = 2.5                        # (the watcher's imports, then the layer's own start: ~0.5 s on the SP)
 
 
 def wait_layer(data_dir, proc, wait_s: float = LAYER_WAIT_S, sleep=time.sleep, clock=time.monotonic) -> bool:
@@ -250,6 +250,18 @@ def stop(proc, clear=None, wait_s: float = STOP_WAIT_S) -> None:
             pass
     if getattr(proc, "returncode", 0) != 0:
         clear_layer(clear=clear)
+
+
+def end_layer(cfg) -> None:
+    """After the game, on the handheld: the button layer ended if it is still up (a watcher that died leaves it running, the game
+    keeps its buttons), and any pad node it couldn't put back is made again (remap.end)."""
+    if not here(cfg):
+        return
+    try:
+        from . import remap
+        remap.end(cfg.data_dir, log=log.info)
+    except Exception as exc:          # noqa: BLE001
+        log.warning("button layer not ended: %s", exc)
 
 
 def game_mark(cfg) -> str | None:

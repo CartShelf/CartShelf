@@ -1664,29 +1664,62 @@ def parent_death_signal() -> bool:
         return False
 
 
-LAYER_READY = "layer-ready"      # CartShelf waits a moment for it before the game starts (the game then finds only the copy)
+LAYER_READY = "layer-ready"      # (remap.READY) CartShelf waits a moment for it before the game starts (the game then finds only the copy)
+LAYER_WAIT_S = 1.5
 
 
-def start_layer(data, info=None, ready: bool = True):
-    """The button layer (remap.Runner) for this game, or None: the game has no mapping, keeps its own controls (Melee), or the
-    copy can't be made (the game then gets the real pad, as before)."""
+class LayerProc:
+    """The button layer's own process (remap.main): it outlives this watcher, so a watcher that dies never takes the game's
+    buttons with it (SP 4 test 2026-12-17). CartShelf / the start loop end it after the game (remap.end)."""
+
+    def __init__(self, data, proc, copy_path):
+        self.data, self.proc, self.copy_path = data, proc, copy_path
+
+    def set_mapping(self, mapping: dict) -> None:
+        from . import remap
+        remap.send_map(self.data, self.proc.pid, mapping)
+
+    def stop(self) -> None:
+        from . import remap
+        remap.end(self.data, log=note)
+
+
+def start_layer(data, info=None, ready: bool = True, wait_s: float = LAYER_WAIT_S, spawn=None):
+    """The button layer for this game, or None: the game has no mapping, keeps its own controls (Melee), or the copy can't be made
+    in time (the game then gets the real pad, as before). `ready` is kept for the callers (the layer writes its own mark)."""
     _lazy()
     ctl = (info if info is not None else kit.game_info(data)).get("controls") or {}
     if not isinstance(ctl, dict) or ctl.get("own") or not ctl.get("map"):
         return None
+    import json
     from . import remap
-    runner = remap.Runner(dict(ctl["map"]), log=note)
-    if runner.start() is None:
-        return None
-    import threading
-    threading.Thread(target=runner.run, name="button-layer", daemon=True).start()
-    if ready:
+    folder = str(kit.folder(data))
+    for name in (remap.READY, remap.PID):
         try:
-            with open(os.path.join(str(kit.folder(data)), LAYER_READY), "w") as f:
-                f.write(str(os.getpid()))
+            os.unlink(os.path.join(folder, name))
         except OSError:
             pass
-    return runner
+    remap._write(os.path.join(folder, remap.MAP), json.dumps(dict(ctl["map"])))
+    import subprocess
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    proc = (spawn or subprocess.Popen)([sys.executable, "-S", "-m", "cartshelf.ingame.remap", "--data", str(data)], cwd=root,
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       start_new_session=True)
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end:
+        try:
+            with open(os.path.join(folder, remap.READY)) as f:
+                copy = f.read().strip()
+            if copy:
+                return LayerProc(data, proc, copy)
+        except OSError:
+            pass
+        if proc.poll() is not None:
+            break
+        time.sleep(0.02)
+    note("button layer not up in time: the game keeps the real pad")
+    remap.end(data, log=note)
+    return None
 
 
 def main(argv=None) -> int:

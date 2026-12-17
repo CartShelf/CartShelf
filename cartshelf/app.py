@@ -2089,6 +2089,7 @@ class App:
         finally:
             launcher.MARK[0] = None
             ingame.stop(watcher)
+            ingame.end_layer(self.cfg)       # the button layer (its own process) and the pad's nodes, back as they were
             ingame.end_leftovers(mark)
             if ingame.quit_asked(self.cfg):  # closed from the in-game menu: a normal quit, not an error
                 ok, message = True, ""

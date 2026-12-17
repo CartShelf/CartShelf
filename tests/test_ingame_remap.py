@@ -1,4 +1,5 @@
 """The button mapper's layer (cartshelf/ingame/remap.py): real events in, the copy's events out. No device needed."""
+import os
 import struct
 import unittest
 
@@ -98,6 +99,56 @@ class DeviceStructTest(unittest.TestCase):
         self.assertEqual(remap.UI_SET_KEYBIT, 0x40045565)
         self.assertEqual(remap.UI_DEV_CREATE, 0x5501)
         self.assertEqual(remap.EVIOCGID, 0x80084502)
+
+
+class Recovery(unittest.TestCase):
+    """A layer that died (kill -9, the OOM killer) left the real pad hidden: after the game its nodes are made again and announced
+    to udev, so a game that watches for pads opens them (SP 4 test 2026-12-17: RetroArch never reopened a node made by mknod alone)."""
+
+    def setUp(self):
+        import tempfile
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.root, True)
+        self.dev = os.path.join(self.root, "dev")
+        self.sys = os.path.join(self.root, "sys")
+        os.makedirs(self.dev)
+        for name, nums in (("event0", "13:64"), ("event1", "13:65"), ("js0", "13:0"), ("input3", None)):
+            os.makedirs(os.path.join(self.sys, name))
+            if nums:
+                with open(os.path.join(self.sys, name, "dev"), "w") as f:
+                    f.write(nums + "\n")
+            with open(os.path.join(self.sys, name, "uevent"), "w") as f:
+                f.write("")
+        open(os.path.join(self.dev, "event0"), "w").close()        # (there: left alone)
+
+    def test_missing_nodes_are_made_and_announced(self):
+        if os.geteuid() != 0:
+            self.skipTest("mknod needs root")
+        made = remap.restore_missing(self.dev, self.sys)
+        self.assertEqual(made, ["event1", "js0"])
+        st = os.stat(os.path.join(self.dev, "event1"))
+        self.assertEqual((os.major(st.st_rdev), os.minor(st.st_rdev), st.st_mode & 0o777), (13, 65, 0o660))
+        self.assertEqual(os.stat(os.path.join(self.dev, "js0")).st_mode & 0o777, 0o664)
+        with open(os.path.join(self.sys, "event1", "uevent")) as f:
+            self.assertEqual(f.read(), "add")
+        with open(os.path.join(self.sys, "event0", "uevent")) as f:
+            self.assertEqual(f.read(), "")
+        self.assertEqual(remap.restore_missing(self.dev, self.sys), [])
+
+    def test_end_without_a_layer_only_tidies(self):
+        data = os.path.join(self.root, "data")
+        os.makedirs(os.path.join(data, "ingame"))
+        for name in (remap.PID, remap.READY, remap.MAP):
+            with open(os.path.join(data, "ingame", name), "w") as f:
+                f.write("999999999")
+        self.assertFalse(remap.end(data))
+        self.assertEqual(os.listdir(os.path.join(data, "ingame")), [])
+
+    def test_send_map_writes_the_file_the_layer_reads(self):
+        data = os.path.join(self.root, "data")
+        os.makedirs(os.path.join(data, "ingame"))
+        self.assertFalse(remap.send_map(data, 999999999, {"A": "B"}))   # (no such process: said so)
+        self.assertEqual(remap.read_map(data), {"A": "B"})
 
 
 if __name__ == "__main__":

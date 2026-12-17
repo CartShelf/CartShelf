@@ -322,6 +322,41 @@ class Wiring(unittest.TestCase):
                 self.game(ctl)
                 self.assertIsNone(watcher.start_layer(str(self.data)))
 
+    def test_the_layer_runs_as_its_own_process(self):
+        from cartshelf.ingame import remap, watcher
+        self.game({"own": False, "map": {"A": "B"}})
+        got = {}
+
+        class Proc:
+            pid = 4242
+
+            def poll(self):
+                return None
+
+        def spawn(argv, **kw):
+            got["argv"], got["kw"] = argv, kw
+            (kit.folder(self.data) / remap.READY).write_text("/dev/input/event2")
+            return Proc()
+        layer = watcher.start_layer(str(self.data), spawn=spawn)
+        self.assertEqual(layer.copy_path, "/dev/input/event2")
+        self.assertIn("cartshelf.ingame.remap", got["argv"])
+        self.assertTrue(got["kw"]["start_new_session"])               # (outlives the watcher)
+        self.assertEqual(remap.read_map(str(self.data)), {"A": "B"})
+
+    def test_a_layer_that_never_comes_up_leaves_the_real_pad(self):
+        from cartshelf.ingame import watcher
+
+        class Dead:
+            pid = 4243
+
+            def poll(self):
+                return 1
+        from unittest import mock
+        self.game({"own": False, "map": {"A": "B"}})
+        with mock.patch("cartshelf.ingame.remap.restore_missing") as fix:     # (never the real /dev here)
+            self.assertIsNone(watcher.start_layer(str(self.data), spawn=lambda argv, **kw: Dead(), wait_s=0.2))
+        fix.assert_called_once()
+
     def test_cartshelf_waits_only_when_there_is_a_mapping(self):
         from cartshelf.ingame import setting
         t = [0.0]
