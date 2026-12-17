@@ -60,7 +60,12 @@ def idle_s(app, now: float | None = None) -> float:
 
 
 def resting(app, now: float | None = None) -> bool:
-    return applies(app) and idle_s(app, now) >= REST_S
+    return applies(app) and idle_s(app, now) >= (getattr(app, "rest_s", None) or REST_S)   # (heat_guard.py: sooner when warm)
+
+
+def rest_fps(app) -> int:
+    """A resting screen's wakes a second (heat_guard.py: fewer when warm)."""
+    return getattr(app, "rest_fps", None) or REST_FPS
 
 
 def prefetch_allowed(app, now: float | None = None) -> bool:
@@ -72,10 +77,15 @@ def bob_t(app) -> float:
     return 0.0 if getattr(app, "at_rest", False) else app.t
 
 
-def wait_for_event(seconds: float, poll: float = POLL_S, clock=time.monotonic, sleep=time.sleep) -> None:
-    """Until an event is queued or `seconds` pass, sleeping `poll` between looks (the events stay queued for the caller)."""
+def wait_for_event(seconds: float, poll: float = POLL_S, clock=time.monotonic, sleep=time.sleep, inputs=None) -> None:
+    """Until an event is queued or `seconds` pass, sleeping `poll` between looks (the events stay queued for the caller).
+    `inputs` (an InputWait, resting on the device): the sleeps between looks end at once when an input device has something,
+    and last up to the whole wait otherwise, so a resting screen doesn't wake 25 times a second to look (2026-12-17)."""
     import pygame
     end = clock() + seconds
+    blocking = inputs is not None and inputs.ok()
+    if blocking:
+        sleep, poll = inputs.sleep, seconds
     while not pygame.event.peek():
         if _WOKEN.is_set():                 # wake() from another thread (the level card): draw now
             _WOKEN.clear()
@@ -169,11 +179,128 @@ def wake_type():
     return _WAKE[0]
 
 
+class InputWait:
+    """The resting wait's sleep, blocked on the input devices (2026-12-17, the still-menu work cut with the heat guard).
+
+    Polling (look, sleep POLL_REST_S, look ...) woke CartShelf 25 times a second while nobody touched the handheld; each look pumps
+    SDL's events. Here the sleep is a select() on CartShelf's own read-only copies of /dev/input/event* (evdev gives every reader
+    its own copy: SDL's events are not taken) and on a pipe wake() writes to, with the whole time left as its timeout. A press, a
+    volume key, the lid: the sleep ends at once and SDL's look finds the press. Our copies are read empty each time so they never
+    stay readable. A device that sends a stream (a sensor) can't make this spin: two looks are always at least `gap` apart, the
+    old polling rate. Devices are listed again every RESCAN_S (a pad plugged in). Device only (`folder` must exist); any error and
+    the old polling sleep is used for the rest of the run."""
+
+    RESCAN_S = 10.0
+
+    def __init__(self, folder: str = "/dev/input", gap: float = POLL_REST_S, clock=time.monotonic):
+        self.folder, self.gap, self.clock = folder, gap, clock
+        self.fds: dict = {}          # path -> fd
+        self.listed = float("-inf")
+        self.last = float("-inf")
+        self.broken = not os.path.isdir(folder)
+        if not self.broken:
+            try:
+                _pipe()                      # made before the first wait: a wake() from then on always reaches select()
+            except OSError:
+                self.broken = True
+
+    def ok(self) -> bool:
+        return not self.broken
+
+    def _list(self) -> None:
+        now = self.clock()
+        if now - self.listed < self.RESCAN_S:
+            return
+        self.listed = now
+        try:
+            names = {os.path.join(self.folder, n) for n in os.listdir(self.folder) if n.startswith("event")}
+        except OSError:
+            names = set()
+        for path in set(self.fds) - names:
+            self._close(path)
+        for path in sorted(names - set(self.fds)):
+            try:
+                self.fds[path] = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+            except OSError:
+                continue
+
+    def _close(self, path) -> None:
+        fd = self.fds.pop(path, None)
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def _drain(self, fd) -> bool:
+        """Read our copy empty; False when the device is gone."""
+        try:
+            while os.read(fd, 4096):
+                pass
+        except BlockingIOError:
+            return True
+        except OSError:
+            return False
+        return False                 # (end of file: gone)
+
+    def sleep(self, seconds: float) -> None:
+        import select
+        try:
+            gap = self.gap - (self.clock() - self.last)
+            if gap > 0:                       # never two looks closer than the old polling rate
+                time.sleep(min(gap, seconds))
+                seconds -= gap
+            self.last = self.clock()
+            if seconds <= 0:
+                return
+            self._list()
+            ready, _, _ = select.select(list(self.fds.values()) + [_pipe()[0]], [], [], seconds)
+            for fd in ready:
+                if fd == _pipe()[0]:
+                    _drain_pipe()
+                    continue
+                if not self._drain(fd):
+                    self._close(next((p for p, f in self.fds.items() if f == fd), None))
+        except (OSError, ValueError) as exc:
+            self.broken = True
+            for path in list(self.fds):
+                self._close(path)
+            import logging
+            logging.getLogger(__name__).warning("resting wait: back to polling (%s)", exc)
+            time.sleep(min(seconds, self.gap) if seconds > 0 else 0)
+
+
+_PIPE: list = []
+
+
+def _pipe() -> tuple:
+    """(read fd, write fd) of wake()'s pipe, made once, both non-blocking."""
+    if not _PIPE:
+        r, w = os.pipe()
+        os.set_blocking(r, False)
+        os.set_blocking(w, False)
+        _PIPE.append((r, w))
+    return _PIPE[0]
+
+
+def _drain_pipe() -> None:
+    try:
+        while os.read(_pipe()[0], 64):
+            pass
+    except OSError:
+        pass
+
+
 def wake() -> None:
     """From any thread: end the main loop's wait now (something will need drawing). Never raises.
     Only a flag, no pygame call: posting a pygame event from the level-card thread while the main thread drew a video
     frame segfaulted CartShelf on SP 2 (2026-12-11 10:46, volume down during a shelf video; fault.log)."""
     _WOKEN.set()
+    if _PIPE:                                 # a resting wait blocked in InputWait.sleep: end it now
+        try:
+            os.write(_PIPE[0][1], b"w")
+        except OSError:                       # (full: a wake is already waiting to be seen)
+            pass
 
 
 def drop_wakes(events: list) -> list:

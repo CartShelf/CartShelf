@@ -518,6 +518,7 @@ class App:
             self.levels.on_post = rest.wake       # a volume / brightness card ends a resting wait at once (rest.py)
         self._last_frame = time.perf_counter()
         self.at_rest = False                  # rest.py: no bob, no video snap, REST_FPS while nothing moves
+        self._input_wait = rest.InputWait() if (rest.applies(self) and on_device() and not self._headless) else None   # resting: block on the buttons
         self.foreign_game = None              # rest.py: a game CartShelf didn't start holds the screen (its command line)
         self._foreign_at = 0.0                # when to look for one next (monotonic)
         self._foreign_seen: dict = {}         # pids already found not to be a game (rest.foreign_game; emptied every FOREIGN_FULL s)
@@ -3798,7 +3799,10 @@ class App:
             if moving:
                 pygame.time.wait(int(remaining * 1000))
             else:
-                rest.wait_for_event(remaining, rest.POLL_REST_S if getattr(self, "at_rest", False) else rest.POLL_S)
+                resting = getattr(self, "at_rest", False)
+                inputs = getattr(self, "_input_wait", None) if resting else None    # (the device: block on the buttons, rest.InputWait)
+                rest.wait_for_event(remaining, rest.POLL_REST_S if resting else rest.POLL_S,
+                                    **({"inputs": inputs} if inputs is not None else {}))
         return events + pygame.event.get()
 
     def _screen_key(self) -> tuple:
