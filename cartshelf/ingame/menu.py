@@ -130,6 +130,8 @@ CTL_HELP = {
     "own": "This game has its own Controls page in its menu, so its buttons are changed there.",
     "hold": "Press A, then the button to hold: L1, R1, L2 or R2. Only when the game starts from CartShelf.",
     "press_hold": "Press L1, R1, L2 or R2. A button another row holds: the two swap.",
+    "press_hold_none": "Press R1 or R2. Its button again: none.",
+    "speed_live": "How fast the pointer moves. Left / Right changes it; the game takes it at once.",
     "speed": "How fast the pointer moves. Left / Right changes it.",
     "speed_port": "How fast the pointer moves. Left / Right changes it; the game takes it at its next start.",
 }
@@ -262,9 +264,8 @@ class Menu(_Plain):
             return None
         if code in (pad.LEFT, pad.RIGHT):
             if c == "speed":
-                from .controls import SPEED_RANGE
-                lo, hi = SPEED_RANGE
-                new = max(lo, min(hi, int(self.ctl["speed"]) + (1 if code == pad.RIGHT else -1)))
+                lo, hi, step = (list(self.ctl.get("speed_range") or [1, 15, 1]) + [1])[:3]
+                new = max(lo, min(hi, int(self.ctl["speed"]) + (step if code == pad.RIGHT else -step)))
                 if new == self.ctl["speed"]:
                     return None
                 self.ctl["speed"] = new
@@ -302,14 +303,23 @@ class Menu(_Plain):
         if name is None:
             return None
         if self.csel.startswith("hold:"):
-            from .controls import HOLD_CHOICES
-            if name not in HOLD_CHOICES:
+            from .controls import choices
+            holds, row = dict(self.ctl.get("holds") or {}), self.csel[5:]
+            allowed = choices(row)
+            if name not in allowed:
                 return None
             self.capture = False
-            holds, row = dict(self.ctl.get("holds") or {}), self.csel[5:]
+            if name == holds.get(row) and "NONE" in allowed:
+                holds[row] = "NONE"             # its button again: no button (Galaxy's Collect star bits)
+                self.ctl["holds"] = holds
+                return ("ctl", self.ctl)
             other = next((k for k, v in holds.items() if v == name and k != row), None)
             if other is not None:               # held by another row: the two swap (Galaxy thread's rule)
-                holds[other] = holds.get(row)
+                give = holds.get(row)
+                if give not in choices(other):          # (None for a row that must hold something: its first free button)
+                    used = {v for k, v in holds.items() if k != other} | {name}
+                    give = next((b for b in choices(other) if b not in used), give)
+                holds[other] = give
             holds[row] = name
             self.ctl["holds"] = holds
             return ("ctl", self.ctl)
@@ -328,9 +338,12 @@ class Menu(_Plain):
             return "own"
         c = self.csel
         if c.startswith("hold:"):
-            return "press_hold" if self.capture else "hold"
+            from .controls import choices
+            if not self.capture:
+                return "hold"
+            return "press_hold_none" if "NONE" in choices(c[5:]) else "press_hold"
         if c == "speed":
-            return "speed_port" if self.ctl.get("gptk") else "speed"
+            return "speed_live" if self.ctl.get("speed_kind") == "galaxy" else "speed_port"
         if self.capture:
             return f"press_{c}"
         if c in ("scope", "reset"):
@@ -361,7 +374,8 @@ class Menu(_Plain):
                         "page": "extra" if self.csel in self.ctl_extras() or (self.csel == "reset" and self.ctl_extras())
                         else "main",
                         "holds": dict(self.ctl.get("holds") or {}), "hold_rows": list(self.ctl.get("hold_rows") or []),
-                        "speed": self.ctl.get("speed"), "speed_default": self.ctl.get("speed_default")},
+                        "speed": self.ctl.get("speed"), "speed_default": self.ctl.get("speed_default"),
+                        "speed_kind": self.ctl.get("speed_kind", "gptk")},
                 "rows": [{"key": r.key, "label": r.label, "kind": r.kind, "value": r.value, "right": r.right, "help": r.help,
                           **({"help_key": r.help_key} if r.help_key else {}),
                           "off": r.off, "words": (f"< {words_of(r)} >" if i == self.sel and r.kind == "choice" else words_of(r))}

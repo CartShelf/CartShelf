@@ -175,7 +175,9 @@ class Extras(unittest.TestCase):
         for _ in range(5):
             m.key(pad.DOWN)
             seen.append(m.csel)
-        self.assertEqual(seen, ["hold:aim_face", "hold:aim_dpad", "hold:camera_dpad", "speed", "reset"])
+        self.assertEqual(seen, ["hold:aim_face", "hold:aim_dpad", "hold:camera_dpad", "hold:collect_star_bits", "speed"])
+        m.key(pad.DOWN)
+        self.assertEqual(m.csel, "reset")
         self.assertEqual(m.view()["ctl"]["page"], "extra")
         m.key(pad.UP)
         self.assertEqual(m.csel, "speed")
@@ -197,8 +199,21 @@ class Extras(unittest.TestCase):
         self.assertEqual(m.key(pad.A), ("capture", "hold:aim_face"))
         self.assertIsNone(m.key(pad.A))                  # not a shoulder button: still waiting
         act = m.key(pad.L2)
-        self.assertEqual(act[1]["holds"], {"aim_face": "L2", "aim_dpad": "R2", "camera_dpad": "R1"})
+        self.assertEqual(act[1]["holds"], {"aim_face": "L2", "aim_dpad": "R2", "camera_dpad": "R1",
+                                           "collect_star_bits": "NONE"})
         self.assertEqual(controls.hold_state(m.view()["ctl"], "aim_face"), ("L2", "rs"))
+
+    def test_collect_star_bits_takes_r1_r2_or_none(self):
+        m = galaxy_menu()
+        m.csel = "hold:collect_star_bits"
+        m.key(pad.A)
+        self.assertIsNone(m.key(pad.L1))                 # not offered for this one
+        self.assertEqual(m.view()["ctl"]["help"], "press_hold_none")
+        holds = m.key(pad.R2)[1]["holds"]               # R2 was Aim standing still's: it can't hold "None", so a free button
+        self.assertEqual(holds["collect_star_bits"], "R2")
+        self.assertEqual(holds["aim_dpad"], "L1")
+        m.key(pad.A)
+        self.assertEqual(m.key(pad.R2)[1]["holds"]["collect_star_bits"], "NONE")     # its button again: none
 
     def test_speed_steps_and_stops_at_the_ends(self):
         m = galaxy_menu(speed=14, speed_default=6)
@@ -214,25 +229,36 @@ class Extras(unittest.TestCase):
         d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d, True)
         f = d / controls.PORT_FILE
-        ctl = {"port_file": str(f), "holds": {"aim_face": "L1", "aim_dpad": "R2", "camera_dpad": "L2"}, "map": {"L1": "R1"}}
+        ctl = {"port_file": str(f), "holds": {"aim_face": "L1", "aim_dpad": "R2", "camera_dpad": "L2",
+                                              "collect_star_bits": "NONE"}, "map": {"L1": "R1"},
+               "speed": 130, "speed_kind": "galaxy"}
         self.assertTrue(controls.write_port_file(ctl))
         self.assertEqual(json.loads(f.read_text()), {"version": 1, "map": {"aim_face": "r1", "aim_dpad": "r2",
-                                                                            "camera_dpad": "l2"}})
+                                                                            "camera_dpad": "l2", "collect_star_bits": "none"},
+                                                     "pointer_speed": 130})
+        self.assertTrue(controls.write_port_file({"port_file": str(f), "holds": {}}))
+        self.assertEqual(json.loads(f.read_text()), {"version": 1, "map": {}})     # "map" always there
 
     def test_hold_rows_only_when_the_port_reads_the_file(self):
         d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d, True)
         script = d / "Super Mario Galaxy (GalaxyQuest).sh"
         (d / controls.GALAXY_DIR).mkdir()
-        self.assertIsNone(controls.hold_game("ports", str(script)))
-        old = controls.GALAXY_READS
-        self.addCleanup(setattr, controls, "GALAXY_READS", old)
-        controls.GALAXY_READS = "reads-cartshelf-controls"
-        self.assertIsNone(controls.hold_game("ports", str(script)))
-        (d / controls.GALAXY_DIR / "reads-cartshelf-controls").write_text("")
+        self.assertIsNone(controls.hold_game("ports", str(script)))          # 154 / 155: no support file
+        (d / controls.GALAXY_DIR / controls.SUPPORT_FILE).write_text(json.dumps(
+            {"holds": ["aim_face", "aim_dpad", "camera_dpad"], "pointer_speed": {"min": 50, "max": 200, "step": 10,
+                                                                                 "default": 100}}))
         self.assertEqual(controls.hold_game("ports", str(script)), "galaxy")
         got = controls.for_game(d, "ports:g", "ports", "Ports", str(script))
-        self.assertEqual(got["holds"], controls.HOLD_DEFAULTS["galaxy"])
+        self.assertEqual(got["holds"], {"aim_face": "R1", "aim_dpad": "R2", "camera_dpad": "L2"})   # only what it knows
+        self.assertEqual((got["speed"], got["speed_kind"], got["speed_range"]), (100, "galaxy", [50, 200, 10, "%"]))
+        ch = {**got, "speed": 150}
+        controls.write_changes(str(d), ch)
+        import cartshelf.ingame.kit as k
+        (k.folder(d)).mkdir(parents=True, exist_ok=True)
+        os.replace(d / controls.CHANGES, k.folder(d) / controls.CHANGES)
+        self.assertTrue(controls.apply_changes(d))
+        self.assertEqual(controls.for_game(d, "ports:g", "ports", "Ports", str(script))["speed"], 150)
 
     def test_gptk_pointer_speed_found_changed_and_put_back(self):
         d = Path(tempfile.mkdtemp())
@@ -254,6 +280,28 @@ class Extras(unittest.TestCase):
         self.assertIn("dpad_mouse_step = 6", g.read_text())
         script.write_text('GAMEDIR="/$directory/ports/x"\n')
         self.assertEqual(controls.gptk_of(str(script)), "")
+
+    def test_gptokeyb2_and_four_line_pointers(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        unciv = d / "unciv.gptk"
+        unciv.write_text("[config]\ndeadzone_scale = 7\n\n[controls]\ndpad = mouse_movement\na = mouse_left\n")
+        self.assertEqual(controls.gptk_speed(str(unciv)), 5)                  # gptokeyb's default
+        controls.set_gptk_speed(str(unciv), 9)
+        text = unciv.read_text()
+        self.assertIn("[config]\ndpad_mouse_step = 9\ndeadzone_scale = 7", text)
+        self.assertEqual(controls.gptk_speed(str(unciv)), 9)
+        controls.set_gptk_speed(str(unciv), None)
+        self.assertNotIn("dpad_mouse_step", unciv.read_text())
+        blackout = d / "blackout.gptk"
+        blackout.write_text("up = mouse_movement_up\ndown = mouse_movement_down\nleft = mouse_movement_left\n"
+                            "right = mouse_movement_right\nback = esc\n")
+        self.assertEqual(controls.gptk_speed(str(blackout)), 5)
+        controls.set_gptk_speed(str(blackout), 7)
+        self.assertTrue(blackout.read_text().endswith("back = esc\ndpad_mouse_step = 7\n"))
+        plain = d / "isaac.gptk"
+        plain.write_text("left_analog_up = up\nmouse_scale = 8000\n")
+        self.assertIsNone(controls.gptk_speed(str(plain)))
 
 
 class Wiring(unittest.TestCase):

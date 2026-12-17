@@ -51,6 +51,6 @@ CTL_LEFT_PITCH, CTL_PITCH = 50, 34 # a chip with its ring is 30 px high: 4 px cl
 CTL_HELP_Y = 352
 CTL_RESET_Y = 392
 CTL_EXTRA_HEAD_Y = 104             # the page under the drawing (G3 / G4): "Hold buttons", then its rows
-CTL_EXTRA_TOP, CTL_EXTRA_PITCH = 128, 44
+CTL_EXTRA_TOP, CTL_EXTRA_PITCH = 128, 42
 CTL_HOLD_CHIP_X = 236              # a hold row's chip: its left, in the row (the words "hold" before it, "aim with ..." after)
 CTL_RING = (255, 166, 38)          # a changed button's ring (owner: orange, "just a ring around the button")

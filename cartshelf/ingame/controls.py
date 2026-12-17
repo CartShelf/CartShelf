@@ -24,7 +24,7 @@ CHANGES = "controls-changes.json"
 BUTTONS = ("L1", "L2", "D-pad", "R1", "R2", "X", "Y", "A", "B", "SELECT", "START")
 # what a button can be set to: the buttons above (D-pad as its four ways) and the D-pad's ways
 TARGETS = ("A", "B", "X", "Y", "L1", "R1", "L2", "R2", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT")
-WORDS = {"UP": "Up", "DOWN": "Down", "LEFT": "Left", "RIGHT": "Right"}
+WORDS = {"UP": "Up", "DOWN": "Down", "LEFT": "Left", "RIGHT": "Right", "NONE": "None"}
 # ports with their own Controls page (the start of the port's script name, lower case)
 OWN = ("melee",)
 GALAXY = ("smg", "super mario galaxy", "galaxy")
@@ -53,30 +53,76 @@ def is_galaxy(system_id: str, path: str) -> bool:
 # buttons after our layer, so a hold on the case's L1 with L1 acting as R1 is written "r1". Polled once a second by the port.
 HOLD_ROWS = {"galaxy": (("aim_face", "Aim while running", "aim with", "Face buttons"),
                         ("aim_dpad", "Aim standing still", "aim with", "D-pad"),
-                        ("camera_dpad", "Turn camera", "turn with", "D-pad"))}
-HOLD_DEFAULTS = {"galaxy": {"aim_face": "R1", "aim_dpad": "R2", "camera_dpad": "L2"}}
+                        ("camera_dpad", "Turn camera", "turn with", "D-pad"),
+                        ("collect_star_bits", "Collect star bits", "", ""))}
+HOLD_DEFAULTS = {"galaxy": {"aim_face": "R1", "aim_dpad": "R2", "camera_dpad": "L2", "collect_star_bits": "NONE"}}
 HOLD_CHOICES = ("L1", "R1", "L2", "R2")
+ROW_CHOICES = {"collect_star_bits": ("NONE", "R1", "R2")}      # (None: pressing its button again)
+ALL_CHOICES = HOLD_CHOICES + ("NONE",)
 PORT_FILE = "cartshelf-controls.json"
 GALAXY_DIR = "smgown"
-# Galaxy 154+ reads the file; how CartShelf tells (a version file?) is asked of the Galaxy thread: until then no hold rows.
-GALAXY_READS = None
-# PortMaster ports whose pointer moves with the D-pad (gptokeyb's dpad_mouse_step in their .gptk; SP 1 scan 2026-12-17)
-SPEED_RANGE = (1, 15)
+# galaxy156+: this file next to the program lists the holds that version knows and the slider's range; none = no special rows
+SUPPORT_FILE = "cartshelf-controls-support.json"
+# the Pointer speed slider: (lowest, highest, step, unit, default). "gptk": PortMaster ports whose pointer moves with the D-pad
+# (gptokeyb's dpad_mouse_step, SP 1 scan 2026-12-17; read at the game's next start); "galaxy": pointer_speed in % (read live)
+SPEEDS = {"gptk": (1, 15, 1, "", 5), "galaxy": (50, 200, 10, "%", 100)}
+
+
+def choices(key: str) -> tuple:
+    return ROW_CHOICES.get(key, HOLD_CHOICES)
+
+
+def _support(path: str) -> dict | None:
+    try:
+        with open(os.path.join(os.path.dirname(str(path)), GALAXY_DIR, SUPPORT_FILE), encoding="utf-8") as f:
+            got = json.load(f)
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return None
+
+
+def _known(support: dict) -> set | None:
+    """The holds a support file names (a list, or a dict's keys, under "holds" / "map" / "actions"); None when it names none."""
+    for k in ("holds", "map", "actions"):
+        v = support.get(k)
+        if isinstance(v, (list, dict)):
+            return {str(x) for x in v}
+    return None
+
+
+def _speed_range(support: dict) -> tuple | None:
+    """The slider (lo, hi, step, unit, default) from a support file: its "pointer_speed" (a dict with min / max / step / default,
+    or a list [min, max, step(, default)]); our defaults where it only says it has one; None when it has none."""
+    lo, hi, step, unit, default = SPEEDS["galaxy"]
+    v = support.get("pointer_speed")
+    if v is None:
+        return None
+    try:
+        if isinstance(v, dict):
+            lo, hi = int(v.get("min", lo)), int(v.get("max", hi))
+            step, default = int(v.get("step", step)), int(v.get("default", default))
+        elif isinstance(v, list) and len(v) >= 2:
+            lo, hi = int(v[0]), int(v[1])
+            step = int(v[2]) if len(v) > 2 else step
+            default = int(v[3]) if len(v) > 3 else default
+    except (TypeError, ValueError):
+        lo, hi, step, unit, default = SPEEDS["galaxy"]
+    return (lo, hi, max(1, step), unit, default) if lo < hi else None
 
 
 def hold_game(system_id: str, path: str) -> str | None:
-    """"galaxy" when this is our Galaxy port and it reads the file; else None (no hold rows)."""
-    if not is_galaxy(system_id, path) or GALAXY_READS is None:
+    """"galaxy" when this is our Galaxy port and it reads the file (its support file is there); else None (no special rows)."""
+    if not is_galaxy(system_id, path):
         return None
-    return "galaxy" if os.path.exists(os.path.join(os.path.dirname(str(path)), GALAXY_DIR, GALAXY_READS)) else None
+    return "galaxy" if _support(path) is not None else None
 
 
-def clean_holds(game: str | None, holds) -> dict:
+def clean_holds(game: str | None, holds, known=None) -> dict:
     if not game:
         return {}
-    out = dict(HOLD_DEFAULTS[game])
+    out = {k: v for k, v in HOLD_DEFAULTS[game].items() if known is None or k in known}
     for k, v in (holds or {}).items() if isinstance(holds, dict) else ():
-        if k in out and str(v).upper() in HOLD_CHOICES:
+        if k in out and str(v).upper() in choices(k):
             out[k] = str(v).upper()
     return out
 
@@ -86,23 +132,35 @@ def port_file(game: str | None, path: str) -> str:
 
 
 def write_port_file(ctl: dict) -> bool:
-    """The hold buttons, as the port sees them (through the mapping), into the port's file (new file renamed over: the port never
-    reads half of it). Only buttons that changed from the port's defaults are written; none changed: the file goes."""
+    """The hold buttons as the port sees them (through the mapping) and the pointer's speed, into the port's file (a new file
+    renamed over it: the port never reads half of it). "map" is always written, even empty (the port ignores a file without it)."""
     path, holds = ctl.get("port_file"), ctl.get("holds")
     if not path or not isinstance(holds, dict):
         return False
     mapping = clean(ctl.get("map"))
-    seen = {k: mapping.get(v, v).lower() for k, v in holds.items()}
+    data = {"version": 1, "map": {k: ("none" if v == "NONE" else mapping.get(v, v).lower()) for k, v in holds.items()}}
+    if ctl.get("speed_kind") == "galaxy" and ctl.get("speed") is not None:
+        data["pointer_speed"] = int(ctl["speed"])
     try:
         if not os.path.isdir(os.path.dirname(path)):
             return False
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"version": 1, "map": seen}, f)
+            json.dump(data, f)
         os.replace(tmp, path)
         return True
     except OSError:
         return False
+
+
+_STEP = r"^\s*dpad_mouse_step\s*=\s*(\d+)"
+
+
+def _pointer_on_dpad(text: str) -> bool:
+    """gptokeyb: dpad_mouse_step set, the D-pad's ways mapped to mouse_movement_*, or gptokeyb2's one line "dpad = mouse_movement"."""
+    import re
+    return bool(re.search(_STEP, text, re.M) or re.search(r"^\s*dpad\s*=\s*mouse_movement\s*$", text, re.M)
+                or len(re.findall(r"^\s*(up|down|left|right)\s*=\s*mouse_movement_(up|down|left|right)\s*$", text, re.M)) == 4)
 
 
 def gptk_of(script: str) -> str:
@@ -121,19 +179,23 @@ def gptk_of(script: str) -> str:
     path = os.path.join(os.path.dirname(script), sub, os.path.basename(gp.group(1)))
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            return path if re.search(r"^\s*dpad_mouse_step\s*=", f.read(), re.M) else ""
+            return path if _pointer_on_dpad(f.read()) else ""
     except OSError:
         return ""
 
 
 def gptk_speed(path: str):
+    """The D-pad pointer's step (gptokeyb's default 5 when the file doesn't set it); None: not a D-pad pointer file."""
     import re
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            m = re.search(r"^\s*dpad_mouse_step\s*=\s*(\d+)", f.read(), re.M)
-        return int(m.group(1)) if m else None
-    except (OSError, ValueError):
+            text = f.read()
+    except OSError:
         return None
+    m = re.search(_STEP, text, re.M)
+    if m:
+        return int(m.group(1))
+    return SPEEDS["gptk"][4] if _pointer_on_dpad(text) else None
 
 
 ORIG = ".cartshelf-orig"
@@ -149,13 +211,23 @@ def set_gptk_speed(path: str, speed) -> bool:
             if os.path.exists(path + ORIG):
                 shutil.copyfile(path + ORIG, path)
             return True
-        lo, hi = SPEED_RANGE
+        lo, hi = SPEEDS["gptk"][:2]
         speed = max(lo, min(hi, int(speed)))
         if not os.path.exists(path + ORIG):
             shutil.copyfile(path, path + ORIG)
         with open(path, encoding="utf-8", errors="replace", newline="") as f:
             text = f.read()
+        nl = "\r\n" if "\r\n" in text else "\n"
         new = re.sub(r"^(\s*dpad_mouse_step\s*=\s*)\d+", lambda m: m.group(1) + str(speed), text, count=1, flags=re.M)
+        if new == text and not re.search(_STEP, text, re.M):
+            line = f"dpad_mouse_step = {speed}"
+            cfg = re.search(r"^\s*\[config\]\s*$", text, re.M)          # gptokeyb2: under [config]
+            if cfg:
+                new = text[:cfg.end()] + nl + line + text[cfg.end():]
+            elif re.search(r"^\s*\[\w+\]\s*$", text, re.M):              # sections but no [config]: one at the top
+                new = "[config]" + nl + line + nl + nl + text
+            else:
+                new = text + ("" if text.endswith(("\n", "\r")) or not text else nl) + line + nl
         if new != text:
             tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8", newline="") as f:
@@ -184,9 +256,14 @@ def load(data_dir) -> dict:
         got = {}
     got = got if isinstance(got, dict) else {}
     holds = got.get("holds") if isinstance(got.get("holds"), dict) else {}
-    holds = {str(k): {a: str(b).upper() for a, b in v.items() if str(b).upper() in HOLD_CHOICES}
+    holds = {str(k): {a: str(b).upper() for a, b in v.items() if str(b).upper() in ALL_CHOICES}
              for k, v in holds.items() if isinstance(v, dict)}
-    return {**({"holds": {k: v for k, v in holds.items() if v}} if any(holds.values()) else {}), "games": {str(k): clean(v) for k, v in (got.get("games") or {}).items() if clean(v)},
+    speeds = {}
+    for k, v in (got.get("speeds") or {}).items() if isinstance(got.get("speeds"), dict) else ():
+        if isinstance(v, int) and not isinstance(v, bool):
+            speeds[str(k)] = v
+    return {**({"holds": {k: v for k, v in holds.items() if v}} if any(holds.values()) else {}),
+            **({"speeds": speeds} if speeds else {}), "games": {str(k): clean(v) for k, v in (got.get("games") or {}).items() if clean(v)},
             "systems": {str(k): clean(v) for k, v in (got.get("systems") or {}).items() if clean(v)}}
 
 
@@ -199,6 +276,8 @@ def save(data_dir, store: dict) -> None:
     holds = {k: v for k, v in store.get("holds", {}).items() if v}
     if holds:
         data["holds"] = holds
+    if store.get("speeds"):
+        data["speeds"] = dict(store["speeds"])
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1, sort_keys=True)
     safe_fs.replace(tmp, path)
@@ -222,14 +301,26 @@ def for_game(data_dir, key: str, system_id: str, system_name: str, path: str) ->
     out = {"own": False, "map": mapping, "scope": scope, "key": key, "system": system_id, "system_name": system_name}
     game = hold_game(system_id, path)
     if game:
-        out.update(hold_game=game, holds=clean_holds(game, store.get("holds", {}).get(key)), port_file=port_file(game, path),
-                   hold_rows=[list(r) for r in HOLD_ROWS[game]])
+        support = _support(path) or {}
+        known = _known(support)
+        rows = [list(r) for r in HOLD_ROWS[game] if known is None or r[0] in known]
+        out.update(hold_game=game, holds=clean_holds(game, store.get("holds", {}).get(key), {r[0] for r in rows}),
+                   port_file=port_file(game, path), hold_rows=rows)
+        rng = _speed_range(support)
+        if rng:
+            lo, hi, step, unit, default = rng
+            now = store.get("speeds", {}).get(key, default)
+            now = max(lo, min(hi, lo + round((now - lo) / step) * step))
+            out.update(speed=now, speed_default=default, speed_kind="galaxy", speed_range=[lo, hi, step, unit])
+        return out
     gptk = gptk_of(path) if system_id == "ports" else ""
     if gptk:
         now = gptk_speed(gptk)
         orig = gptk_speed(gptk + ORIG) if os.path.exists(gptk + ORIG) else now
         if now is not None:
-            out.update(speed=now, speed_default=orig, gptk=gptk)
+            lo, hi, step, unit, _ = SPEEDS["gptk"]
+            out.update(speed=max(lo, min(hi, now)), speed_default=orig, gptk=gptk, speed_kind="gptk",
+                       speed_range=[lo, hi, step, unit])
     return out
 
 
@@ -241,15 +332,17 @@ def write_changes(ingame_dir: str, ctl: dict) -> None:
         json.dump({"key": ctl.get("key", ""), "system": ctl.get("system", ""), "scope": ctl.get("scope", "game"),
                    "map": clean(ctl.get("map")),
                    **({"holds": ctl["holds"]} if isinstance(ctl.get("holds"), dict) else {}),
-                   **({"speed": ctl.get("speed"), "speed_default": ctl.get("speed_default"), "gptk": ctl["gptk"]}
-                      if ctl.get("gptk") else {})}, f)
+                   **({"speed": ctl.get("speed"), "speed_default": ctl.get("speed_default"),
+                       "speed_kind": ctl.get("speed_kind"), "gptk": ctl.get("gptk", "")}
+                      if ctl.get("speed") is not None else {})}, f)
     os.replace(tmp, path)
 
 
 def apply(store: dict, key: str, system_id: str, scope: str, mapping: dict) -> dict:
     """The tab's result into the store: "game" keeps it on the game; "system" puts it on the system and the game follows it."""
     holds = {k: v for k, v in (store.get("holds") or {}).items() if v}
-    store = {"games": dict(store.get("games", {})), "systems": dict(store.get("systems", {})), **({"holds": holds} if holds else {})}
+    store = {"games": dict(store.get("games", {})), "systems": dict(store.get("systems", {})), **({"holds": holds} if holds else {}),
+             **({"speeds": dict(store["speeds"])} if store.get("speeds") else {})}
     mapping = clean(mapping)
     if scope == "system" and system_id:
         store["games"].pop(key, None)
@@ -279,10 +372,16 @@ def apply_changes(data_dir) -> bool:
     key = str(ch["key"])
     store = apply(load(data_dir), key, str(ch.get("system", "")), str(ch.get("scope", "game")), ch.get("map") or {})
     if isinstance(ch.get("holds"), dict):
-        holds = {k: str(v).upper() for k, v in ch["holds"].items() if str(v).upper() in HOLD_CHOICES}
+        holds = {k: str(v).upper() for k, v in ch["holds"].items() if str(v).upper() in ALL_CHOICES}
         store.setdefault("holds", {})[key] = holds
+    if ch.get("speed_kind") == "galaxy" and isinstance(ch.get("speed"), int):
+        speeds = store.setdefault("speeds", {})
+        if ch["speed"] == ch.get("speed_default"):
+            speeds.pop(key, None)
+        else:
+            speeds[key] = ch["speed"]
     save(data_dir, store)
-    gptk = ch.get("gptk")
+    gptk = ch.get("gptk") if ch.get("speed_kind") == "gptk" else ""
     if gptk and str(gptk).endswith(".gptk") and os.path.isfile(gptk):     # (only a port's own .gptk, as for_game found it)
         sp = ch.get("speed")
         set_gptk_speed(gptk, None if sp is None or sp == ch.get("speed_default") else sp)
@@ -301,12 +400,12 @@ def chip_state(view_ctl: dict, name: str) -> tuple:
 
 
 def hold_state(view_ctl: dict, key: str) -> tuple:
-    """A hold row's chip: (the button held, its state as chip_state's)."""
+    """A hold row's chip: (the words on it, its state as chip_state's)."""
     holds = view_ctl.get("holds") or {}
     now = holds.get(key, "")
     chosen = view_ctl.get("sel") == "hold:" + key
     if chosen and view_ctl.get("capture"):
-        return now, "q"
+        return words(now), "q"
     default = next((d[key] for d in HOLD_DEFAULTS.values() if key in d), now)
     changed = now != default
-    return now, ("rs" if changed and chosen else "r" if changed else "s" if chosen else "n")
+    return words(now), ("rs" if changed and chosen else "r" if changed else "s" if chosen else "n")

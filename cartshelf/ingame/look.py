@@ -388,11 +388,11 @@ def ctl_hold_words(verb: str, pointer: str) -> pygame.Surface:
     return s
 
 
-def ctl_speed_row(value: int, chosen: bool) -> pygame.Surface:
+def ctl_speed_row(value: int, chosen: bool, kind: str = "gptk") -> pygame.Surface:
     from ..menus import Item
     from . import controls, screen
-    lo, hi = controls.SPEED_RANGE
-    item = Item("Pointer speed", "slider", lo=lo, hi=hi, step=1, unit="", value=value)
+    lo, hi, step, unit, _ = controls.SPEEDS.get(kind, controls.SPEEDS["gptk"])
+    item = Item("Pointer speed", "slider", lo=lo, hi=hi, step=step, unit=unit, value=value)
     return _ml()._row(item, 0, chosen, screen.PANEL_W - 48)
 
 
@@ -412,7 +412,7 @@ def ctl_extra(c, v: dict) -> None:
         c.blit(p, (24 + geom.CTL_HOLD_CHIP_X, mid - p.get_height() // 2))
         y += geom.CTL_EXTRA_PITCH
     if v.get("speed") is not None:
-        c.blit(ctl_speed_row(int(v["speed"]), sel == "speed"), (24, y))
+        c.blit(ctl_speed_row(int(v["speed"]), sel == "speed", v.get("speed_kind", "gptk")), (24, y))
 
 
 def ctl_page(c, view: dict) -> None:
