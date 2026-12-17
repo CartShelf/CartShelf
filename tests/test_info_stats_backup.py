@@ -198,7 +198,8 @@ class BackupTests(unittest.TestCase):
                       "folders.json": {"version": 1, "folders": []}, "config.json": {"start_on": "home"},
                       "emulators.json": {"games": {}}, "pads.json": {"pads": {}, "quiet": []},
                       "custom_shelves.json": {"shelves": []}, "rom_folders.json": {"folders": []},
-                      "not_sure.json": {"answers": {}}, "found_emulators.json": {"chosen": {}}}
+                      "not_sure.json": {"answers": {}}, "found_emulators.json": {"chosen": {}},
+                      "controls.json": {"games": {"nes:A.nes": {"A": "B"}}, "systems": {}}}
         for n, v in self.files.items():
             (self.data / n).write_text(json.dumps(v), encoding="utf-8")
         (self.data / "accounts.json").write_text(json.dumps({"screenscraper": {"password": "hunter2"}}), encoding="utf-8")

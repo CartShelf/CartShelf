@@ -147,7 +147,8 @@ def write_port_file(ctl: dict) -> bool:
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f)
-        os.replace(tmp, path)
+        from .. import safe_fs
+        safe_fs.replace(tmp, path)
         return True
     except OSError:
         return False
@@ -232,7 +233,8 @@ def set_gptk_speed(path: str, speed) -> bool:
             tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8", newline="") as f:
                 f.write(new)
-            os.replace(tmp, path)
+            from .. import safe_fs
+        safe_fs.replace(tmp, path)
         return True
     except (OSError, ValueError):
         return False
@@ -335,7 +337,8 @@ def write_changes(ingame_dir: str, ctl: dict) -> None:
                    **({"speed": ctl.get("speed"), "speed_default": ctl.get("speed_default"),
                        "speed_kind": ctl.get("speed_kind"), "gptk": ctl.get("gptk", "")}
                       if ctl.get("speed") is not None else {})}, f)
-    os.replace(tmp, path)
+    from .. import safe_fs
+    safe_fs.replace(tmp, path)
 
 
 def apply(store: dict, key: str, system_id: str, scope: str, mapping: dict) -> dict:

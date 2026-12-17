@@ -50,7 +50,7 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 FILES = ("state.json", "theme.json", "desk.json", "folders.json", "config.json", "emulators.json", "pads.json",
-         "custom_shelves.json", "rom_folders.json", "not_sure.json", "found_emulators.json")
+         "custom_shelves.json", "rom_folders.json", "not_sure.json", "found_emulators.json", "controls.json")
 # read only at start-up or when CartShelf looks for games: after a restore that changes one, after_restore reads
 # them again and rescans by itself (owner, 2026-11-28: fewest clicks; no "restart CartShelf")
 NEEDS_RESCAN = ("custom_shelves.json", "rom_folders.json", "not_sure.json", "found_emulators.json", "emulators.json")
@@ -59,6 +59,9 @@ LEFT_OUT = {
     "accounts.json": "log-ins: never in a backup",
     "lock-state.json": "press_lock.py: this boot's id and sleep clock at the last unlock; means nothing after a restore",
     "game.json": "the in-game menu's name line for the game starting now (ingame/kit.py): made again before every game",
+    "controls-changes.json": "the in-game menu's Controls tab edits, saved into controls.json by CartShelf after the game (ingame/controls.py)",
+    "cartshelf-controls-support.json": "written by a port (our Galaxy) next to its program: what its controls file can hold; never ours",
+    "cartshelf-controls.json": "a port's own hold buttons and pointer speed, kept in that port's folder (ingame/controls.py), made again from controls.json",
     "changes.json": "the in-game menu's edits for This game, applied once by CartShelf after the game (ingame/extras.py)",
     "ach-fresh.json": "a fresher RetroAchievements list from the in-game menu, saved by CartShelf after the game (ingame/extras.py)",
     "ach-now.json": "the in-game menu's achievements list for its drawing child (ingame/watcher.py): made again when needed",
@@ -482,7 +485,8 @@ NAMES = {"state.json": "Favourites, play time, hidden games", "theme.json": "Loo
          "desk.json": "Desk stickers", "folders.json": "Custom folders", "config.json": "Settings",
          "emulators.json": "Emulator choices", "pads.json": "Controller set-ups",
          "custom_shelves.json": "Added programs", "rom_folders.json": "Game folders and your answers",
-         "not_sure.json": "Game folders and your answers", "found_emulators.json": "Emulator choices"}
+         "not_sure.json": "Game folders and your answers", "found_emulators.json": "Emulator choices",
+         "controls.json": "Settings"}     # (the button mapper's: under Settings, so the restore list keeps its length)
 
 
 def _when(ts) -> str:

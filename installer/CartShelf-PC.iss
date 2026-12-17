@@ -422,7 +422,7 @@ end;
 // is followed or removed. A name not in the list: left over, no harm.
 const
   OwnFiles = 'config.json|theme.json|state.json|desk.json|desk_more.json|folders.json|custom_shelves.json|known_games.json|' +
-             'emulators.json|found_emulators.json|pads.json|background.json|accounts.json|rom_folders.json|not_sure.json|' +
+             'emulators.json|found_emulators.json|pads.json|background.json|accounts.json|rom_folders.json|not_sure.json|controls.json|' +
              'cartshelf.log|crash.log|fault.log|fault-last.log|perf.log|selftest.log|selftest.txt|diagnostics.txt|cartshelf.lock|' +
              'retroshelf.log|retroshelf.lock';  // OLD-NAME: the log and lock from before the rename (in either folder)
   // folder: what CartShelf writes into it
