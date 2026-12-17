@@ -171,6 +171,13 @@ def _log_name() -> str:
     import cartshelf
     return cartshelf.LOG_NAME
 
+def _mixer_open() -> bool:
+    try:
+        return bool(pygame.mixer.get_init())
+    except pygame.error:
+        return False
+
+
 class App:
     def __init__(self, cfg: Config, headless: bool = False):
         from . import start_steps
@@ -294,6 +301,7 @@ class App:
         self.redraw = redraw.Redraw(enabled=os.environ.get("CARTSHELF_REDRAW", "") != "all")
         from . import cpu_boost
         self.cpu_boost = cpu_boost.for_app(cfg)    # a short CPU floor after a still screen (RG SP only; cpu_boost.py)
+        self.heat = None                           # (heat_guard: made once the build and pointer are known, below)
         self._redraw_why = ""
         self._frame_present = False
         self.pad_quiet = 0.0        # PC: pads are ignored until then (a press meant for the game that has just gone)
@@ -380,6 +388,8 @@ class App:
             self.sources = ()
             self.scan_systems = None            # library.SYSTEMS, as always
             notices = []
+        from . import heat_guard
+        self.heat = heat_guard.for_app(self)    # idle on the menu and dangerously hot: sleep (live handheld only; heat_guard.py)
         self._headless = headless
         self.nap = None
         if build == "pc" and not headless:
@@ -1121,7 +1131,8 @@ class App:
         device keeps its threads busy with silence (SP 1 2026-12-10, r4 at rest: pipewire data-loop 103 ticks, SDLHotplugALSA 41,
         SDLAudioP2 18 in 20 s, ~8 % of a core beside the main loop's)."""
         if resting:
-            if not self._sound_rested and self.sounds.ok and rest.applies(self):
+            if not self._sound_rested and rest.applies(self) and (self.sounds.ok or _mixer_open()):
+                # (2026-12-17: also a mixer the sounds never used: SP 1's still menu still showed pipewire's data-loop.0 at ~5 %)
                 self.sounds.suspend()
                 self._sound_rested = True
         elif self._sound_rested:
@@ -4069,7 +4080,32 @@ class App:
         if self.menu is None and not self.animating and self.saver.clock() - self.saver.last_input >= 1.0:
             self.renderer.warm_backdrop(self, self.saver.last_input)   # START's dimmed backdrop, made while nobody waits (ui.py)
         self.cpu_boost.tick(now, busy=self.animating)   # dropped 1.5 s after the last press, once nothing moves
+        on_menu = self._own_screen()
+        self.cpu_boost.rest(getattr(self, "at_rest", False) and on_menu)   # the rest cap (cpu_boost.py): lifted by any press, any game
+        if self.heat is not None and self.heat.tick(rest.idle_s(self, now), on_menu):
+            self._after_heat_sleep()
         frame_times.end(self)
+
+    def _own_screen(self) -> bool:
+        """CartShelf's own screen with no game: none launching, none running beside it, none started outside it."""
+        return (self.playing is None and self.foreign_game is None and not self.pending and self.loading is None
+                and not getattr(self, "_launched", False))
+
+    def heat_sleep(self) -> None:
+        """heat_guard.py: the way to sleep (games first: nothing raised stays raised), then knulli-suspend (back after the wake)."""
+        self.cpu_boost.drop()
+        self.stop_video()
+        self._rest_sound(True)
+        from . import heat_guard
+        heat_guard.knulli_suspend()
+
+    def _after_heat_sleep(self) -> None:
+        """Back from the heat guard's sleep: awake as after a press (the power button woke it)."""
+        self.last_press = time.monotonic()
+        self._last_frame = time.perf_counter()
+        self.perf.skip()
+        if getattr(self, "redraw", None) is not None:
+            self.redraw.force("heat guard wake")
 
     def _describe(self) -> str:
         """What was on screen, for perf.log's slow-frame lines."""
