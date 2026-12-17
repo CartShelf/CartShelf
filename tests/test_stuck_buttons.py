@@ -195,6 +195,7 @@ class KeyboardTests(unittest.TestCase):
 
     def test_a_key_the_keyboard_has_up_is_let_go(self):
         inp = make(FakeReal(set()))
+        inp._keys_down = lambda: {pygame.K_DOWN: True}            # down at its press: the keyboard state follows it
         self.assertEqual(inp.actions(ev(pygame.KEYDOWN, key=pygame.K_DOWN, mod=0), 0.0), ["down"])
         inp._keys_down = lambda: {pygame.K_DOWN: False}
         repeats_for(inp, 0.0, 0.5)
@@ -205,6 +206,78 @@ class KeyboardTests(unittest.TestCase):
         inp.actions(ev(pygame.KEYDOWN, key=pygame.K_DOWN, mod=0), 0.0)
         inp._keys_down = lambda: {pygame.K_DOWN: True}
         self.assertGreater(repeats_for(inp, 0.0, 2.0).count("down"), 10)
+
+
+def button(n, down=True):
+    return ev(pygame.JOYBUTTONDOWN if down else pygame.JOYBUTTONUP, button=n, instance_id=0, joy=0)
+
+
+class MenuHeldTests(unittest.TestCase):
+    """SP, 2026-12-17 (0.9.12): holding MENU no longer showed the controls overlay, and MENU + Left / Right no longer changed
+    the night light: the hold was let go after ~0.2 s because the real state didn't show the button. A hold is now only
+    checked against a real state that showed that button down at its press."""
+
+    def setUp(self):
+        pygame.init()
+
+    def tearDown(self):
+        pygame.quit()
+
+    def test_menu_the_real_state_never_shows_stays_held(self):
+        real = FakeReal(set())                                    # the pad reading can't see MENU (b8)
+        inp = make(real)
+        self.assertEqual(inp.actions(button(8), 0.0), ["menu"])
+        repeats_for(inp, 0.0, 3.0)
+        self.assertTrue(inp.is_down("menu"))                      # still held: overlay at 0.4 s, MENU + Left / Right work
+        self.assertEqual(inp.actions(hat(-1, 0), 3.0), ["left"])
+        self.assertTrue(inp.is_down("menu"))
+        inp.actions(hat(0, 0), 3.1)
+        inp.actions(button(8, False), 3.2)                        # its release still ends it
+        self.assertFalse(inp.is_down("menu"))
+
+    def test_menu_the_real_state_shows_is_checked_as_before(self):
+        real = FakeReal({"b8"})
+        inp = make(real)
+        inp.actions(button(8), 0.0)
+        repeats_for(inp, 0.0, 2.0)
+        self.assertTrue(inp.is_down("menu"))
+        real.now = set()                                          # lost release
+        repeats_for(inp, 2.0, 0.5)
+        self.assertFalse(inp.is_down("menu"))
+
+    def test_trust_follows_the_last_press(self):
+        real = FakeReal(set())
+        inp = make(real)
+        inp.actions(button(8), 0.0)
+        inp.actions(button(8, False), 0.1)
+        real.now = {"b8"}
+        inp.actions(button(8), 1.0)                               # now seen: checked again
+        real.now = set()
+        repeats_for(inp, 1.0, 0.5)
+        self.assertFalse(inp.is_down("menu"))
+
+    def test_a_press_that_ends_a_long_gap_is_not_ignored(self):
+        real = FakeReal({"b8"})
+        inp = make(real)
+        events = [button(8)]
+        self.assertEqual(inp.settle(inp.fresh(events)), set())
+        self.assertEqual(inp.actions(events[0], 5.0), ["menu"])
+        self.assertTrue(inp.is_down("menu"))
+
+    def test_fresh_reads_only(self):
+        inp = make(FakeReal(set()))
+        events = [hat(0, -1), ev(pygame.JOYAXISMOTION, axis=0, value=0.9, instance_id=0, joy=0)]
+        self.assertEqual(inp.fresh(events), {"h0:down", "a0:+"})
+        self.assertEqual(inp.actions(events[0], 0.0), ["down"])  # the press itself still happens
+        self.assertEqual(inp.actions(events[1], 0.0), ["right"])
+
+    def test_settle_leaves_out_what_the_real_state_misreads(self):
+        real = FakeReal(set())
+        inp = make(real)
+        inp.actions(button(8), 0.0)                               # not shown at its press: not trusted
+        inp.actions(button(8, False), 0.1)
+        real.now = {"b8", "h0:down"}
+        self.assertEqual(inp.settle(), {"h0:down"})
 
 
 def _bitbytes(codes, size):

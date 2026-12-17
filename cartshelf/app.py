@@ -3897,11 +3897,12 @@ class App:
                 except Exception:  # noqa: BLE001 - a page must never stop the return
                     log.exception("Did it start? not shown")
 
-    def _settle_input(self, why: str) -> None:
+    def _settle_input(self, why: str, events=()) -> None:
         """Nothing held any more, and buttons still down from the game (or from before a sleep or a stall) press and repeat
-        nothing until let go (inputs.Input.settle; the stuck Down after Strikers, SP 4 2026-12-15)."""
+        nothing until let go (inputs.Input.settle; the stuck Down after Strikers, SP 4 2026-12-15). `events`: this frame's,
+        not yet handled; a button pressed in them is a new press and is kept."""
         try:
-            down = self.input.settle()
+            down = self.input.settle(self.input.fresh(events))
         except Exception:  # noqa: BLE001 - never stop the way back
             log.exception("input not settled")
             self.input.reset()
@@ -3938,7 +3939,7 @@ class App:
         now = time.monotonic()
         pressed = False
         if dt > self.INPUT_GAP_S and not self.wizard:   # a sleep, a game or a stall since the last frame: releases may be lost
-            self._settle_input(f"after a {dt:.1f} s gap")
+            self._settle_input(f"after a {dt:.1f} s gap", events)
         if self.gpu_watch is not None:
             self.gpu_watch.poll()
             for event in events:

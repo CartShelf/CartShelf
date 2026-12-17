@@ -109,6 +109,10 @@ class Input:
         self.since: dict = {}      # action -> when its last press came
         self.ignore: set = set()   # signatures already down when we came back (a game's): no press until they are let go
         self.strikes: dict = {}    # action -> looks in a row that found it up
+        # what holds an action down -> whether the real state showed it down at its last press (Menu held, SP 2026-12-17: the
+        # controls overlay and MENU + Left / Right stopped working in 0.9.12). Only a holder the real state has been seen to
+        # follow is ever let go by check(); one it didn't show at its press is left to its release event, as before 0.9.12.
+        self.trust: dict = {}
         self.next_check = 0.0
         self.real = None           # real_buttons.RealPads: the pads' real state (None until the pads are open)
         # "pad" or "keyboard": what was pressed last, so the hints show controller buttons or the
@@ -264,12 +268,16 @@ class Input:
         self.ok_since = None
         self.ok_fired = False
 
-    def settle(self) -> set:
+    def settle(self, fresh=()) -> set:
         """Back from a game (or a sleep, a long stall, a new pad): nothing held, and whatever is down on the pads right now
         belongs to what came before: it presses nothing, and it repeats nothing, until it is let go and pressed again.
-        Returns those signatures (for the log)."""
+        `fresh`: signatures whose press is among the events still to be handled (a press that ended a long gap is a new
+        press, not one left over). Signatures the real state didn't show at their own last press are left out (its reading
+        of them can't be trusted). Returns those signatures (for the log)."""
         self.reset()
         real = self._real_down()
+        if real:
+            real = {s for s in real if s not in fresh and self.trust.get(("sig", s), True)}
         if real:
             self.ignore = set(real)
             self.active |= {s for s in real if s[0] in "ha"}     # its hat / axis events then change nothing
@@ -310,6 +318,29 @@ class Input:
                 return
         self._let_go(action)
 
+    def _confirm(self, why) -> None:
+        """At a press: does the real state (pad or keyboard) show this button down right now? Remembered per button; check()
+        only lets go of a hold the real state is known to follow."""
+        kind, what = why
+        seen = None
+        if kind == "sig":
+            real = self._real_down()
+            if real is not None:
+                seen = what in real
+        elif kind == "key":
+            keys = self._keys_down()
+            if keys is not None:
+                try:
+                    seen = bool(keys[what])
+                except (IndexError, TypeError):
+                    seen = None
+        if seen is None:
+            return
+        if not seen and self.trust.get(why, True):
+            log.info("input: %s %s was not down on the %s at its press: its hold is not checked", kind, what,
+                     "pad" if kind == "sig" else "keyboard")
+        self.trust[why] = seen
+
     def check(self, now: float) -> list:
         """Every CHECK_EVERY s while anything is held: an action whose button the real pad (or keyboard) has up at two looks in
         a row is let go, as its lost release would have. Returns what was let go."""
@@ -329,6 +360,8 @@ class Input:
             holders = self.why.get(action) or set()
             known = still = False
             for kind, what in holders:
+                if not self.trust.get((kind, what), False):
+                    continue                               # never seen to follow this button: its release event decides
                 if kind == "sig" and real is not None:
                     known, still = True, still or what in real
                 elif kind == "key" and keys is not None:
@@ -354,6 +387,25 @@ class Input:
                 self._let_go(action)
                 dropped.append(action)
         return dropped
+
+    def fresh(self, events) -> set:
+        """The pad signatures pressed in these events (not yet handled). Reads only: raw() would mark them seen."""
+        out = set()
+        for e in events:
+            try:
+                if e.type == pygame.JOYBUTTONDOWN:
+                    out.add(f"b{e.button}")
+                elif e.type == pygame.JOYHATMOTION:
+                    x, y = e.value
+                    if x:
+                        out.add(f"h{e.hat}:" + ("left" if x < 0 else "right"))
+                    if y:
+                        out.add(f"h{e.hat}:" + ("up" if y > 0 else "down"))
+                elif e.type == pygame.JOYAXISMOTION and abs(e.value) >= AXIS_ON:
+                    out.add(f"a{e.axis}:" + ("+" if e.value > 0 else "-"))
+            except (AttributeError, TypeError, ValueError):
+                continue
+        return out
 
     def is_down(self, action: str) -> bool:
         return action in self.down
@@ -405,6 +457,8 @@ class Input:
     def _press(self, action: str, now: float, out: list, why=("pad", None)) -> None:
         out.append(action)
         self.down.add(action)
+        if why[0] in ("sig", "key"):
+            self._confirm(why)
         self.why.setdefault(action, set()).add(why)
         self.since[action] = now
         self.strikes.pop(action, None)
