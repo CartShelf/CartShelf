@@ -56,6 +56,8 @@ FUNCS = {
               'if [ -f "$FAKE/wake_at" ]; then read -r w < "$FAKE/wake_at"\n'
               '  if [ "$t" -ge "$w" ]; then t=$((t + 14400)); rm -f "$FAKE/wake_at"; fi; fi\n'
               'echo "$t" > "$FAKE/clock"\n'
+              'if [ -f "$FAKE/at" ]; then read -r w < "$FAKE/at"\n'            # something happens at that time: $FAKE/at_do
+              '  if [ "$t" -ge "$w" ]; then rm -f "$FAKE/at"; . "$FAKE/at_do"; fi; fi\n'
               'stop=999999999999; [ -f "$FAKE/stop" ] && read -r stop < "$FAKE/stop"\n'
               '[ "$t" -ge "$stop" ] && exit 0\n'
               'return 0\n'),
@@ -283,6 +285,26 @@ class WifiWakeTests(unittest.TestCase):
             self.run_for(240)
         self.assertEqual(once, 1)
         self.assertGreater(self.log().count("isn't in range"), 2)
+
+    def test_a_router_that_goes_dark_is_tried_early_too(self):
+        """SP 4's third check: connected, then gone from connman's list before the first look: "not in range" for 15 minutes"""
+        for asleep, tries in ((False, (2, 3, 4)), (True, (0,))):
+            with self.subTest(asleep=asleep):
+                self.setUp()
+                self.ping_ok(True)
+                start = int((self.fake / "clock").read_text())
+                (self.fake / "services").write_text("")
+                (self.fake / "gone_tech").write_text(TECH.format(powered=True, connected=False), newline="\n")
+                (self.fake / "gone_route").write_text(ROUTE_HEAD, newline="\n")
+                (self.fake / "at_do").write_text('cp "$FAKE/gone_tech" "$FAKE/tech"; cp "$FAKE/gone_route" "$FAKE/route"\n', newline="\n")
+                (self.fake / "at").write_text(str(start + 100))
+                slept = 0
+                if asleep:                                            # carried away while it slept: not tried early
+                    (self.fake / "wake_at").write_text(str(start + 100))
+                    slept = 14400
+                (self.fake / "stop").write_text(str(start + slept + 600))
+                self.run_script("run")
+                self.assertIn(self.tries(), tries)
 
     def test_connected_in_name_only(self):
         """SP 4's second check: the link was cut, and connman went on saying online, with its route still there"""

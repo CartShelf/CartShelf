@@ -19,7 +19,8 @@
 # So at each look at the clock the route table is read (/proc/net/route, no program started). With no way out for LOST s, and only
 # when Wi-Fi is on in Knulli's settings with a network chosen, connman says on + not connected, and that network is in range:
 # connman is asked to join it; when that doesn't help the same off / on and asked again (see try); then again after the GAPS: often in
-# the first half hour (a router's restart takes minutes), then every 15 minutes. Out of range since the drop: one try every FAR s (a hidden network never shows as in range). It waits
+# the first half hour (a router's restart takes minutes), then every 15 minutes. Not connected since the start or the last
+# wake, and not in range: one try every FAR s (a hidden network never shows as in range). It waits
 #   - while any game runs (games first): the try comes within a minute after the game,
 #   - while CartShelf itself scans, joins or switches Wi-Fi off (its BUSY file; cartshelf/device.py, wifi_busy),
 #   - while connman is joining.
@@ -334,7 +335,8 @@ lost() {
 	fi
 	joins=0
 	[ "$net" = "far" ] || seen=1
-	if [ -z "$seen" ]; then                    # not in range since the drop. (Seen before: the list may just be empty, so it is tried)
+	if [ -z "$seen" ]; then                    # never there since the start or the wake. (Else, a router that went dark drops out of
+		# the list within a minute, and the list is empty after our own off / on: the network is tried all the same)
 		[ -n "$far_at" ] || far_at=$now
 		if [ $((now - far_at)) -lt "$FAR" ]; then
 			next=60                             # (connman keeps scanning by itself: only its list is read)
@@ -370,6 +372,7 @@ run() {
 		if [ $((now - last)) -gt $((TICK + JUMP)) ]; then
 			due=$((now + SETTLE))       # it slept: check again (once) for this wake
 			lost_due=                   # ... and connman reconnects first
+			seen=                       # ... and it may have woken up somewhere else
 		fi
 		[ "$now" -lt "$last" ] && lost_due=   # the clock was set back: count again
 		last=$now
@@ -384,7 +387,7 @@ run() {
 		fi
 		if has_route; then
 			[ -n "$noted" ] && log "Wi-Fi is connected again"
-			lost_due= tries=0 joins=0 seen= far_at= noway=0 noted=
+			lost_due= tries=0 joins=0 seen=1 far_at= noway=0 noted=
 		elif [ -z "$lost_due" ]; then
 			lost_due=$((now + LOST))
 		elif [ "$now" -ge "$lost_due" ]; then
