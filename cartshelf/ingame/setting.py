@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import time
 import sys
 from pathlib import Path
 
@@ -158,12 +159,42 @@ def start(app):
         return None
     root = Path(__file__).resolve().parent.parent.parent
     quit_asked(app.cfg)                   # (an old mark is never this game's)
+    from . import kit
+    ready = kit.folder(app.cfg.data_dir) / LAYER_READY
     try:
-        return subprocess.Popen([sys.executable, "-S", "-m", "cartshelf.ingame.watcher", "--data", str(app.cfg.data_dir)], cwd=str(root),
+        ready.unlink()                    # (an old mark is never this game's)
+    except OSError:
+        pass
+    try:
+        proc = subprocess.Popen([sys.executable, "-S", "-m", "cartshelf.ingame.watcher", "--data", str(app.cfg.data_dir)], cwd=str(root),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError as exc:
         log.warning("in-game menu watcher not started: %s", exc)
         return None
+    wait_layer(app.cfg.data_dir, proc)
+    return proc
+
+
+LAYER_READY = "layer-ready"               # (watcher.LAYER_READY)
+LAYER_WAIT_S = 1.5
+
+
+def wait_layer(data_dir, proc, wait_s: float = LAYER_WAIT_S, sleep=time.sleep, clock=time.monotonic) -> bool:
+    """A game with a button mapping: wait (at most `wait_s`) until the watcher's button layer is up, so the game finds only the
+    remapped copy of the pad when it starts. No mapping: no wait. True when the layer said it is ready."""
+    from . import kit
+    ctl = kit.game_info(data_dir).get("controls") or {}
+    if not isinstance(ctl, dict) or ctl.get("own") or not ctl.get("map"):
+        return False
+    ready, end = kit.folder(data_dir) / LAYER_READY, clock() + wait_s
+    while clock() < end:
+        if ready.exists():
+            return True
+        if proc is not None and proc.poll() is not None:
+            break
+        sleep(0.02)
+    log.warning("button layer not ready after %.1f s: the game starts anyway", wait_s)
+    return False
 
 
 QUIT_MARK = "quit-asked"

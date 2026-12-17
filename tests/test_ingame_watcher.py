@@ -236,8 +236,9 @@ class Opening(Base):
         """Stage 3: the cursor stays on Brightness in the Menu tab, but on Achievements Left / Right are that tab's."""
         p = FakePad([[(pad.DOWN, 1)], [(pad.DOWN, 1)],                                             # Menu: on Brightness
                      [(pad.R1, 1)], [(pad.RIGHT, 1)], [(pad.LEFT, 1)],                             # Achievements
-                     [(pad.R1, 1)], [(pad.RIGHT, 1)],                                              # Menu again: the slider
-                     [(pad.L1, 1)], [(pad.RIGHT, 1)],                                              # Achievements again
+                     [(pad.L1, 1)], [(pad.RIGHT, 1)],                                              # Menu again: the slider
+                     [(pad.R1, 1)], [(pad.RIGHT, 1)],                                              # Achievements again
+                     [(pad.R1, 1)], [(pad.RIGHT, 1)],                                              # Controls (2026-12-17)
                      [(pad.B, 1)]])
         self.assertEqual(self.watcher(p).open(time.time()), "resume")
         self.assertEqual(self.levels.set_calls, [("brightness", 45)])
@@ -1181,7 +1182,7 @@ class Pieces(unittest.TestCase):
                 self.assertIn(f"row_off_{key}", got)
         from cartshelf.ingame import blend
         for name, (w, h, data) in got.items():
-            if name.startswith(("c_", "p_", "bat_", "ach_")) or name == "tag":   # over the game / the tab's one-liners
+            if name.startswith(("c_", "p_", "bat_", "ach_", "ctl_dev", "ctl_scope", "ctl_reset", "ctl_h_")) or name in ("tag", "ctl_own"):   # over the game / the tab's one-liners
                 self.assertTrue(blend.is_see(data), name)
             else:
                 self.assertEqual(len(data), w * h * 4, name)          # the plain look: everything else flat

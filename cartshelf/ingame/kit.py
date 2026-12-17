@@ -36,12 +36,13 @@ class _Log:
 
 log = _Log()
 
-KIT_VERSION = 10
+KIT_VERSION = 11                    # 11: the Controls tab (button mapper, 2026-12-17)
 MAGIC = b"CSK1"
 FOLDER = "ingame"
 BASE = "base.kit"
 GAME = "game.json"
 GAME_KIT = "game.kit"
+CTL_KIT = "ctl.kit"                 # the Controls tab's pieces: their own file, read only when the tab first opens (base.kit's size)
 ROW_X, ROW_W = 24, 382              # the rows: x and width (screen.PANEL_W - 48), as draw.compose
 HELP_X = 44
 HEADER_H = 100
@@ -284,6 +285,7 @@ def draw_menu_pieces() -> tuple:
     for t in range(len(geom.TABS)):
         out[f"tabbar_{t}"] = _bytes(look.tab_bar(t), panel)
     out[f"hints_{geom.TAB_ACH}"] = _bytes(look.hints(look.HINTS[geom.TAB_ACH]), panel)
+    out[f"hints_{geom.TAB_CTL}"] = _bytes(look.hints(look.HINTS[geom.TAB_CTL]), panel)
     for status, words in ACH_WORDS.items():                # (only their words' pixels: ~6 x 70 KB less in the plain kit)
         out[f"ach_{status}"] = _see(look.paragraph(words))
     f18 = font(18)
@@ -312,6 +314,43 @@ def draw_menu_pieces() -> tuple:
             "text_cy": cy, "pitch": h, "top": ROW_TOP, "x": ROW_X, "pill": pill, "track": list(ra_look.TRACK),
             "blue": list(ra_look.BLUE), "cream": list(ml.CREAM), "plate": list(look.PLATE), "words": menu_words()}
     return out, meta
+
+
+def ctl_words() -> dict:
+    """What ctl.kit was drawn for: drawn again when the tab's words or chips change."""
+    from . import menu
+    return {"help": dict(menu.CTL_HELP), "labels": ctl_labels()}
+
+
+def ctl_labels() -> list:
+    """Every word a Controls chip can show."""
+    from . import controls
+    return sorted({controls.words(t) for t in controls.TARGETS} | {"D-pad", "L2", "R2"})
+
+
+def draw_ctl_pieces() -> tuple:
+    """The Controls tab (button mapper, A5): the drawing with its leader lines, every chip in every state, the two rows chosen
+    and not, the help lines; meta = where the chips go."""
+    from . import look, screen
+    panel = screen.PANEL
+    out = {}
+    dev, at, anchors = look.ctl_device()
+    out["ctl_dev"] = _see(dev)                     # (see-through pieces: only their drawn pixels are kept, the kit stays small)
+    labels = ctl_labels()
+    for j, label in enumerate(labels):
+        for state in look.CHIP_STATES:
+            if state == "q" and j:
+                continue                                          # ("?": one piece)
+            out[f"ctl_c_{j}_{state}"] = _bytes(look.ctl_chip(label, state), panel)
+    for scope, words in look.SCOPE_WORDS.items():
+        for on in (0, 1):
+            out[f"ctl_scope_{scope}_{on}"] = _see(look.ctl_row("Applies to", words, 0, bool(on)))
+    for on in (0, 1):
+        out[f"ctl_reset_{on}"] = _see(look.ctl_row("Reset to default", "All buttons", 2, bool(on), kind="action"))
+    for key in look.ctl_help_keys():
+        out[f"ctl_h_{key}"] = _see(look.ctl_help(key))
+    out["ctl_own"] = _see(look.paragraph(look.ctl_help_words("own")))
+    return out, {"at": list(at), "anchors": {n: list(a) for n, a in anchors.items()}, "labels": labels}
 
 
 def battery_key(level: int, charging: bool) -> str:
@@ -418,6 +457,11 @@ def prepare(data_dir, title: str, info: str, extra: dict | None = None, panel=No
             more, meta = draw_menu_pieces()
             meta["look"] = look
             write(d / BASE, {**draw_pieces(), **more, **(draw_theme_pieces(panel) if panel is not None else {})}, meta)
+        cp, cmeta = load_kit(d / CTL_KIT)
+        if not cp or cmeta.get("look", "plain") != look or cmeta.get("words") != ctl_words():
+            cp, cmeta = draw_ctl_pieces()
+            cmeta.update(look=look, words=ctl_words())
+            write(d / CTL_KIT, cp, cmeta)
         write(d / GAME_KIT, {"header": draw_header(title, "")})
     except Exception as exc:          # noqa: BLE001 - a plainer first frame, never a failed launch
         log.warning("in-game menu pieces not prepared: %s", exc)
@@ -863,7 +907,7 @@ def reveal_page(saved: bytes, settled: bytes, info: dict, pieces: dict, part: fl
 
 
 def compose(base: bytearray, stride: int, view: dict, kind: str, pieces: dict, meta: dict, ach: dict | None = None,
-            apieces: dict | None = None) -> bytearray:
+            apieces: dict | None = None, ctl: tuple | None = None) -> bytearray:
     """The whole menu (menu.Menu.view()) over `base` (frame_base), as draw.compose draws it with pygame: the tab bar, then the
     tab's own page (ach = the achievements data + apieces their drawn kit, None while it is being drawn: the badges' plates show
     where they will be)."""
@@ -877,7 +921,34 @@ def compose(base: bytearray, stride: int, view: dict, kind: str, pieces: dict, m
         _paste(buf, stride, hints, ROW_X, geom.HINT_Y - pieces[hints][1] // 2, pieces)
     if tab == geom.TAB_ACH:
         return _ach_tab(buf, stride, view, ach, apieces, pieces, meta)
+    if tab == geom.TAB_CTL:
+        cp, cm = ctl or ({}, {})
+        return _ctl_tab(buf, stride, view, cp, cm)
     return _menu_tab(buf, stride, view, kind, pieces, meta)
+
+
+def _ctl_tab(buf, stride, view, pieces, meta) -> bytearray:
+    """look.ctl_page from the pieces."""
+    from . import controls, geom
+    v = view.get("ctl") or {}
+    if v.get("own"):
+        _paste(buf, stride, "ctl_own", geom.PARA_XY[0], geom.PARA_XY[1] + 20, pieces)
+        return buf
+    cm = meta
+    sel = v.get("sel")
+    _paste(buf, stride, f"ctl_scope_{v.get('scope', 'game')}_{int(sel == 'scope')}", ROW_X, geom.CTL_SCOPE_Y, pieces)
+    at = cm.get("at", (0, 0))
+    _paste(buf, stride, "ctl_dev", at[0], at[1], pieces)
+    labels = cm.get("labels", [])
+    for n, (x, y, side) in (cm.get("anchors") or {}).items():
+        label, state = controls.chip_state(v, n)
+        name = "ctl_c_0_q" if state == "q" else (f"ctl_c_{labels.index(label)}_{state}" if label in labels else "")
+        if name in pieces:
+            w, h = pieces[name][0], pieces[name][1]
+            _paste(buf, stride, name, x if side == "l" else x - w, y - h // 2, pieces)
+    _paste(buf, stride, f"ctl_h_{v.get('help') or 'pick'}", HELP_X, geom.CTL_HELP_Y, pieces)
+    _paste(buf, stride, f"ctl_reset_{int(sel == 'reset')}", ROW_X, geom.CTL_RESET_Y, pieces)
+    return buf
 
 
 def ach_status(ach) -> str:

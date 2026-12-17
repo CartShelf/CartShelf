@@ -19,6 +19,7 @@ EV_KEY, EV_ABS = 1, 3
 ABS_HAT0X, ABS_HAT0Y = 16, 17
 UP, DOWN, LEFT, RIGHT = 0x1001, 0x1002, 0x1003, 0x1004     # the D-pad as keys (not real key codes)
 A, B, X, Y, L1, R1, SELECT, START, MENU = 304, 305, 307, 306, 308, 309, 310, 311, 312
+L2, R2 = 314, 315      # (SP 4's KEY bitmap + scripts that press them, 2026-12-17; Galaxy took 315 as R2)
 VOL_DOWN, VOL_UP = 114, 115
 AFTER_MENU = 354      # the pad sends it by itself just after every MENU release, and lets it go ~180 ms later: never "a key held"
 NAME = "Anbernic RG34XX-SP Controller"

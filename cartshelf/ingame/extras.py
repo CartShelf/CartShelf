@@ -89,6 +89,13 @@ def game_data(app, game) -> dict:
     except Exception:              # noqa: BLE001 - as On
         out["animate"] = True
     out["clock_24h"] = getattr(app.cfg, "clock_24h", True) is not False   # the in-game clock as the shelves' (owner's pick A)
+    try:                           # the Controls tab and the button layer (controls.py; owner 2026-12-17)
+        from . import controls
+        sysm = getattr(game, "system", None)
+        out["controls"] = controls.for_game(app.cfg.data_dir, out["key"], getattr(sysm, "id", ""), getattr(sysm, "name", ""),
+                                            str(getattr(game, "path", "") or ""))
+    except Exception as exc:       # noqa: BLE001 - no layer, the game's own buttons
+        log.warning("in-game menu: controls not prepared: %s", exc)
     try:
         out["ach"] = achievements(app, game)
     except Exception as exc:       # noqa: BLE001

@@ -10,8 +10,9 @@ ports) reads the copy. Each real event goes to the copy with its button changed 
   hotkeys, Knulli's MENU combos and the in-game menu work whatever the mapping (owner 2026-12-17, "make sure the two don't stack");
 - the D-pad is a hat on the RG SP: its four directions are buttons here (pad.UP ...), sent back as a hat when they land on the
   D-pad, as keys when they land on a button (and the other way round).
-Plain python3, no pygame: it runs beside the game like the watcher. NOT yet tried on a device (to prove on SP 4: that games see
-only the copy, rumble through the copy, the cost per event).
+Plain python3, no pygame: it runs in the watcher beside the game. SP 4 probe 2026-12-17 (no game): the copy had the real pad's
+name and ids, SDL saw exactly one pad with the same GUID, the pad came back after. Rumble passthrough and hiding js0 came from
+that probe and are NOT yet tried on a device.
 """
 from __future__ import annotations
 
@@ -24,8 +25,7 @@ EV_SYN, EV_KEY, EV_ABS, EV_FF = 0, 1, 3, 0x15
 SYN_REPORT = 0
 DPAD = (P.UP, P.DOWN, P.LEFT, P.RIGHT)
 NAMES = {"A": P.A, "B": P.B, "X": P.X, "Y": P.Y, "L1": P.L1, "R1": P.R1, "SELECT": P.SELECT, "START": P.START,
-         "UP": P.UP, "DOWN": P.DOWN, "LEFT": P.LEFT, "RIGHT": P.RIGHT}
-# L2 / R2: their codes on the RG SP are read from the pad on SP 4 first (not in pad.py yet); until then they pass through unchanged.
+         "L2": P.L2, "R2": P.R2, "UP": P.UP, "DOWN": P.DOWN, "LEFT": P.LEFT, "RIGHT": P.RIGHT}
 NEVER = {P.MENU, P.VOL_DOWN, P.VOL_UP, P.AFTER_MENU}
 
 
@@ -130,65 +130,114 @@ def _bits(buf: bytes) -> list:
     return [i * 8 + b for i, byte in enumerate(buf) for b in range(8) if byte >> b & 1]
 
 
-def user_dev(name: bytes, ident: bytes, absinfo: dict) -> bytes:
+def user_dev(name: bytes, ident: bytes, absinfo: dict, ff_max: int = 0) -> bytes:
     """struct uinput_user_dev: name[80], input_id, ff_effects_max, absmax / absmin / absfuzz / absflat [64] each."""
     mx, mn, fz, fl = ([0] * ABS_CNT for _ in range(4))
     for axis, (_value, lo, hi, fuzz, flat, _res) in absinfo.items():
         mn[axis], mx[axis], fz[axis], fl[axis] = lo, hi, fuzz, flat
-    return (name[:79].ljust(80, b"\0") + ident + struct.pack("=I", 0)
+    return (name[:79].ljust(80, b"\0") + ident + struct.pack("=I", ff_max)
             + struct.pack(f"={ABS_CNT}i", *mx) + struct.pack(f"={ABS_CNT}i", *mn)
             + struct.pack(f"={ABS_CNT}i", *fz) + struct.pack(f"={ABS_CNT}i", *fl))
 
 
-class Hidden:
-    """The real pad's /dev/input node taken away while the copy runs, so a game that opens every pad (SDL, RetroArch's udev
-    driver) finds only the copy: the grab alone stops the real pad's events but not its being listed (to prove on SP 4: the
-    risk is a game picking the silent real pad as player 1). Our own open fd keeps working without the node. The node is
-    always made again (same device number, owner, mode) by `restore`; `RESTORE_NOTE` says how by hand if the process dies."""
+def js_of(event_path: str, sys_root: str = "/sys/class/input") -> str | None:
+    """The real pad's joystick node (/dev/input/jsN) beside its event node: a game reading js devices would see both pads
+    otherwise (SP 4 probe, 2026-12-17: js0 stayed, the copy added js1)."""
+    name = os.path.basename(event_path)
+    try:
+        for entry in os.listdir(os.path.join(sys_root, name, "device")):
+            if entry.startswith("js") and entry[2:].isdigit():
+                return os.path.join(os.path.dirname(event_path), entry)
+    except OSError:
+        pass
+    return None
 
-    def __init__(self, path: str):
-        st = os.stat(path)
-        self.path, self.rdev, self.mode, self.uid, self.gid = path, st.st_rdev, st.st_mode, st.st_uid, st.st_gid
-        os.unlink(path)
+
+class Hidden:
+    """The real pad's /dev/input nodes (event and js) taken away while the copy runs, so a game that opens every pad (SDL,
+    RetroArch's udev driver, js readers) finds only the copy (SP 4 probe 2026-12-17: SDL then saw exactly 1 pad, same GUID). Our
+    own open fd keeps working without the node. `restore` makes them again with the same device number, owner AND mode (the probe:
+    mknod alone gave 0600 under the umask); `note` says how by hand if the process dies (a reboot also brings them back)."""
+
+    def __init__(self, paths):
+        self.nodes = []
+        for path in [p for p in paths if p]:
+            st = os.stat(path)
+            self.nodes.append((path, st.st_rdev, st.st_mode, st.st_uid, st.st_gid))
+            os.unlink(path)
 
     def restore(self) -> None:
-        if os.path.exists(self.path):
-            return
-        os.mknod(self.path, self.mode, self.rdev)
-        try:
-            os.chown(self.path, self.uid, self.gid)
-        except OSError:
-            pass
+        for path, rdev, mode, uid, gid in self.nodes:
+            if os.path.exists(path):
+                continue
+            os.mknod(path, mode, rdev)
+            try:
+                os.chmod(path, mode & 0o7777)
+                os.chown(path, uid, gid)
+            except OSError:
+                pass
 
     def note(self) -> str:
-        return f"mknod {self.path} c {os.major(self.rdev)} {os.minor(self.rdev)}; chmod {self.mode & 0o777:o} {self.path}"
+        return "; ".join(f"mknod {p} c {os.major(r)} {os.minor(r)}; chmod {m & 0o777:o} {p}" for p, r, m, _u, _g in self.nodes)
+
+
+# rumble through the copy (SP 4 probe: the real pad has EV_FF, the copy had none): a game uploads its effects to the copy, uinput
+# hands each upload to us, we upload it to the real pad and keep the real id; a play / stop / gain on the copy goes to the real pad.
+EV_UINPUT, UI_FF_UPLOAD, UI_FF_ERASE = 0x0101, 1, 2
+FF_EFFECT = 48                       # struct ff_effect on aarch64 (14 bytes of header, padded to 16, then a 32-byte union)
+UPLOAD = 4 + 4 + 2 * FF_EFFECT       # struct uinput_ff_upload: request_id, retval, effect, old
+ERASE = 12                           # struct uinput_ff_erase: request_id, retval, effect_id
+UI_SET_FFBIT = _ioc(1, "U", 107, 4)
+UI_BEGIN_FF_UPLOAD, UI_END_FF_UPLOAD = _ioc(3, "U", 200, UPLOAD), _ioc(1, "U", 201, UPLOAD)
+UI_BEGIN_FF_ERASE, UI_END_FF_ERASE = _ioc(3, "U", 202, ERASE), _ioc(1, "U", 203, ERASE)
+UI_GET_SYSNAME = lambda n: _ioc(2, "U", 44, n)                   # noqa: E731
+EVIOCSFF, EVIOCRMFF, EVIOCGEFFECTS = _ioc(1, "E", 0x80, FF_EFFECT), _ioc(1, "E", 0x81, 4), _ioc(2, "E", 0x84, 4)
 
 
 class Copy:
-    """The uinput copy of the real pad (`real` = a pad.Pad, opened; it is taken here). Rumble (EV_FF) is NOT forwarded yet."""
+    """The uinput copy of the real pad (`real` = a pad.Pad opened read-write; it is taken here), rumble passed through."""
 
     def __init__(self, real, path: str = "/dev/uinput"):
         import fcntl
         self.real, self._ioctl = real, fcntl.ioctl
+        self.ff_ids = {}                                   # the copy's effect id -> the real pad's
         name = real.ioctl(EVIOCGNAME(256), bytes(256)).split(b"\0", 1)[0]
         ident = real.ioctl(EVIOCGID, bytes(8))
         keys = _bits(real.ioctl(EVIOCGBIT(EV_KEY, P.KEY_BYTES), bytes(P.KEY_BYTES)))
         axes = _bits(real.ioctl(EVIOCGBIT(EV_ABS, 8), bytes(8)))
-        absinfo = {a: P.ABSINFO.unpack(real.ioctl(P.EVIOCGABS(a), bytes(P.ABSINFO.size))) for a in axes}
-        self.fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
         try:
-            for ev in (EV_SYN, EV_KEY) + ((EV_ABS,) if axes else ()):
+            ffs = _bits(real.ioctl(EVIOCGBIT(EV_FF, 16), bytes(16)))
+            ff_max = struct.unpack("=i", real.ioctl(EVIOCGEFFECTS, bytes(4)))[0] if ffs else 0
+        except OSError:
+            ffs, ff_max = [], 0
+        absinfo = {a: P.ABSINFO.unpack(real.ioctl(P.EVIOCGABS(a), bytes(P.ABSINFO.size))) for a in axes}
+        self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+        try:
+            for ev in (EV_SYN, EV_KEY) + ((EV_ABS,) if axes else ()) + ((EV_FF,) if ffs else ()):
                 self._ioctl(self.fd, UI_SET_EVBIT, ev)
             for k in keys:
                 self._ioctl(self.fd, UI_SET_KEYBIT, k)
             for a in axes:
                 self._ioctl(self.fd, UI_SET_ABSBIT, a)
-            os.write(self.fd, user_dev(name, ident, absinfo))
+            for f in ffs:
+                self._ioctl(self.fd, UI_SET_FFBIT, f)
+            os.write(self.fd, user_dev(name, ident, absinfo, ff_max))
             self._ioctl(self.fd, UI_DEV_CREATE)
         except OSError:
             os.close(self.fd)
             raise
         real.take()
+
+    def node(self, sys_root: str = "/sys/devices/virtual/input") -> str | None:
+        """The copy's own /dev/input/eventN (the watcher reads the pad through it: the real one is taken)."""
+        try:
+            sysname = self._ioctl(self.fd, UI_GET_SYSNAME(64), bytes(64)).split(b"\0", 1)[0].decode()
+            for entry in os.listdir(os.path.join(sys_root, sysname)):
+                if entry.startswith("event") and entry[5:].isdigit():
+                    return "/dev/input/" + entry
+        except (OSError, UnicodeDecodeError):
+            pass
+        return None
 
     def send(self, events: list) -> None:
         if not events:
@@ -196,7 +245,57 @@ class Copy:
         buf = b"".join(P.EVENT.pack(0, 0, t, c, v) for t, c, v in events) + P.EVENT.pack(0, 0, EV_SYN, SYN_REPORT, 0)
         os.write(self.fd, buf)
 
+    def from_game(self) -> None:
+        """What the game wrote to the copy: rumble effects uploaded / erased, played / stopped, the gain."""
+        try:
+            buf = os.read(self.fd, P.EVENT.size * 16)
+        except (BlockingIOError, InterruptedError):
+            return
+        for i in range(0, len(buf) - P.EVENT.size + 1, P.EVENT.size):
+            _s, _u, typ, code, value = P.EVENT.unpack_from(buf, i)
+            try:
+                if typ == EV_UINPUT and code == UI_FF_UPLOAD:
+                    self._upload(value)
+                elif typ == EV_UINPUT and code == UI_FF_ERASE:
+                    self._erase(value)
+                elif typ == EV_FF:
+                    real_id = self.ff_ids.get(code, code) if code < 0x60 else code     # (0x60 FF_GAIN, 0x61 FF_AUTOCENTER)
+                    os.write(self.real.fd, P.EVENT.pack(0, 0, EV_FF, real_id, value))
+            except OSError:
+                pass                                         # (no rumble is better than a stuck layer)
+
+    def _upload(self, request_id: int) -> None:
+        req = bytearray(struct.pack("=Ii", request_id, 0) + bytes(2 * FF_EFFECT))
+        req = bytearray(self._ioctl(self.fd, UI_BEGIN_FF_UPLOAD, bytes(req)))
+        effect = bytearray(req[8:8 + FF_EFFECT])
+        copy_id = struct.unpack_from("=h", effect, 2)[0]
+        struct.pack_into("=h", effect, 2, self.ff_ids.get(copy_id, -1))
+        retval = 0
+        try:
+            effect = bytearray(self.real.ioctl(EVIOCSFF, bytes(effect)))
+            self.ff_ids[copy_id] = struct.unpack_from("=h", effect, 2)[0]
+        except OSError as exc:
+            retval = -(exc.errno or 5)
+        struct.pack_into("=i", req, 4, retval)
+        self._ioctl(self.fd, UI_END_FF_UPLOAD, bytes(req))
+
+    def _erase(self, request_id: int) -> None:
+        req = bytearray(self._ioctl(self.fd, UI_BEGIN_FF_ERASE, struct.pack("=IiI", request_id, 0, 0)))
+        copy_id = struct.unpack_from("=I", req, 8)[0]
+        real_id = self.ff_ids.pop(copy_id, None)
+        if real_id is not None:
+            try:
+                self.real.ioctl(EVIOCRMFF, real_id)
+            except OSError:
+                pass
+        self._ioctl(self.fd, UI_END_FF_ERASE, bytes(req))
+
     def close(self) -> None:
+        for real_id in self.ff_ids.values():
+            try:
+                self.real.ioctl(EVIOCRMFF, real_id)
+            except OSError:
+                pass
         try:
             self._ioctl(self.fd, UI_DEV_DESTROY)
         finally:
@@ -204,41 +303,98 @@ class Copy:
             self.real.release()
 
 
-def run(mapping: dict, stop=lambda: False, hide: bool = False, log=lambda line: None) -> None:
-    """Take the pad, make the copy and pass events through the layer until `stop()`; always lets everything go at the end
-    (the copy's buttons up, the copy gone, the real node back, the pad given back)."""
-    real = P.Pad()
-    layer, copy, hidden = Layer(mapping), None, None
-    try:
-        copy = Copy(real)
-        if hide:
-            hidden = Hidden(real.path)
-            log("hidden " + real.path + " (by hand: " + hidden.note() + ")")
-        while not stop():
-            if not real.wait(0.5):
+def _rw(path, flags):
+    return os.open(path, os.O_RDWR | os.O_NONBLOCK)
+
+
+class Runner:
+    """The layer for one game: the copy made at `start`, events passed in `run` (a thread), `set_mapping` from the in-game menu
+    (identity while the menu is open: the menu reads the copy and needs the real buttons), `stop` lets everything go."""
+
+    def __init__(self, mapping: dict | None = None, hide: bool = True, log=lambda line: None):
+        self.layer, self.hide, self.log = Layer(mapping or {}), hide, log
+        self.real = self.copy = self.hidden = None
+        self._stop = False
+        self.copy_path = None
+
+    def start(self) -> str | None:
+        """Make the copy and hide the real pad; returns the copy's event node (None: no layer, the game gets the real pad)."""
+        try:
+            self.real = P.Pad(opener=_rw)
+            self.copy = Copy(self.real)
+            self.copy_path = self.copy.node()
+            if self.hide:
+                self.hidden = Hidden([self.real.path, js_of(self.real.path)])
+                self.log("button layer on: copy " + str(self.copy_path) + " (by hand: " + self.hidden.note() + ")")
+            return self.copy_path
+        except OSError as exc:
+            self.log(f"button layer not started: {exc}")
+            self.stop()
+            return None
+
+    def set_mapping(self, mapping: dict) -> None:
+        self.layer.set_mapping(mapping)
+
+    def run(self) -> None:
+        import select
+        while not self._stop and self.copy is not None:
+            try:
+                r, _, _ = select.select([self.real.fd, self.copy.fd], [], [], 0.5)
+            except (OSError, ValueError):
+                return
+            if self.copy.fd in r:
+                self.copy.from_game()
+            if self.real.fd not in r:
                 continue
             try:
-                buf = os.read(real.fd, P.EVENT.size * 64)
+                buf = os.read(self.real.fd, P.EVENT.size * 64)
             except (BlockingIOError, InterruptedError):
                 continue
+            except OSError:
+                return
             out = []
             for i in range(0, len(buf) - P.EVENT.size + 1, P.EVENT.size):
                 _s, _u, typ, code, value = P.EVENT.unpack_from(buf, i)
                 if typ == EV_SYN:
-                    copy.send(out)
+                    self.copy.send(out)
                     out = []
-                else:
-                    out += layer.feed(typ, code, value)
-            copy.send(out)
-    finally:
+                elif typ != EV_FF:
+                    out += self.layer.feed(typ, code, value)
+            self.copy.send(out)
+
+    def stop(self) -> None:
+        """Always: the real nodes back, the copy's buttons up, the copy gone, the pad given back."""
+        self._stop = True
         try:
-            if hidden is not None:
-                hidden.restore()
-                log("restored " + real.path)
+            if self.hidden is not None:
+                self.hidden.restore()
+                self.hidden = None
+                self.log("button layer off: pad nodes back")
         finally:
-            if copy is not None:
+            if self.copy is not None:
                 try:
-                    copy.send(layer.release_all())
+                    self.copy.send(self.layer.release_all())
+                except OSError:
+                    pass
                 finally:
-                    copy.close()
-            real.close()
+                    self.copy.close()
+                    self.copy = None
+            if self.real is not None:
+                self.real.close()
+                self.real = None
+
+
+def run(mapping: dict, stop=lambda: False, hide: bool = False, log=lambda line: None) -> None:
+    """The probe's way (tools/dev/remap_probe.py): start, pass events until `stop()`, always let everything go."""
+    import threading
+    r = Runner(mapping, hide, log)
+    if r.start() is None:
+        return
+    t = threading.Thread(target=r.run, daemon=True)
+    t.start()
+    try:
+        while not stop() and t.is_alive():
+            t.join(0.2)
+    finally:
+        r.stop()
+        t.join(2)

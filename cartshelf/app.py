@@ -2130,6 +2130,11 @@ class App:
         on the handheld (owner 2026-12-03, picked 1b: it ran beside the eject)."""
         from .ingame import extras as ingame_extras    # what the in-game menu changed (This game, a fresher RA list): CartShelf
         ingame_extras.apply_changes(self)              # applies it itself, in both "While playing" modes (one writer)
+        try:
+            from .ingame import controls as ingame_controls    # the Controls tab's change (button layer), saved once
+            ingame_controls.apply_changes(self.cfg.data_dir)
+        except Exception as exc:       # noqa: BLE001
+            log.warning("in-game controls not saved: %s", exc)
         if ok:       # time played: until CartShelf had the screen back (state.MIN_PLAY_S / MAX_PLAY_S)
             before = self.state.play_secs(game.key)
             self.state.played(game.key, self.last_game[1] - self.last_game[0] if secs is None else secs)

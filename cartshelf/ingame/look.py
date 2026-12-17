@@ -130,7 +130,8 @@ def hints(pairs) -> pygame.Surface:
 
 
 HINTS = {geom.TAB_MENU: (("A", "Select"), ("B", "Resume"), ("< >", "Change")),
-         geom.TAB_ACH: (("B", "Resume"), ("R1", "Menu"))}
+         geom.TAB_ACH: (("B", "Resume"), ("R1", "Menu")),
+         geom.TAB_CTL: (("A", "Change"), ("B", "Resume"))}
 
 
 # -- achievements ----------------------------------------------------------------------------------------------------------------
@@ -241,3 +242,127 @@ def card(item: dict, source: str) -> pygame.Surface:
 def note(words: str) -> pygame.Surface:
     from ..art import text
     return text(14, words, _ml().GREY)
+
+
+# -- Controls (the button mapper, owner's pick A5 2026-12-17) ----------------------------------------------------------------------
+CHIP_SIZE = 14
+CHIP_STATES = ("n", "s", "r", "rs", "q")      # normal, chosen (cream ring), changed (orange ring), both, waiting for a press
+
+
+def ctl_device() -> tuple:
+    """The RG SP's base (menu_held.outline from the hinge down) with each chip's leader line, as one piece: (surface, its top
+    left, the chips' anchors {button: (x, y, "l" | "r")}: y = the chip's middle, x = its left ("l") or right ("r") edge)."""
+    from .. import menu_held as mh
+    from . import screen
+    k = geom.CTL_K
+    o = mh.outline(k)
+    cut = round(102 * k)
+    dev = o.subsurface((0, cut, o.get_width(), o.get_height() - cut))
+    ox, oy = geom.CTL_DEV
+    top = oy - 10
+    s = pygame.Surface((screen.PANEL_W, geom.CTL_HELP_Y - 4 - top), pygame.SRCALPHA)
+    s.blit(dev, (ox, oy - top))
+    chip_h = CHIP_SIZE + 10 + 8
+
+    def target(name):
+        x, y = mh.PLACES["DPAD" if name == "D-pad" else name]
+        return ox + round(x * k), oy + round(y * k) - cut
+
+    anchors = {}
+    for i, n in enumerate(geom.CTL_LEFT):
+        anchors[n] = (ox - 6, oy + 2 + i * geom.CTL_LEFT_PITCH + chip_h // 2, "r")
+    for i, n in enumerate(geom.CTL_RIGHT):
+        anchors[n] = (ox + dev.get_width() + 6, oy - 6 + i * geom.CTL_PITCH + chip_h // 2, "l")
+    foot = oy + dev.get_height() + 4 + chip_h // 2
+    for n in geom.CTL_FOOT:
+        tx, _ = target(n)
+        anchors[n] = (tx - 14, foot, "r") if n == "SELECT" else (tx + 14, foot, "l")
+    for n, (x, y, side) in anchors.items():
+        tx, ty = target(n)
+        pygame.draw.line(s, mh.LINE, (x, y - top), (tx, ty - top), 1)
+        pygame.draw.circle(s, mh.EDGE, (tx, ty - top), 2)
+    s.blit(dev, (ox, oy - top))                  # (over the lines' ends)
+    for n in anchors:
+        tx, ty = target(n)
+        pygame.draw.circle(s, mh.EDGE, (tx, ty - top), 2)
+    return s, (0, top), anchors
+
+
+def ctl_chip(label: str, state: str = "n") -> pygame.Surface:
+    """One button's chip on its dark plate: the button it acts as; a ring when changed (orange) or chosen (cream)."""
+    from .. import menu_held as mh
+    from ..art import text
+    ml = _ml()
+    words = text(CHIP_SIZE, "?" if state == "q" else label, mh.CHIP_INK)
+    h = CHIP_SIZE + 10
+    chip = pygame.Surface((max(h, words.get_width() + 16), h), pygame.SRCALPHA)
+    pygame.draw.rect(chip, mh.CHIP, chip.get_rect(), border_radius=h // 2)
+    chip.blit(words, ((chip.get_width() - words.get_width()) // 2, (h - words.get_height()) // 2))
+    s = pygame.Surface((chip.get_width() + 8, h + 8), pygame.SRCALPHA)
+    r = s.get_rect()
+    pygame.draw.rect(s, mh.PLATE, r, border_radius=r.height // 2)
+    if state in ("s", "rs", "q"):
+        pygame.draw.rect(s, ml.CREAM, r, 2, border_radius=r.height // 2)
+    if state in ("r", "rs"):                      # orange outside, the cream ring (chosen) just inside it
+        pygame.draw.rect(s, geom.CTL_RING, r, 3, border_radius=r.height // 2)
+    s.blit(chip, (4, 4))
+    return s
+
+
+def ctl_row(label: str, words: str, i: int, chosen: bool, kind: str = "choice") -> pygame.Surface:
+    from ..menus import Item
+    from . import screen
+    ml = _ml()
+    if kind == "choice":
+        item = Item(label, "choice", options=[(0, words)], value=0)
+    else:
+        item = Item(label, "action", right=words)
+    return ml._row(item, i, chosen, screen.PANEL_W - 48)
+
+
+SCOPE_WORDS = {"game": "This game", "system": "Every game on this system"}
+
+
+def ctl_help_words(key: str) -> str:
+    from . import menu
+    if key.startswith("press_"):
+        return f"Press the button that {key[6:]} should act as. The same button again: back to normal."
+    if key.startswith("none_"):
+        return f"Nothing does {key[5:]} in this game now. {menu.CTL_HELP['pick']}"
+    return menu.CTL_HELP.get(key, "")
+
+
+def ctl_help(key: str) -> pygame.Surface:
+    from ..art import font, text
+    from . import screen
+    ml = _ml()
+    lines = ml.wrap(ctl_help_words(key), font(15), screen.PANEL_W - 70)
+    s = pygame.Surface((screen.PANEL_W - 48, 18 * len(lines) + 4), pygame.SRCALPHA)
+    for j, ln in enumerate(lines):
+        s.blit(text(15, ln, ml.GREY), (0, j * 18))
+    return s
+
+
+def ctl_help_keys() -> list:
+    from . import menu
+    names = ("A", "B", "X", "Y", "L1", "R1", "L2", "R2", "SELECT", "START")
+    return list(menu.CTL_HELP) + [f"press_{n}" for n in names] + [f"none_{n}" for n in names]
+
+
+def ctl_page(c, view: dict) -> None:
+    """The whole tab drawn on `c` (draw.compose: the cold start and the tests' reference for kit.compose)."""
+    v = view.get("ctl") or {}
+    if v.get("own"):
+        c.blit(paragraph(ctl_help_words("own")), (geom.PARA_XY[0], geom.PARA_XY[1] + 20))
+        return
+    sel = v.get("sel")
+    c.blit(ctl_row("Applies to", SCOPE_WORDS.get(v.get("scope", "game"), ""), 0, sel == "scope"), (24, geom.CTL_SCOPE_Y))
+    dev, at, anchors = ctl_device()
+    c.blit(dev, at)
+    for n, (x, y, side) in anchors.items():
+        from . import controls
+        label, state = controls.chip_state(v, n)
+        p = ctl_chip(label, state)
+        c.blit(p, (x if side == "l" else x - p.get_width(), y - p.get_height() // 2))
+    c.blit(ctl_help(v.get("help") or "pick"), (44, geom.CTL_HELP_Y))
+    c.blit(ctl_row("Reset to default", "All buttons", 2, sel == "reset", kind="action"), (24, geom.CTL_RESET_Y))

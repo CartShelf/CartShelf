@@ -650,8 +650,9 @@ class Watcher:
                  py: str = sys.executable, screen_info=None, saves: str | None = None, suspend_lock: str = SUSPEND_LOCK,
                  locks: str = LOCKS, slept=slept_so_far, stats_paths=SUSPEND_STATS, layer_open=None,
                  layer_fails: str = LAYER_FAILS, bar_layer_open=None, bar_kw=None, bar_mark: str | None = None,
-                 swaps: str = SWAPS, self_status: str = SELF_STATUS, clear_refs: str = CLEAR_REFS):
-        self.data = data_dir                   # (a str from main: pathlib isn't imported while waiting)
+                 swaps: str = SWAPS, self_status: str = SELF_STATUS, clear_refs: str = CLEAR_REFS, layer=None):
+        self.data = data_dir
+        self.layer = layer                     # the button layer (remap.Runner) when this game has a mapping, else None                   # (a str from main: pathlib isn't imported while waiting)
         self.swaps, self.self_status, self.clear_refs = swaps, self_status, clear_refs
         self.lean = False                      # this opening got through the memory gate under FLOOR_MB (Pause game: >= PAUSED_FLOOR_MB;
                                                # Keep running: with zram counted): its layer picture's still part isn't kept after
@@ -930,6 +931,9 @@ class Watcher:
                                         states=states, notice=self.save_notice.pop(rom, None) if kind == "retroarch" else None))
         ach = info.get("ach") if isinstance(info.get("ach"), dict) else None
         m.ach = list((ach or {}).get("items") or [])
+        ctl = info.get("controls")
+        if isinstance(ctl, dict):
+            m.ctl = {**ctl, "map": dict(ctl.get("map") or {})}
         state = AchState(self, ach)
         if state.ach is not None and "theme_panel" in pieces:
             state.ach["themed"] = True          # its pieces see-through too (the themed look), in their own kit (ach_hash)
@@ -940,6 +944,8 @@ class Watcher:
         run = self.run_now                     # (gates read it: the memory floor it chose and the freeze always agree)
         hold = procs.Hold(tree, self.kill)
         self.menu_open = True
+        if self.layer is not None:
+            self.layer.set_mapping({})         # the menu reads the real buttons (the copy, unchanged while it is open)
         try:
             if run:
                 self.pad.take()                # the controls are the menu's before anything shows: no press reaches the game
@@ -983,6 +989,7 @@ class Watcher:
             self.menu_open = False
             if self.pad.grabbed:               # (a failure before the drawing took it: given back before the game runs again)
                 self.pad.release()
+            self.layer_after(m)
             hold.thaw()
         state.stop()
         self.leave_changes(m, info, state)
@@ -1012,7 +1019,7 @@ class Watcher:
                 def paint(frame=None):
                     if frame is None:
                         frame = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta,
-                                            ach=state.ach, apieces=state.pieces)
+                                            ach=state.ach, apieces=state.pieces, ctl=self.ctl_pieces(m))
                     if not painted:                    # the first frame: the whole page
                         scr.write(off, frame)
                         painted.append(True)
@@ -1029,7 +1036,7 @@ class Watcher:
                             at = y * stride + cx * 4
                             scr.write(off + at, frame[at:at + cw * 4])
                 first = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
-                                    apieces=state.pieces)
+                                    apieces=state.pieces, ctl=self.ctl_pieces(m))
                 if kit.themed(pieces, scr.info) and info.get("animate", True) is not False:
                     # R1 (owner's pick): an edge sweeps right over the still menu; CartShelf's one Animations setting Off: none
                     t4 = time.time()
@@ -1124,7 +1131,7 @@ class Watcher:
                 ta = time.time()
                 base = st["base"]
                 first = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
-                                    apieces=state.pieces)
+                                    apieces=state.pieces, ctl=self.ctl_pieces(m))
                 tb = time.time()
                 alpha = [kit.status_alpha(st, first, geo, pieces, m.status)]
                 tc = time.time()
@@ -1160,7 +1167,7 @@ class Watcher:
                 """Only the panel changes while the menu is open (opaque: alpha 255), and the clock's corner on the minute."""
                 if frame is None:
                     frame = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
-                                        apieces=state.pieces)
+                                        apieces=state.pieces, ctl=self.ctl_pieces(m))
                 rows = bytearray(b"".join(bytes(frame[y * stride:y * stride + x0 * 4]) for y in range(lay.h)))
                 rows[3::4] = b"\xff" * (x0 * lay.h)
                 w = x0 * 4
@@ -1357,6 +1364,8 @@ class Watcher:
                         elif isinstance(act, tuple):
                             if act[0] == "set":         # a slider; ("slot", ...): only drawn again below
                                 self._set(act[1], act[2])
+                            elif act[0] == "ctl":       # the Controls tab changed: kept for CartShelf (it saves it later)
+                                self.ctl_changed(act[1])
                         elif act is not None:                   # (Sleep too: the menu closes first, see sleep())
                             return act
                         redraw()
@@ -1381,6 +1390,51 @@ class Watcher:
             if n == 0 and first is not None:
                 first()
             n += 1
+
+    def ctl_pieces(self, m):
+        """The Controls tab's pieces (ctl.kit), read only once the tab shows, then kept for the rest of this opening."""
+        if getattr(m, "tab", None) != geom.TAB_CTL:
+            return None
+        got = getattr(m, "_ctl_kit", None)
+        if got is None:
+            got = kit.load_kit(kit.file(self.data, kit.CTL_KIT))
+            m._ctl_kit = got
+        return got
+
+    def ctl_changed(self, ctl: dict) -> None:
+        """The Controls tab's latest mapping -> controls-changes.json (CartShelf saves it when it is back: the watcher never writes
+        CartShelf's own files). The layer takes it when the menu closes (layer_after)."""
+        from . import controls
+        try:
+            controls.write_changes(str(kit.folder(self.data)), ctl)
+        except OSError as exc:
+            log.warning("controls: not kept: %s", exc)
+
+    def layer_after(self, m) -> None:
+        """The menu closes: the tab's mapping goes to the layer. A first mapping during the game starts the layer now (the game
+        finds the copy as a plugged-in pad: RetroArch and SDL games do; a game that only looks at its start takes it next time)."""
+        ctl = getattr(m, "ctl", None) or {}
+        if ctl.get("own"):
+            return
+        mapping = dict(ctl.get("map") or {})
+        if self.layer is not None:
+            self.layer.set_mapping(mapping)
+            return
+        if not mapping:
+            return
+        if self.pad.grabbed:
+            self.pad.release()                 # (the layer grabs the real pad itself)
+        runner = start_layer(self.data, {"controls": ctl}, ready=False)
+        if runner is None:
+            return
+        old, self.layer = self.pad, runner
+        try:
+            self.pad = pad_mod.Pad(runner.copy_path)
+            old.close()
+        except OSError as exc:                 # the watcher keeps its own pad: the layer can't be read, so it goes again
+            log.warning("controls: the copy can't be read (%s): layer off", exc)
+            runner.stop()
+            self.layer = None
 
     def leave_changes(self, m, info, state) -> None:
         """A fresher RA list -> ach-fresh.json: CartShelf saves it when it is back (the watcher never writes CartShelf's own files)."""
@@ -1607,6 +1661,31 @@ def parent_death_signal() -> bool:
         return False
 
 
+LAYER_READY = "layer-ready"      # CartShelf waits a moment for it before the game starts (the game then finds only the copy)
+
+
+def start_layer(data, info=None, ready: bool = True):
+    """The button layer (remap.Runner) for this game, or None: the game has no mapping, keeps its own controls (Melee), or the
+    copy can't be made (the game then gets the real pad, as before)."""
+    _lazy()
+    ctl = (info if info is not None else kit.game_info(data)).get("controls") or {}
+    if not isinstance(ctl, dict) or ctl.get("own") or not ctl.get("map"):
+        return None
+    from . import remap
+    runner = remap.Runner(dict(ctl["map"]), log=note)
+    if runner.start() is None:
+        return None
+    import threading
+    threading.Thread(target=runner.run, name="button-layer", daemon=True).start()
+    if ready:
+        try:
+            with open(os.path.join(str(kit.folder(data)), LAYER_READY), "w") as f:
+                f.write(str(os.getpid()))
+        except OSError:
+            pass
+    return runner
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)      # (no argparse: nothing extra imported while the game plays)
     opts = dict(zip(argv[::2], argv[1::2]))
@@ -1630,17 +1709,33 @@ def main(argv=None) -> int:
         if hasattr(_signal, name):
             _signal.signal(getattr(_signal, name), on_stop)
     parent_death_signal()
+    runner = None
     try:
-        pad = pad_mod.Pad(a.device)
+        runner = start_layer(data)
+    except Exception as exc:          # noqa: BLE001 - the game gets the real pad, as before
+        note(f"button layer not started: {exc}")
+    try:
+        pad = pad_mod.Pad(runner.copy_path if runner is not None else a.device)
     except OSError as exc:
         note(f"no pad ({exc}): the watcher ends")
+        if runner is not None:
+            runner.stop()
         return 0
     note(f"watcher started (pid {os.getpid()}, pad {pad.path})")
     load_at_start()
+    w = None
     try:
-        Watcher(data, pad=pad, bar_mark=LEVEL_BAR_MARK).run()
+        w = Watcher(data, pad=pad, bar_mark=LEVEL_BAR_MARK, layer=runner)
+        w.run()
     finally:
-        pad.close()
+        (w.pad if w is not None else pad).close()
+        layer = w.layer if w is not None else runner
+        if layer is not None:
+            layer.stop()                 # the real pad's nodes back before anything else runs
+        try:
+            os.unlink(os.path.join(str(kit.folder(data)), LAYER_READY))
+        except OSError:
+            pass
         note("watcher ended")
     return 0
 

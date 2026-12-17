@@ -121,11 +121,40 @@ def words_of(row: Row) -> str:
     return next((w for v, w in row.options if v == row.value), row.options[0][1]) if row.options else ""
 
 
+# -- the Controls tab (the button mapper, owner's pick A5 2026-12-17) -----------------------------------------------------------
+CTL_HELP = {
+    "scope": "Left / Right: this game only, or every game on this system.",
+    "pick": "Press A, then the button it should act as.",
+    "reset": "Every button back to what it was. Press A.",
+    "dpad": "The D-pad stays as it is. Any other button can act as a D-pad way.",
+    "own": "This game has its own Controls page in its menu, so its buttons are changed there.",
+}
+# the cursor's walk over the drawing: Up / Down within a column, Left / Right across (mock-up A5)
+_LEFT_COL = ("L1", "L2", "SELECT")
+_RIGHT_COL = ("R1", "R2", "X", "Y", "A", "B", "START")
+_ACROSS = {"L1": "R1", "L2": "R2", "SELECT": "START", "R1": "L1", "R2": "L2", "X": "L2", "Y": "L2", "A": "SELECT",
+           "B": "SELECT", "START": "SELECT"}
+CODE_NAMES = {pad.A: "A", pad.B: "B", pad.X: "X", pad.Y: "Y", pad.L1: "L1", pad.R1: "R1", pad.SELECT: "SELECT", pad.L2: "L2", pad.R2: "R2",
+              pad.START: "START", pad.UP: "UP", pad.DOWN: "DOWN", pad.LEFT: "LEFT", pad.RIGHT: "RIGHT"}
+
+
+def missing(mapping: dict) -> list:
+    """The buttons nothing acts as now (owner 2026-12-17: several may share one; the tab says when one is left out)."""
+    from .controls import clean
+    m = clean(mapping)
+    keys = ("A", "B", "X", "Y", "L1", "R1", "L2", "R2", "SELECT", "START")
+    have = {m.get(b, b) for b in keys}
+    return [b for b in keys if b not in have]
+
+
 class Menu(_Plain):
-    _FIELDS = ("rows", "sel", "armed", "changed", "tab", "ach", "asel")
+    _FIELDS = ("rows", "sel", "armed", "changed", "tab", "ach", "asel", "ctl", "csel", "capture")
 
     def __init__(self, rows: list, sel: int = 0, armed: bool = False, changed: list | None = None, tab: int = geom.TAB_MENU,
-                 ach: list | None = None, asel: int = 0):
+                 ach: list | None = None, asel: int = 0, ctl: dict | None = None, csel: str = "A", capture: bool = False):
+        self.ctl = ctl if ctl is not None else {"own": False, "map": {}, "scope": "game"}
+        self.csel = csel                # the Controls tab's cursor: "scope", a button's name, "reset"
+        self.capture = capture          # A pressed on a button: the next button pressed is what it acts as
         self.rows, self.sel = rows, sel
         self.armed = armed              # Quit game asked once
         self.changed = [] if changed is None else changed
@@ -153,6 +182,8 @@ class Menu(_Plain):
     def key(self, code: int):
         """One key down. Returns what to do: None, ("set", key, value), ("slot", key, value), ("tab", n), or "resume" / "save" /
         "load" / "sleep" / "quit"."""
+        if self.tab == geom.TAB_CTL and self.capture:
+            return self._ctl_capture(code)
         if code in (pad.L1, pad.R1):
             self._disarm()
             self.tab = (self.tab + (1 if code == pad.R1 else -1)) % len(geom.TABS)
@@ -161,6 +192,8 @@ class Menu(_Plain):
             return "resume"
         if self.tab == geom.TAB_ACH:
             return self._ach_key(code)
+        if self.tab == geom.TAB_CTL:
+            return self._ctl_key(code)
         if code in (pad.UP, pad.DOWN):
             self._disarm()
             self._move(-1 if code == pad.UP else 1)
@@ -196,6 +229,70 @@ class Menu(_Plain):
             return r.key
         return None
 
+    def _ctl_key(self, code: int):
+        """The Controls tab: returns ("ctl", the tab's data) after a change, else None."""
+        if self.ctl.get("own"):
+            return None
+        c = self.csel
+        if code in (pad.UP, pad.DOWN):
+            down = code == pad.DOWN
+            if c == "scope":
+                self.csel = "L1" if down else "reset"
+            elif c == "reset":
+                self.csel = "scope" if down else "START"
+            else:
+                col = _LEFT_COL if c in _LEFT_COL else _RIGHT_COL
+                i = col.index(c) + (1 if down else -1)
+                self.csel = col[i] if 0 <= i < len(col) else ("reset" if down else "scope")
+            return None
+        if code in (pad.LEFT, pad.RIGHT):
+            if c == "scope":
+                new = "system" if self.ctl.get("scope", "game") == "game" else "game"
+                if not self.ctl.get("system"):
+                    return None
+                self.ctl["scope"] = new
+                return ("ctl", self.ctl)
+            if c in _ACROSS:
+                self.csel = _ACROSS[c]
+            return None
+        if code == pad.A:
+            if c == "reset":
+                if not self.ctl.get("map"):
+                    return None
+                self.ctl["map"] = {}
+                return ("ctl", self.ctl)
+            if c == "scope":
+                return None
+            self.capture = True
+            return ("capture", c)
+        return None
+
+    def _ctl_capture(self, code: int):
+        """A button pressed after A: the chosen button now acts as it (itself = back to normal). Anything else: nothing yet."""
+        name = CODE_NAMES.get(code)
+        if name is None:
+            return None
+        self.capture = False
+        m = dict(self.ctl.get("map") or {})
+        if name == self.csel:
+            m.pop(self.csel, None)
+        else:
+            m[self.csel] = name
+        self.ctl["map"] = m
+        return ("ctl", self.ctl)
+
+    def ctl_help(self) -> str:
+        """The Controls tab's line under the drawing (a key of CTL_HELP, or "press_<button>" / "none_<button>")."""
+        if self.ctl.get("own"):
+            return "own"
+        c = self.csel
+        if self.capture:
+            return f"press_{c}"
+        if c in ("scope", "reset"):
+            return c
+        gone = missing(self.ctl.get("map") or {})
+        return f"none_{gone[0]}" if gone else "pick"
+
     def _ach_key(self, code: int):
         n = len(self.ach)
         if not n:
@@ -213,6 +310,9 @@ class Menu(_Plain):
     def view(self) -> dict:
         """What the drawing needs, as plain data (sent to draw.py)."""
         return {"sel": self.sel, "armed": self.armed, "tab": self.tab, "asel": self.asel,
+                "ctl": {"own": bool(self.ctl.get("own")), "map": dict(self.ctl.get("map") or {}),
+                        "scope": self.ctl.get("scope", "game"), "sel": self.csel, "capture": self.capture,
+                        "help": self.ctl_help()},
                 "rows": [{"key": r.key, "label": r.label, "kind": r.kind, "value": r.value, "right": r.right, "help": r.help,
                           **({"help_key": r.help_key} if r.help_key else {}),
                           "off": r.off, "words": (f"< {words_of(r)} >" if i == self.sel and r.kind == "choice" else words_of(r))}
