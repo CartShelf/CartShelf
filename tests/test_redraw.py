@@ -304,25 +304,26 @@ class LiveTests(Base):
             self.live("search caret", lambda: setattr(self.app, "search", SimpleNamespace()))
         self.app.search = None
 
-    def test_the_keyboard_is_drawn_when_its_caret_blinks_only(self):
-        """The on-screen keyboard (Wi-Fi password, names): drawn at the caret's 2 Hz blink and at a press, not every frame
-        (redraw.caret_on; SP 5 measured a full core before)."""
+    def test_the_keyboard_rests_with_a_steady_caret(self):
+        """The on-screen keyboard (Wi-Fi password, names) rests like any page: a steady caret, drawn again only at a press
+        (SP 5 2026-12-18: a blinking caret kept it at 52-58 % of a core)."""
         from cartshelf import keyboard
         self.app.entry = keyboard.TextEntry("Name", "", lambda v: None, False)
-        clock = [1000.0]
         try:
-            with mock.patch.object(redraw.time, "monotonic", lambda: clock[0]):
-                self.rest()
-                drawn, pushed, whys = self.counted(20)
-                self.assertEqual((drawn, pushed), (0, 0), whys)
-                clock[0] += 0.5                     # the caret blinks: one frame, no settle frames, no probe after it
-                self.assertEqual(self.step(), "state:caret")
-                whys = [self.step() for _ in range(6)]
-                self.assertEqual(set(whys), {"skip"}, whys)
-                clock[0] += 0.5
-                self.assertEqual(self.step(), "state:caret")
+            self.rest()
+            drawn, pushed, whys = self.counted(30)
+            self.assertEqual((drawn, pushed), (0, 0), whys)
         finally:
             self.app.entry = None
+
+    def test_no_probe_before_the_screen_was_kept(self):
+        """A probe compares with the kept picture (rest() keeps it at the first frame not drawn): none before, or every
+        probe after a drawn frame would count as a change and draw at full rate."""
+        self.rest()
+        r = redraw.Redraw()
+        r.forced, r.ref, r.shown, r.next_probe = None, redraw.values(self.app), None, 0.0
+        r.last = (time.monotonic(), time.time())
+        self.assertIsNone(r.plan(self.app, (), False))
 
     def test_the_pad_search_rests_and_typing_is_drawn(self):
         """The L1 search (search.draw) has a still caret: it rests like any page, and a typed letter is drawn

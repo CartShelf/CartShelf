@@ -164,11 +164,8 @@ def caret_on(app):
     keyboard is drawn when it blinks or a button is pressed, not every frame (2026-12-18: SP 5 measured 112 % CPU on it)."""
     if getattr(app, "entry", None) is None:
         return None
-    r = getattr(app, "redraw", None)
-    now = getattr(r, "frame_now", None)
-    # one clock reading per frame (Redraw.plan's), so the plan, the drawing and the ref after it all see the same phase
-    # (SP 5 2026-12-18: a phase read twice let a probe see the blink first and draw at full rate for a second)
-    return int((time.monotonic() if now is None else now) * 2) % 2
+    return 0     # a steady caret, like search's (SP 5 2026-12-18: every blink redrew the whole keyboard, ~100 ms at rest clocks;
+    #              blinking kept the name keyboard at 52-58 % of a core, steady at 35 %)
 
 
 def _extras(app, names, values) -> None:
@@ -321,8 +318,8 @@ class Redraw:
                 return "state:" + _changed(self.ref, snapshot(app))
         if self.next_probe is None:
             self.next_probe = now + self.probe_wait
-        if now >= self.next_probe:
-            return "probe"
+        if now >= self.next_probe and self.shown is not None:     # (a probe needs the screen's kept picture: rest() keeps it at the
+            return "probe"                                        # first frame not drawn; SP 5 2026-12-18 "rows ?" finds)
         return None
 
     def rest(self, app) -> None:
