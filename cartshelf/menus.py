@@ -1590,7 +1590,7 @@ def theme_items(app, menu) -> dict:
         submenu(COLOURS, lambda: colour_systems(app), "Colours of each system's carts and of its console's bottom bar."),
         Item("Shelf name", "choice", options=[("fade", "Fades away"), ("top", "Always, top left")], get=lambda: app.cfg.shelf_name,
              set=_pref(app.cfg, "shelf_name"), help="Fades away: the system's name shows above the bar for a moment, like slot."),
-        submenu("Reset to Classic", lambda: ask_first(app, "Back to the Classic theme?", ["Your own mix of wall, desk, shelf and bar colours goes.", "Cart and console colours stay."],
+        submenu("Reset to Classic", lambda: ask_first(app, "Back to the Classic theme?", ["Your own look comes back when you pick Custom.", "Cart and console colours stay."],
                                                       "Reset to Classic", reset_classic),
                 "Back to the original wood shelf and system colours (cart and console colours stay)."),
     ]
