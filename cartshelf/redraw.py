@@ -221,12 +221,14 @@ def live(app, now: float):
     m = getattr(app, "lamp", None)
     if m is not None and (lamp.moving(app) or getattr(m, "still", None) is None or getattr(m, "woke", None) is not None):
         return "lamp"
-    for attr, why in (("_held", "after a game"), ("loading", "loading"), ("search", "search caret"),
+    for attr, why in (("_held", "after a game"), ("loading", "loading"),
                       ("desk_editor", "desk editor"), ("wifi_page", "wi-fi page"), ("kiosk_screen", "kiosk"),
                       ("combo_entry", "kiosk"), ("exit_key", "exit"), ("fresh_wait", "android"),
                       ("android_watch", "android"), ("playing", "playing")):
         if getattr(app, attr, None):
             return why
+    if getattr(app, "search", None) and _touch_search(app):
+        return "search caret"    # (Android's finger search draws its own caret; the pad's search.draw shows a still "_")
     ps = getattr(app, "port_store", None)
     if ps is not None and ps.busy:
         return "port store"
@@ -239,6 +241,14 @@ def live(app, now: float):
             and not getattr(app, "at_rest", False)):
         return "compact bob"
     return None
+
+
+def _touch_search(app) -> bool:
+    """ui.Renderer.draw's own test for Android's finger search (touch_search.draw). The pad's search (search.draw) has no
+    blinking caret: its picture changes only with app.search's values, which the read sees (2026-12-18: SP 5 measured the
+    L1 search page at 59 % of a core when it was drawn every frame)."""
+    inp = getattr(app, "input", None)
+    return bool(getattr(inp, "remote", False)) and getattr(inp, "last_device", None) == "touch"
 
 
 class Redraw:

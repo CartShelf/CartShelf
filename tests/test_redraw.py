@@ -286,9 +286,42 @@ class LiveTests(Base):
         self.app._held = None
 
     def test_the_search_caret(self):
-        with mock.patch.object(type(self.app), "_render_live", lambda app: None):
+        """Android's finger search draws a blinking caret: every frame."""
+        with mock.patch.object(type(self.app), "_render_live", lambda app: None), \
+                mock.patch.object(redraw, "_touch_search", lambda app: True):
             self.live("search caret", lambda: setattr(self.app, "search", SimpleNamespace()))
         self.app.search = None
+
+    def test_the_keyboard_is_drawn_when_its_caret_blinks_only(self):
+        """The on-screen keyboard (Wi-Fi password, names): drawn at the caret's 2 Hz blink and at a press, not every frame
+        (redraw.caret_on; SP 5 measured a full core before)."""
+        from cartshelf import keyboard
+        self.app.entry = keyboard.TextEntry("Name", "", lambda v: None, False)
+        clock = [1000.0]
+        try:
+            with mock.patch.object(redraw.time, "monotonic", lambda: clock[0]):
+                self.rest()
+                drawn, pushed, whys = self.counted(20)
+                self.assertEqual((drawn, pushed), (0, 0), whys)
+                clock[0] += 0.5                     # the caret blinks
+                self.assertTrue(self.step().startswith("state:"))
+        finally:
+            self.app.entry = None
+
+    def test_the_pad_search_rests_and_typing_is_drawn(self):
+        """The L1 search (search.draw) has a still caret: it rests like any page, and a typed letter is drawn
+        (2026-12-18: SP 5 measured it at 59 % of a core when every frame was drawn)."""
+        self.app.open_search()
+        try:
+            self.rest()
+            drawn, pushed, whys = self.counted(20)
+            self.assertEqual((drawn, pushed), (0, 0), whys)
+            self.app.search.type_text("m")
+            self.assertTrue(self.step().startswith("state:"))
+            self.rest()
+            self.assertEqual(self.counted(10)[:2], (0, 0))
+        finally:
+            self.app.search = None
 
     def test_the_loading_screen(self):
         with mock.patch.object(type(self.app), "_render_live", lambda app: None):
