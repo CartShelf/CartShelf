@@ -43,6 +43,14 @@
     },
     {
       "icon": "",
+      "head": "Rewind on",
+      "line": "Hold MENU and press Left in a game to go back a few seconds, with nothing to switch on first.",
+      "where": "MENU + Left in a game",
+      "rank": 1,
+      "importance": 45
+    },
+    {
+      "icon": "",
       "head": "Hold MENU fixed",
       "line": "The controls panel and the night light shortcut work again.",
       "where": "Hold MENU",
@@ -112,6 +120,14 @@
       "where": "START > Look > Theme",
       "rank": 3,
       "importance": 26
+    },
+    {
+      "icon": "",
+      "head": "RetroArch settings",
+      "line": "RetroArch's own settings, with no game and no EmulationStation needed.",
+      "where": "START > System > RetroArch menu",
+      "rank": 3,
+      "importance": 27
     }
   ],
   "0.9.12": [
