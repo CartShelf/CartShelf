@@ -969,8 +969,8 @@ class Renderer:
     def _overlays(self, c, app) -> None:
         frame_times.cut("page")                    # (frame_times: what this frame drew since the last cut)
         info = getattr(getattr(app, "remote", None), "latest", None) or {}
-        top = (info.get("busy") or info.get("ssh")) and not self._status_low(app)          # (the card is top right too since 2026-12-18:
-        self._status_drop = P(34) if top else 0                                            #  under the amber pill or the >_ chip)
+        top = not self._status_low(app)            # what the level card (top right since 2026-12-18) shares the corner with
+        self._status_top = ("busy" if info.get("busy") else "ssh" if info.get("ssh") else "") if top else ""
         if app.job:
             self._job(c, app.job.progress)
         if app.menu and not self._typing(app) and not app.wizard:   # button setup first: a first start opens both (welcome
@@ -989,9 +989,9 @@ class Renderer:
             self._toast(c, app)
         shown = [lv for lv in (app.levels.latest if getattr(app, "levels", None) else None,
                                getattr(app, "level_popup", None)) if lv]
+        self._remote_status(c, app)                # (first: the level card goes beside the >_ chip, over the amber pill)
         if shown:
             self._level_popup(c, max(shown, key=lambda lv: lv[2]))   # the newest change
-        self._remote_status(c, app)
         frame_times.cut("overlays")
 
     def _level_popup(self, c, latest) -> None:
@@ -1004,15 +1004,27 @@ class Renderer:
             return
         kind, target = latest[0], max(0, min(100, latest[1]))
         card = self._level_card(kind, self._level_value(kind, target, time.monotonic()))
+        # top right (owner, 2026-12-18: centred, it covered the page title on the 640-wide RG35XX SP; the in-game bar is top right
+        # too). Never lower than the header: moved down it covered the START tiles (SP 5, 2026-12-18). With the >_ chip: a little
+        # smaller, beside it. With the amber "don't power off" pill (too wide to share the corner): over it while the card shows.
+        right = self.w - P(14)
+        if self._status_top == "ssh":
+            card = pygame.transform.smoothscale(card, (card.get_width() * 9 // 10, card.get_height() * 9 // 10))
+            right = self.w - P(16) - self._status_chip().get_width() - P(8)
+        at = (right - card.get_width(), P(14))
+        if self._status_top == "busy":            # (the card's own ground lets a little through: the pill must not show under it)
+            under = pygame.Surface(card.get_size(), pygame.SRCALPHA)
+            pygame.draw.rect(under, (18, 19, 26), under.get_rect(), border_radius=P(14))
+            under.set_alpha(int(255 * a))
+            c.blit(under, at)
         card.set_alpha(int(255 * a))
-        c.blit(card, (self.w - card.get_width() - P(14), P(14) + self._status_drop))     # top right (owner, 2026-12-18: centred, it
-        #   covered the page title on the 640-wide RG35XX SP; the in-game bar is top right too)
+        c.blit(card, at)
 
     # -- SSH connected / SD card busy (owner 2026-11-22: "I want to know when I am safe to
     #    reboot"; chose option B: top right on every screen). Data: app.remote.latest
     #    (remote_status.py, the features session): {"ssh": n, "busy": bool, "why": ...}.
     STATUS_AMBER = (240, 168, 48)
-    _status_drop = 0          # how far the level card moves down while the amber pill shows
+    _status_top = ""          # "busy" / "ssh": what shows top right with the level card (_level_popup)
 
     @staticmethod
     def _status_low(app) -> bool:
