@@ -15,7 +15,7 @@ SHADERS = [("none", "None"), ("sharp-bilinear-simple", "Sharp bilinear"), ("scan
            ("enhanced", "Enhanced"), ("curvature", "Curvature"), ("zfast", "zfast CRT")]
 COMMON = [("Aspect ratio", "ratio", RATIOS, "Shape of the game picture."),
           ("Integer scaling", "integerscale", ON_OFF, "Whole-pixel scaling: sharpest, may leave borders."),
-          ("Smooth picture", "smooth", ON_OFF, "Bilinear filtering."),
+          ("Smooth picture", "smooth", ON_OFF, "Bilinear filtering. Only with Shader set to None: Knulli turns it off under a shader."),
           ("Shader", "shaderset", SHADERS, "Screen effects such as scanlines."),
           ("Rewind", "rewind", ON_OFF, "Hold MENU + Left in a game to go back. Uses a little more power."),
           ("Resume prompt", "autosave", ON_OFF, "Saves when you quit a game; next time asks Resume or Start over.")]
