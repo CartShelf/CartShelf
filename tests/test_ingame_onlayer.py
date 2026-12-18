@@ -284,6 +284,7 @@ class Watcher(tw.Base):
         stack = ExitStack()
         stack.enter_context(mock.patch.object(kit, "status_now", status))
         stack.enter_context(mock.patch.object(watcher, "_minute", minute))
+        stack.enter_context(mock.patch.object(geom, "CLOSE_S", 0))      # the close sweep (tested on its own): the open menu last
         return stack
 
     def layer_final(self, batches, **patches):
@@ -470,6 +471,36 @@ class Watcher(tw.Base):
         quick = iter([0.0] + [geom.REVEAL_S * f / 10 for f in range(11)])          # short frames: every one up to the end
         lay = FakeLay()
         self.assertEqual(w.reveal_layer(lay, bytes(S * H), pieces, INFO, clock=lambda: next(quick)), 10)
+
+    def test_close_layer_runs_the_sweep_backwards_within_close_s(self):
+        """The close (owner 2026-12-18: "make sure it is quick still"): the open's frames backwards, never past CLOSE_S."""
+        self.prepare("themed")
+        pieces, _ = kit.load_kit(kit.folder(self.data) / kit.BASE)
+        w = self.watcher(tw.FakePad())
+        ticks = iter([0.0] + [geom.CLOSE_S * f for f in (0.0, 0.2, 0.5, 0.9, 1.0)])
+        parts = []
+        real = kit.Sweep.frame
+        with mock.patch.object(kit.Sweep, "frame", lambda self_, part: parts.append(part) or real(self_, part)):
+            n = w.conceal_layer(FakeLay(), bytes(S * H), pieces, INFO, clock=lambda: next(ticks))
+        self.assertEqual(n, 3)                                   # as reveal_layer: no frame that would end past CLOSE_S
+        self.assertEqual(parts, sorted(parts, reverse=True))     # the edge goes back left
+        self.assertEqual(parts[0], 1.0)
+        with mock.patch.object(geom, "CLOSE_S", 0):
+            self.assertEqual(w.conceal_layer(FakeLay(), bytes(S * H), pieces, INFO), 0)
+
+    def test_the_close_sweeps_on_the_layer_before_it_goes_off(self):
+        self.prepare("themed")
+        seen = []
+        k = Kernel(seen)
+        with mock.patch.object(screen, "Screen", side_effect=AssertionError("fb0 touched")), self.pinned(), \
+                mock.patch.object(geom, "CLOSE_S", 0.3):
+            with self.assertLogs("cartshelf.ingame", "INFO") as logs:
+                self.assertEqual(self.watcher(tw.FakePad([[]] * 4 + [[(pad.B, 1)]]), k=k).open(time.time()), "resume")
+        line = next(x for x in logs.output if "close (" in x)
+        self.assertIn("hardware layer", line)
+        self.assertNotIn("close (0 frames)", line)
+        self.assertTrue(k.all_back(), k.log)
+        self.assertEqual(self.fb.read_bytes(), self.page0 + self.page1)
 
     def opening(self, look, hidden=False, again=False):
         """One themed / plain opening (B after a moment), each after the tap wait's prefetch; with `again` a second opening of

@@ -38,6 +38,7 @@ PCT_TOKENS = tuple("0123456789%")
 # The themed look (R1, owner's pick 2026-12-01): its sweep. The rest of the themed panel's numbers: themed.py (CartShelf, pygame).
 # Owner 2026-12-02: "a tiny tiny bit slower? may slow at start and then speed up?": 0.20 s (was 0.15), eased in (kit.sweep).
 REVEAL_S = 0.20
+CLOSE_S = 0.15                     # the close (owner 2026-12-18: "make sure it is quick"): the open run backwards, a bit faster
 SWEEP_LEAD = 0.2                   # the ease-in's straight part: the first frame already shows a sliver (never a blank first frame)
 
 # Controls (the button mapper, owner's pick A5 2026-12-17): the RG SP's base drawn (menu_held.outline), each button's chip beside it

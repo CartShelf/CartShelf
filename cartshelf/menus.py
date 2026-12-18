@@ -103,6 +103,7 @@ class Menu:
     top: int = 0
     parent: "Menu | None" = None
     preview: bool = False   # draw small and undimmed, to see changes behind it
+    small_carts: bool = False   # Look pages: the carts shrink so the wall / desk behind them shows (owner 2026-12-16)
     roll: object = None     # a value rolling to its new word (motion.py)
     step: object = None     # the page stepping in (motion.py)
     glide: object = None    # the highlight on its way to the chosen row or tile (motion.py)
@@ -1600,7 +1601,7 @@ def theme_items(app, menu) -> dict:
 
 
 def theme_page(app, title: str, labels) -> Menu:
-    menu = Menu(title, [], preview=True)
+    menu = Menu(title, [], preview=True, small_carts=True)
     every = theme_items(app, menu)
     menu.items = [every[label] for label in labels]
     return menu
@@ -1610,7 +1611,7 @@ def background_page(app) -> Menu:
     """Look > Theme > Background (owner's pick A, 2026-11-26): its first row picks what is behind the carts, and only that
     look's own rows follow: the wood rows only for the wood desk. Changing the look or the desk rebuilds the rows."""
     from .record import replace
-    menu = Menu(BACKGROUND, [], preview=True)
+    menu = Menu(BACKGROUND, [], preview=True, small_carts=True)
     every = theme_items(app, menu)
     th = app.theme
 
@@ -1646,7 +1647,7 @@ def theme_menu(app) -> Menu:
     """Live theme editor: every change is drawn on the shelf behind the panel (owner, 2026-11-21: no scrolling).
     Owner's pick A (2026-11-26): Preset / Background / Bar & highlight / Cart colours / Reset to Classic."""
     from .record import replace
-    menu = Menu("Theme", [], preview=True)
+    menu = Menu("Theme", [], preview=True, small_carts=True)
     every = theme_items(app, menu)
     menu.items = [every["Preset"],
                   submenu(BACKGROUND, lambda: background_page(app), "Behind the carts: a shelf on a wall, the house wall or a desk.")]

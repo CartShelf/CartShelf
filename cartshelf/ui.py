@@ -413,6 +413,26 @@ class Renderer:
             x += g.get_width() + gap
         return surf
 
+    LOOK_ZOOM = 0.6     # carts on the Look pages (Theme, Background, Shelf, Bar): smaller, so the wall / desk shows
+    LOOK_ZOOM_S = 0.25  # seconds to shrink or grow back
+
+    def look_zoom(self, app, base: float) -> float:
+        """The carts' zoom: `base` (the Games / Systems size), or LOOK_ZOOM whatever that size is while a Look page
+        with small_carts is open; eased over
+        LOOK_ZOOM_S on the animation clock (owner 2026-12-16: "you can't even see the background")."""
+        menu = app.menu
+        want = 1.0 if menu is None or not getattr(menu, "small_carts", False) or getattr(menu, "hold", None) is not None else 0.0
+        now = app.t
+        p, last = getattr(self, "_look_p", (1.0, now))
+        if not app.cfg.animations:
+            p = want
+        else:
+            step = max(0.0, now - last) / self.LOOK_ZOOM_S
+            p = min(want, p + step) if want > p else max(want, p - step)
+        self._look_p = (p, now)
+        e = p * p * (3 - 2 * p)                     # smoothstep: 0 = small, 1 = full size
+        return self.LOOK_ZOOM + (base - self.LOOK_ZOOM) * e
+
     def _title_alpha(self, app) -> float:
         game = app.game
         if game is None:
@@ -1391,6 +1411,7 @@ class Renderer:
         shelves = app.shelves
         aspects = {s.id: self.consoles.aspect(s.id) for s in shelves}
         zoom = zoom_factor(self.cfg.systems_zoom)   # Systems size (X on this page)
+        zoom = self.look_zoom(app, zoom)             # smaller on the Look pages
         widest = max(console_height(a) * a for a in aspects.values()) * zoom
 
         def get(i, scale, dim):
