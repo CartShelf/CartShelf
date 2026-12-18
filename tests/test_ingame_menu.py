@@ -96,6 +96,7 @@ class Rows(unittest.TestCase):
         self.assertEqual((off.row.right, off.row.help), ("Off", menu.HELP["rewind_off"]))
         self.assertIsNone(off.key(pad.RIGHT))
         self.assertEqual(off.key(pad.A), "rewind_on")
+        self.assertNotIn("rewind", [r.key for r in menu.rows("retroarch", SLOTS, now=NOW, rewind=None)])   # PS1, N64 ...
         off.sel = [r.key for r in off.rows].index("ra_menu")
         self.assertEqual(off.key(pad.A), "ra_menu")
         for words in menu.HELP.values():                                     # two lines at most: 9 rows above the hints

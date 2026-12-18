@@ -931,7 +931,8 @@ class Watcher:
         slot_list, states, rewind = [], False, True
         if kind == "retroarch":
             states = retroarch.core_has_states(procs.core_path(t, tree))
-            rewind = retroarch.rewind_on(retroarch.config_paths(self.ra_argv(t, tree)))
+            rewind = (None if args.get("system", "") in retroarch.NO_REWIND
+                      else retroarch.rewind_on(retroarch.config_paths(self.ra_argv(t, tree))))
             slot_list = retroarch.slots(args.get("system", ""), rom, self.saves or retroarch.SAVES) if states else []
             if slot_list:
                 self.top_slot[rom] = max(self.top_slot.get(rom, 0), max(n for n, _ in slot_list))

@@ -1223,7 +1223,7 @@ class Pieces(unittest.TestCase):
                 self.assertIn(f"row_off_{key}", got)
         from cartshelf.ingame import blend
         for name, (w, h, data) in got.items():
-            if name.startswith(("c_", "p_", "bat_", "ach_", "ctl_dev", "ctl_scope", "ctl_reset", "ctl_h_")) or name in ("tag", "ctl_own"):   # over the game / the tab's one-liners
+            if name.startswith(("c_", "p_", "bat_", "ach_", "ctl_dev", "ctl_scope", "ctl_reset", "ctl_h_", "help_")) or name in ("tag", "ctl_own"):   # over the game / the tab's one-liners
                 self.assertTrue(blend.is_see(data), name)
             else:
                 self.assertEqual(len(data), w * h * 4, name)          # the plain look: everything else flat

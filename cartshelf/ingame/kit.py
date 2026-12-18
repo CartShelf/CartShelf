@@ -278,12 +278,12 @@ def draw_menu_pieces() -> tuple:
                 out[f"row_on_{kind}_quit_again"] = _bytes(ml._row(_row_item(key, right=menu.AGAIN), i, True, ROW_W, h=h), panel)
     for key, words in menu.HELP.items():
         lines = ml.wrap(words, font(15), screen.PANEL_W - 70)
-        # as wide as its longest line (not the panel's width): the kit stays under its size with the Rewind rows (2026-12-18)
-        wide = max([font(15).size(ln)[0] for ln in lines] + [1]) + 2
-        s = pygame.Surface((min(screen.PANEL_W - HELP_X - 4, wide), 18 * len(lines) + 4), pygame.SRCALPHA)
+        s = pygame.Surface((screen.PANEL_W - HELP_X - 4, 18 * len(lines) + 4), pygame.SRCALPHA)
         for j, ln in enumerate(lines):
             s.blit(text(15, ln, ml.GREY), (0, j * 18))
-        out[f"help_{key}"] = _bytes(s, panel)
+        # only the words' pixels (see-through, over the panel): ~55 KB less each, so base.kit stays under its size with the Rewind
+        # and RetroArch menu rows (2026-12-18)
+        out[f"help_{key}"] = _see(s)
     from . import geom, look
     out["hints"] = _bytes(look.hints(look.HINTS[geom.TAB_MENU]), panel)     # (one drawing of the hints: look.hints)
     for t in range(len(geom.TABS)):

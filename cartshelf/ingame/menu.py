@@ -119,13 +119,15 @@ def rows(kind: str, slots=None, brightness: int = 50, volume: int = 50, now: flo
     """The menu's rows. Save / Load state only for a RetroArch game whose core can save states (`states`); ports and standalone
     emulators get none at all (owner: "do not show these options like load and save state for games that dont have states").
     `notice`: a HELP key shown as the first row's line (where the cursor starts), e.g. after a save that missed its slot.
-    `rewind`: whether RetroArch runs with rewind on (the Rewind row's choice) or not (its "Off" row turns it on)."""
+    `rewind`: whether RetroArch runs with rewind on (the Rewind row's choice) or not (its "Off" row turns it on); None = no Rewind row
+    (owner 2026-12-18: leave it off for the systems Knulli keeps it off for)."""
     out = [Row("resume", "Resume", help=HELP["resume"])]
     if notice in HELP:
         out[0].help_key, out[0].help = notice, HELP[notice]
     if kind == "retroarch" and states:
         out += slot_rows(list(slots or []), now, last_loaded)
-        out.append(rewind_row(bool(rewind), rewind_s))
+        if rewind is not None:                  # None: Knulli never rewinds this system (PS1, N64, Dreamcast, Saturn ...): no row
+            out.append(rewind_row(bool(rewind), rewind_s))
     out += [Row("brightness", "Brightness", "slider", brightness, help=HELP["brightness"]),
             Row("volume", "Volume", "slider", volume, help=HELP["volume"])]
     if SLEEP:
