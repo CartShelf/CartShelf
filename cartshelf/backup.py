@@ -58,6 +58,7 @@ NEEDS_RESCAN = ("custom_shelves.json", "rom_folders.json", "not_sure.json", "fou
 LEFT_OUT = {
     "accounts.json": "log-ins: never in a backup",
     "lock-state.json": "press_lock.py: this boot's id and sleep clock at the last unlock; means nothing after a restore",
+    "layer-probe.json": "the in-game layer's answer for this board + screen (ingame/layer.probe): asked again on another handheld",
     "game.json": "the in-game menu's name line for the game starting now (ingame/kit.py): made again before every game",
     "layer-map.json": "the running button layer's mapping, from the in-game menu (ingame/remap.py): gone after the game",
     "controls-changes.json": "the in-game menu's Controls tab edits, saved into controls.json by CartShelf after the game (ingame/controls.py)",

@@ -232,7 +232,8 @@ def probe(kernel=None, fb_sys: str = FB_SYS, saved: str | None = None, disp: str
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(got, f)
-        os.replace(tmp, path)
+        from .. import safe_fs
+        safe_fs.replace(tmp, path)
     except OSError:
         pass
     log.info("layer probe (%s): %s", key, "%dx%d free layer" % (got["w"], got["h"]) if got.get("ok") else "fb0: %s" % got.get("why"))
