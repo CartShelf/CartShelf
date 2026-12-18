@@ -170,28 +170,36 @@ def _diagnostics(app, args, reply):
     reply(f"ok {summary}" if summary else "error diagnostics wrote no new report (see cartshelf.log)")
 
 
-@command("storage", "System Information > Storage's count (storage_view.py): `storage open` opens the page with the Storage "
-                    "row chosen (as if pressed; B closes it); `storage` replies its state, words and parts")
+@command("storage", "START > Storage's count (storage_view.py; System Information > Storage on the PC): `storage open` opens the page "
+                    "(as if pressed; B closes it); `storage` replies its state, words and parts")
 def _storage(app, args, reply):
-    """Manager, 2026-12-04: the SP test of the Storage breakdown runs over SSH with no presses."""
+    """Manager, 2026-12-04: the SP test of the Storage breakdown runs over SSH with no presses. The handheld's Storage tile
+    (2026-12-18): its own page, the bar always shown."""
     from . import menus, storage_view as sv
+    tile = menus.knulli_build(app)
     if args == ["open"]:
-        page = menus.system_info(app)
+        page = menus.storage_page(app) if tile else menus.system_info(app)
         page.parent = None
         app.menu = page.load()
-        labels = [i.label for i in page.items]
-        if "Storage" not in labels or getattr(app, "_storage", None) is None:
+        if getattr(app, "_storage", None) is None:
             return reply("error no Storage breakdown on this build")
-        page.sel = labels.index("Storage")
+        if not tile:
+            labels = [i.label for i in page.items]
+            if "Storage" not in labels:
+                return reply("error no Storage breakdown on this build")
+            page.sel = labels.index("Storage")
         return reply("ok storage open")
     if args:
         return reply("error storage takes no arguments or `open`")
     scan = getattr(app, "_storage", None)
     if scan is None:
-        return reply("error the System Information page hasn't been opened yet (storage open)")
+        return reply("error the Storage page hasn't been opened yet (storage open)")
     menu = getattr(app, "menu", None)
-    page = menu is not None and getattr(menu, "title", "") == "System Information"
-    chosen = page and bool(menu.items) and getattr(menu.items[menu.sel], "label", "") == "Storage"
+    if tile:
+        page = chosen = menu is not None and getattr(menu, "title", "") == "Storage"
+    else:
+        page = menu is not None and getattr(menu, "title", "") == "System Information"
+        chosen = page and bool(menu.items) and getattr(menu.items[menu.sel], "label", "") == "Storage"
     state = "counting" if scan.running else "done" if scan.kept else "failed" if scan.failed else "not-started"
     parts = " ".join(f"{k}={sv.size_words(n).replace(' ', '')}/{sv.share_words(s)}" for k, _, _, n, s in sv.breakdown(scan.shown()))
     reply(f"ok storage {state} page={'yes' if page else 'no'} chosen={'yes' if chosen else 'no'} "

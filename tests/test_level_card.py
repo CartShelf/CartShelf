@@ -68,14 +68,15 @@ class LevelCardTests(Base):
         self.assertIn(f"{round(v)}%", [c.args[1] for c in words.call_args_list])
         self.assertIs(r._level_card("volume", 55.0), r._level_card("volume", 55))   # at rest: the same card, not built again
 
-    def test_card_is_drawn_centred_at_the_top(self):
+    def test_card_is_drawn_top_right(self):
+        """Top right since 2026-12-18 (centred, it covered the page title on the 640-wide RG35XX SP)."""
         app, r = self.app, self.app.renderer
         app.mode = "home"
         app.level_popup = ("brightness", 70, time.monotonic())
         r.draw(app.canvas, app)
         from cartshelf import menu_look as ml
         # the yellow brightness chip sits inside the card's left end
-        got = app.canvas.get_at(((720 - 400) // 2 + 14, 14 + 14))[:3]
+        got = app.canvas.get_at((720 - 400 - 14 + 14, 14 + 14))[:3]
         for a, b in zip(got, ml.colour(1)):
             self.assertAlmostEqual(a, b, delta=12)
 

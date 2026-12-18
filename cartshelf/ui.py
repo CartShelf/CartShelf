@@ -968,7 +968,9 @@ class Renderer:
 
     def _overlays(self, c, app) -> None:
         frame_times.cut("page")                    # (frame_times: what this frame drew since the last cut)
-        self._status_drop = P(34) if self._status_where(app) == "top-busy" else 0   # level card under the pill
+        info = getattr(getattr(app, "remote", None), "latest", None) or {}
+        top = (info.get("busy") or info.get("ssh")) and not self._status_low(app)          # (the card is top right too since 2026-12-18:
+        self._status_drop = P(34) if top else 0                                            #  under the amber pill or the >_ chip)
         if app.job:
             self._job(c, app.job.progress)
         if app.menu and not self._typing(app) and not app.wizard:   # button setup first: a first start opens both (welcome
@@ -994,8 +996,8 @@ class Renderer:
 
     def _level_popup(self, c, latest) -> None:
         """Volume / brightness / night light, shown when the device's keys change a level
-        (osd.py) or MENU + L/R changes the night light. A card centred at the top (owner's
-        choice 2026-11-21, option C; it used to be slot's dark strip across the top)."""
+        (osd.py) or MENU + L/R changes the night light. The card of the owner's option C (2026-11-21; it used to be slot's dark
+        strip across the top), top right since 2026-12-18 (centred, it covered the page title at 640 wide)."""
         from .osd import alpha
         a = alpha(latest, time.monotonic())
         if a <= 0:
@@ -1003,7 +1005,8 @@ class Renderer:
         kind, target = latest[0], max(0, min(100, latest[1]))
         card = self._level_card(kind, self._level_value(kind, target, time.monotonic()))
         card.set_alpha(int(255 * a))
-        c.blit(card, ((self.w - card.get_width()) // 2, P(14) + self._status_drop))
+        c.blit(card, (self.w - card.get_width() - P(14), P(14) + self._status_drop))     # top right (owner, 2026-12-18: centred, it
+        #   covered the page title on the 640-wide RG35XX SP; the in-game bar is top right too)
 
     # -- SSH connected / SD card busy (owner 2026-11-22: "I want to know when I am safe to
     #    reboot"; chose option B: top right on every screen). Data: app.remote.latest

@@ -86,7 +86,7 @@ class WifiBackgroundTests(unittest.TestCase):
         # owner's pick A, 2026-11-30 (review-wifi-no-network-before-after.png): it only said "Choose a network first"
         dev = self.app.device
         dev.conf.set("wifi.ssid", "")
-        page = self.app.menu = menus.controls(self.app).load()
+        page = self.app.menu = menus.wifi_page(self.app).load()   # (Wi-Fi has its own tile since 2026-12-18)
         page.sel = [i.label for i in page.items].index("Wi-Fi")
         with mock.patch.object(dev, "wifi_enabled", lambda: False),                 mock.patch.object(dev, "wifi_scan", return_value=["Home", "Cafe"]), mock.patch.object(dev, "wifi_connect") as connect:
             page.items[page.sel].change(True)
@@ -121,13 +121,13 @@ class WifiBackgroundTests(unittest.TestCase):
         self.assertEqual(self.app.toast[0], "Connected to Home")
 
     def test_the_wifi_page_behind_shows_the_new_network(self):
-        # owner, 2026-12-11: back on Controls & Wi-Fi it still named the old network until reopened
+        # owner, 2026-12-11: back on Controls & Wi-Fi (now the Wi-Fi page) it still named the old network until reopened
         from cartshelf import wifi_saved
         dev = self.app.device
         dev.conf.set("wifi.ssid", "Home")
         dev.conf.set("wifi.key", "k" * 64)
         dev.conf.set("wifi.enabled", "1")
-        self.app.menu = menus.controls(self.app).load()
+        self.app.menu = menus.wifi_page(self.app).load()   # (Wi-Fi has its own tile since 2026-12-18)
         with mock.patch.object(dev, "wifi_scan", return_value=["Home", "Phone"]):
             self.app.open_submenu(menus.wifi_networks(self.app))
             self.wait_done()

@@ -1,5 +1,5 @@
 """START menu layout "A" (owner, 2026-11-21: "dislikes scrolling; long lists feel overwhelming"):
-at most 8 tiles on START and 7 rows on every page, every setting of the old menu still reachable,
+at most 8 tiles on START (12 on the handheld since 2026-12-18: the grid's 4 x 3, still no scrolling) and 7 rows on every page, every setting of the old menu still reachable,
 handheld-only pages hidden on the PC build, and START reopens where you left off."""
 import os
 import sys
@@ -109,7 +109,7 @@ class LayoutTests(unittest.TestCase):
             # only where the owner allowed it ("Allow 8 rows"): This game, System > Advanced, Game Settings (CPU speed,
             # 2026-12-16), Display & Sound (Closing the lid, 2026-12-16) and the Game Boy / Game Boy Color / Game Boy Advance
             # pages (colour rows, 2026-12-16). Every other page stays at 7.
-            limit = 8 if page.tiles or page.title in EIGHT_ROW_PAGES else 7
+            limit = 12 if page.tiles else 8 if page.title in EIGHT_ROW_PAGES else 7     # (START: 12 tiles fill the 4 x 3 grid, 2026-12-18)
             self.assertLessEqual(len(page.items), limit, f"{page.title}: {[i.label for i in page.items]}")
         return pages
 
@@ -125,7 +125,8 @@ class LayoutTests(unittest.TestCase):
 
     def test_every_old_setting_is_still_reachable_on_the_handheld(self):
         app = self.app("rg34xx-sp")
-        missing = OLD - self.leaves(app)
+        old = OLD - {"Storage"} | {"Free space"}         # (Storage is a tile of its own since 2026-12-18; its first row says the free space)
+        missing = old - self.leaves(app)
         self.assertEqual(missing, set())
 
     def test_pc_hides_handheld_only_pages_and_keeps_the_rest(self):
@@ -143,9 +144,22 @@ class LayoutTests(unittest.TestCase):
     def test_handheld_tiles_and_descriptions(self):
         app = self.app("rg34xx-sp")
         main = menus.main_menu(app)
-        self.assertEqual([i.label for i in main.items],
-                         ["This game", "Look", "Games & Library", "Game Settings", "Display & Sound",
-                          "Controls & Wi-Fi", "Accounts", "System"])
+        self.assertEqual([i.label for i in main.items],          # 12 tiles, 4 x 3 (owner's order, 2026-12-18)
+                         ["This game", "Game Settings", "Display & Sound", "Controls",
+                          "Look", "Games & Library", "Wi-Fi", "Storage",
+                          "Accounts", "Updates", "Power", "System"])
+        self.assertEqual([i.label for i in menus.system_menu(app).items], ["Advanced", "Checks", "Backup & restore"])
+        with mock.patch("cartshelf.menus.on_device", return_value=True):
+            self.assertEqual([i.label for i in menus.power_page(app).items],
+                             ["Sleep", "Reboot", "Power off", "Exit to EmulationStation"])
+        self.assertNotIn("Storage", [i.label for i in menus.system_info(app, "Updates").items])
+        self.assertEqual(menus.storage_page(app).items[0].label, "Free space")
+        helps = {i.label: i.help for i in main.items}
+        self.assertEqual(menus._rows_help(lambda: [menus.Item("Set up buttons")], "Button setup", (("Vibration", "vibration"),)),
+                         "Button setup.")                                  # an older build without the row: not named (SP 5)
+        self.assertIn("vibration", helps["Controls"])
+        with mock.patch("cartshelf.samba_switch.here", return_value=True):     # (a handheld whose Knulli has Samba)
+            self.assertIn("file sharing", {i.label: i.help for i in menus.main_menu(app).items}["Wi-Fi"])
         for page, item in menus.walk_items(app):
             if item.kind == "submenu" and page.title not in {"Per-system settings", "Cart & console colours"} \
                     and page.title not in {name for name, _ in menus.SYSTEM_GROUPS}:
@@ -203,8 +217,8 @@ class LayoutTests(unittest.TestCase):
         with mock.patch.object(type(app), "game", new_callable=mock.PropertyMock, return_value=None):
             menu = menus.reopen(app, ["This game", "Emulator", "Emulator"])
         self.assertEqual((menu.title, menu.sel), ("Main Menu", 0))
-        menu = menus.reopen(app, ["Controls & Wi-Fi", "Choose network", "x"])   # never scans by itself
-        self.assertEqual((menu.title, menu.items[menu.sel].label), ("Controls & Wi-Fi", "Choose network"))
+        menu = menus.reopen(app, ["Wi-Fi", "Choose network", "x"])   # never scans by itself
+        self.assertEqual((menu.title, menu.items[menu.sel].label), ("Wi-Fi", "Choose network"))
         self.assertEqual(menus.reopen(app, None).title, "Main Menu")
 
 

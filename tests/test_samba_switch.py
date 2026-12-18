@@ -279,7 +279,7 @@ class SwitchTests(unittest.TestCase):
 
     def test_the_page_on_the_handheld(self):
         with mock.patch("cartshelf.menus.on_device", return_value=True), mock.patch("cartshelf.menus.knulli_build", return_value=True):
-            page = menus.controls(self.app)
+            page = menus.wifi_page(self.app)          # (its own tile since 2026-12-18)
         self.assertLessEqual(len(page.items), 8)      # Vibration and File sharing both here: one scrolls (not in a handheld release yet)
         self.assertIn("File sharing", [i.label for i in page.items])
 

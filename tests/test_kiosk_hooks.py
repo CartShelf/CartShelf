@@ -52,7 +52,7 @@ class KioskHookTests(unittest.TestCase):
         self.app.kiosk.set_enabled(True)
         self.on_shelf()
         self.app.on_action("start")
-        self.assertEqual([i.label for i in self.app.menu.items], ["This game", "Display & Sound", "System"])
+        self.assertEqual([i.label for i in self.app.menu.items], ["This game", "Display & Sound", "Power"])   # (handheld: Power, 2026-12-18)
         self.app.menu = None
         self.app.open_studio()
         self.assertIsNone(self.app.studio)                                # Cart Studio blocked

@@ -137,7 +137,7 @@ class RowTests(unittest.TestCase):
 
     def test_the_page_on_the_handheld_gets_no_new_row(self):
         with mock.patch("cartshelf.menus.on_device", return_value=True), mock.patch("cartshelf.menus.knulli_build", return_value=True):
-            page = menus.controls(self.app)
+            page = menus.wifi_page(self.app)          # (its own tile since 2026-12-18)
         labels = [i.label for i in page.items]
         self.assertEqual(labels.count("Network"), 1)            # the rename lives on the Network row, no row of its own
         self.assertNotIn("Device name", labels)

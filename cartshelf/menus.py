@@ -221,8 +221,9 @@ def android_build(app) -> bool:
 
 
 def main_menu(app) -> Menu:
-    """START: at most 8 tiles, nothing scrolls (owner chose layout "A", 2026-11-21: dislikes scrolling;
-    long lists feel overwhelming). Every page under it has at most 7 rows."""
+    """START: tiles, nothing scrolls (owner chose layout "A", 2026-11-21: dislikes scrolling; long lists feel overwhelming).
+    The handheld: 12 tiles in the grid's 4 x 3 (owner, 2026-12-18: Storage was buried in System > System Information; Controls
+    and Wi-Fi, Updates and Power have tiles of their own). The PC and Android keep layout A's 8. Pages under it: at most 7 rows."""
     pc = pc_build(app)
     items = []
     game = app.game
@@ -240,23 +241,65 @@ def main_menu(app) -> Menu:
     elif game and not getattr(game, "store", None):      # (the store shelf's ports aren't here yet: port_store_ui)
         items.append(submenu("This game", lambda: this_game(app, game),
                              f"{game.title}: favourite, cart colour, emulator and folders."))
+    knulli = knulli_build(app)
+    if knulli:                      # the handheld: 12 tiles, 4 x 3, nothing scrolls (owner, 2026-12-18)
+        return Menu("Main Menu", items + handheld_tiles(app), tiles=True)
     items.append(submenu("Look", lambda: look(app), "Theme, sizes, pictures and video snaps."))
     items.append(submenu("Games & Library", lambda: library_page(app),
                          art.LIBRARY_HELP if (art := _art()) else "Rescan games, and what the shelves show."))
-    knulli = knulli_build(app)
-    if knulli:
-        items.append(submenu("Game Settings", lambda: game_settings(app),
-                             "Picture and gameplay options Knulli uses when a game starts."))
     items.append(submenu("Display & Sound", lambda: display_sound(app),
-                         "Interface sounds, night light and the window." if pc else
-                         "Brightness, volume, interface sounds and night light." if knulli else
-                         "Interface sounds and night light."))
-    items.append(submenu("Controls & Wi-Fi" if knulli else "Controls", lambda: controls(app),
-                         "Button setup and Wi-Fi." if knulli else "Button setup."))
-    items.append(submenu("Accounts", lambda: accounts(app), art.ACCOUNTS_HELP[0 if knulli else 1] if (art := _art()) else "RetroAchievements sign-in."))
+                         "Interface sounds, night light and the window." if pc else "Interface sounds and night light."))
+    items.append(submenu("Controls", lambda: controls(app), "Button setup."))
+    items.append(submenu("Accounts", lambda: accounts(app), art.ACCOUNTS_HELP[1] if (art := _art()) else "RetroAchievements sign-in."))
     items.append(submenu("System", lambda: system_menu(app),
                          "Information, diagnostics, advanced options and quit."))
     return Menu("Main Menu", items, tiles=True)
+
+
+def handheld_tiles(app) -> list:
+    """START on the handheld after the game's own tile, most used first (owner, 2026-12-18: "in the order that would be used most
+    often", This game top left): Game Settings, Display & Sound, Controls / Look, Games & Library, Wi-Fi, Storage / Accounts
+    (set once), Updates, Power, System."""
+    art = _art()
+    return [
+        submenu("Game Settings", lambda: game_settings(app), "Picture and gameplay options Knulli uses when a game starts."),
+        submenu("Display & Sound", lambda: display_sound(app), "Brightness, volume, interface sounds and night light."),
+        submenu("Controls", lambda: controls(app), _rows_help(lambda: controller_items(app), "Button setup",
+                                                              (("Vibration", "vibration"),))),
+        submenu("Look", lambda: look(app), "Theme, sizes, pictures and video snaps."),
+        submenu("Games & Library", lambda: library_page(app), art.LIBRARY_HELP if art else "Rescan games, and what the shelves show."),
+        submenu("Wi-Fi", lambda: wifi_page(app), _rows_help(lambda: wifi_items(app), "Wi-Fi on or off, networks",
+                                                            (("File sharing", "file sharing"), ("Device name", "the device name")))),
+        submenu("Storage", lambda: storage_page(app), "How full the card is, what fills it, and your biggest games to free up space."),
+        submenu("Accounts", lambda: accounts(app), art.ACCOUNTS_HELP[0] if art else "RetroAchievements sign-in."),
+        submenu("Updates", lambda: system_info(app, "Updates"), "Check for CartShelf and Knulli updates; versions, games, battery and IP address."),
+        submenu("Power", lambda: power_page(app), "Sleep, reboot, power off, or exit to EmulationStation."),
+        submenu("System", lambda: system_menu(app), "Advanced options, checks, and backup & restore."),
+    ]
+
+
+def _rows_help(rows, start: str, extras) -> str:
+    """A tile's help that names only the rows this version has (SP 5 test, 2026-12-18: an older build has no File sharing or
+    Vibration rows). `extras`: (row label, words). The device name lives on the Network row: named when device_name.py exists."""
+    try:
+        labels = {i.label for i in rows()}
+    except Exception:                       # (never let a help line break START)
+        labels = set()
+    from importlib.util import find_spec
+    have = [w for label, w in extras if label in labels or (label == "Device name" and find_spec(__package__ + ".device_name"))]
+    if not have:
+        return start + "."
+    return f"{start}, {', '.join(have[:-1])} and {have[-1]}." if len(have) > 1 else f"{start} and {have[0]}."
+
+
+def _report(app, name: str) -> str:
+    """Where a report is: the handheld's data folder by its real name (cartshelf, or retroshelf on a card not moved yet; SP 5
+    test 2026-12-18 saw the old name), %APPDATA% on the PC."""
+    if pc_build(app):
+        return f"{name} in %APPDATA%\\CartShelf"
+    from pathlib import Path
+    folder = getattr(getattr(app, "cfg", None), "data_dir", None)
+    return f"system/{Path(folder).name if folder else 'cartshelf'}/{name}"
 
 
 def this_game(app, game) -> Menu:
@@ -1121,13 +1164,16 @@ def vibration_item(app) -> Item:
 
 
 def controls(app) -> Menu:
-    """Controls & Wi-Fi (handheld) / Controls (PC)."""
-    if not knulli_build(app):     # the PC and Android: no Knulli Wi-Fi
-        rows = controller_items(app)
-        if android_build(app) and getattr(app.input, "tv", False):
-            rows.append(submenu("Controller in games", lambda: controller_help(app), "It works here, but not in the game?"))
-        return Menu("Controls", rows)
-    return Menu("Controls & Wi-Fi", controller_items(app) + wifi_items(app))
+    """START > Controls (the handheld's Wi-Fi rows have their own tile since 2026-12-18: wifi_page)."""
+    rows = controller_items(app)
+    if android_build(app) and getattr(app.input, "tv", False):
+        rows.append(submenu("Controller in games", lambda: controller_help(app), "It works here, but not in the game?"))
+    return Menu("Controls", rows)
+
+
+def wifi_page(app) -> Menu:
+    """START > Wi-Fi on the handheld (split from Controls & Wi-Fi, owner 2026-12-18)."""
+    return Menu("Wi-Fi", wifi_items(app))
 
 
 def controller_help(app) -> Menu:
@@ -1858,7 +1904,9 @@ def power_on(app, on: bool) -> None:
     set_boot_enabled(app.cfg.data_dir, on)
 
 
-def system_info(app) -> Menu:
+def system_info(app, title: str = "System Information") -> Menu:
+    """System Information (the PC, Android) / START > Updates on the handheld (title "Updates": no Storage row, Storage has its own
+    tile since 2026-12-18)."""
     dev = app.device
     level = app.renderer.battery()
     android = android_build(app)     # no Knulli there; which test APK it is instead (owner's pick B, 2026-11-23)
@@ -1869,7 +1917,9 @@ def system_info(app) -> Menu:
         knulli_row, cartshelf_row = update_rows(app)
         knulli, cartshelf = knulli_row, cartshelf_row
     storage, scan = info("Storage", lambda: dev.free_space(app.cfg.roms_dir)), None
-    if not android:                # what fills the card, under the rows while Storage is chosen (owner, 2026-12-04; Android: as before)
+    if title == "Updates":
+        storage = None
+    elif not android:                # what fills the card, under the rows while Storage is chosen (owner, 2026-12-04; Android: as before)
         from . import storage_view
         scan = storage_view.for_app(app)
         if scan is not None:
@@ -1880,13 +1930,13 @@ def system_info(app) -> Menu:
                 storage = WordsRow("Storage", lambda: dev.free_space(app.cfg.roms_dir),
                                    lambda: f"{scan.words(place)} A: your biggest games, to free up space.",
                                    open_=lambda: storage_clean.page(app, scan))
-    menu = Menu("System Information", [
+    menu = Menu(title, [
         *([] if android else [knulli]),
         cartshelf,
         *([info("Build", build_label)] if android else []),
         info("Games", lambda: str(sum(len(v) for v in app.library.values()))),
         info("Battery", lambda: f"{level}%" if level is not None else "unknown"),
-        storage,
+        *([storage] if storage is not None else []),
         *([] if android else [info("IP address", dev.ip_address)]),     # no use on a phone
     ])
     if scan is not None:
@@ -1895,6 +1945,48 @@ def system_info(app) -> Menu:
             storage_look.draw(c, m, storage, scan)
         menu.extra = extra
     return menu
+
+
+def storage_page(app) -> Menu:
+    """START > Storage on the handheld (owner's pick, 2026-12-18): free space, Free up space (storage_clean's page) and Count again,
+    with the card's bar and what fills it always under the rows (storage_look; it was System Information's Storage row)."""
+    dev = app.device
+    free = lambda: dev.free_space(app.cfg.roms_dir)      # noqa: E731
+    from . import storage_view
+    scan = storage_view.for_app(app)
+    if scan is None:                                      # a headless run (previews, the SP guard): the plain row
+        return Menu("Storage", [info("Free space", free)])
+    from . import storage_clean
+    items = [WordsRow("Free space", free, lambda: scan.words("card"))]
+    if storage_clean.offered(app, scan):
+        items.append(submenu(storage_clean.TITLE, lambda: storage_clean.page(app, scan),
+                             "Your biggest games, biggest first, to move to the trash."))
+
+    def again():
+        if scan.start(force=True):
+            app.notify("Counting the card again", 2)
+    items.append(Item("Count again", action=again,
+                      help="Counts what fills the card again. Opening this page counts by itself when the last count is old."))
+    menu = Menu("Storage", items)
+
+    def extra(c, m):
+        from . import storage_look
+        storage_look.draw(c, m, None, scan)
+    menu.extra = extra
+    return menu
+
+
+def power_page(app) -> Menu:
+    """START > Power on the handheld (owner, 2026-12-18): Sleep, Reboot, Power off, Exit to EmulationStation (were System's last rows)."""
+    if not on_device():
+        return Menu("Power", quit_items(app))
+
+    def sleep():
+        app.heat_sleep()                  # games first, then knulli-suspend; back here after the wake
+        app._after_heat_sleep()
+    exit_es, reboot, off = quit_items(app)
+    return Menu("Power", [Item("Sleep", action=sleep, close=True, help="Sleep now; the power button wakes it."),
+                          reboot, off, exit_es])
 
 
 class WordsRow(Item):
@@ -1942,7 +2034,7 @@ def selftest_result(app, summary, lines) -> Menu:
         items.append(Item(f"{status.strip()} {name}", "info", get=lambda d=detail: d, help=rest))
     if len(lines) > 5:
         items.append(info(f"+ {len(lines) - 5} more", lambda: "in the report"))
-    items.append(info("Report", lambda: "system/retroshelf/selftest.txt"))  # RENAME-STEP2
+    items.append(info("Report", lambda: _report(app, "selftest.txt")))
     return Menu("Settings self-test", items)
 
 
@@ -1959,6 +2051,17 @@ def quit_menu(app) -> Menu:
 
 
 def system_menu(app) -> Menu:
+    """START > System. The handheld (2026-12-18): Advanced, Checks, Backup & restore; System Information is the Updates tile,
+    Storage and Power have tiles of their own."""
+    if knulli_build(app):
+        page = _system_rows(app)
+        advanced_row = next(i for i in page.items if i.label == "Advanced")
+        page.items = [advanced_row] + [i for i in page.items if i.label in ("Checks", "Backup & restore")]
+        return page
+    return _system_rows(app)
+
+
+def _system_rows(app) -> Menu:
     return Menu("System", [
         submenu("System Information", lambda: system_info(app), "Versions, games, battery, storage, IP address."),
         *([] if android_build(app) else [submenu("Checks", lambda: Menu("Checks", [      # 2026-11-22: joined so
@@ -1967,12 +2070,12 @@ def system_menu(app) -> Menu:
             *([] if getattr(sys, "frozen", False) else [      # the built PC program has no Python to start it with (2026-11-24)
                 Item("Run diagnostics", action=app.run_diagnostics, close=True,
                      help="Checks the device and CartShelf's speed (about a minute). "
-                          "Report: system/retroshelf/diagnostics.txt")]),  # RENAME-STEP2
+                          "Report: " + _report(app, "diagnostics.txt"))]),
             *redraw_items(app),
             Item("Run settings self-test", action=app.run_selftest,
                  help="Tries every CartShelf setting on a copy of your settings and checks each one "
                       "(a minute or more; B stops it). Yours stay as they are. Report: "
-                      + ("selftest.txt in %APPDATA%\\CartShelf" if pc_build(app) else "system/retroshelf/selftest.txt")),  # RENAME-STEP2: the handheld's
+                      + _report(app, "selftest.txt")),
         ]), ("Redraw the window and the settings self-test." if redraw_items(app) else "The settings self-test.") if getattr(sys, "frozen", False)
             else ("Diagnostics, redraw the window, the settings self-test." if redraw_items(app) else "Diagnostics (speed, device) and the settings self-test."))]),
         *([] if knulli_build(app) else [submenu("Start-up", lambda: startup_page(app), STARTUP_HELP)]),
