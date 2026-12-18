@@ -135,6 +135,17 @@ def _write(conf, scope, game, system, want: dict) -> None:
             conf.set(f"{p}{option(dflt)}", "")
         else:
             conf.set(f"{p}{option(dflt)}", new)
+    _keep_start(conf, scope, game, system)
+
+
+def _keep_start(conf, scope, game, system) -> None:
+    """Something must stay on START: Knulli's configgen stops with KeyError 'start' (the game never starts) when no action is on
+    it (SP 4, 2026-12-18: Quit moved to R2). Then the AI service (R1, unused on the SP) goes there: hotkey_r1=start."""
+    p = prefix(scope, game, system)
+    if (conf.get(f"{p}{option('pagedown')}", "") or "").strip().lower() == "start":
+        conf.set(f"{p}{option('pagedown')}", "")
+    if "start" not in effective(conf, scope, game, system).values():
+        conf.set(f"{p}{option('pagedown')}", "start")
 
 
 def assign(conf, row: str, new, scope: str = "game", game=None, system: str = "") -> dict:
@@ -168,6 +179,7 @@ def reset(conf, scope: str = "game", game=None, system: str = "") -> None:
     p = prefix(scope, game, system)
     for btn in set(DEFAULTS.values()):
         conf.set(f"{p}{option(btn)}", "")
+    _keep_start(conf, scope, game, system)
 
 
 def scope_words(scope: str, game=None, system_name: str = "") -> str:

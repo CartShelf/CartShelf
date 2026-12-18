@@ -56,6 +56,17 @@ class Shortcuts(unittest.TestCase):
         self.assertEqual(b["screenshot"], "left")
         self.assertIsNone(b["rewind"])
 
+    def test_something_stays_on_start(self):
+        """configgen crashes (KeyError 'start') with nothing on START (SP 4): Quit to R2 puts the AI service there."""
+        conf = Conf()
+        b = sc.assign(conf, "quit", "r2", "game", GAME)
+        self.assertEqual(b["exit_emulator"], "r2")
+        self.assertEqual(b["ai_service"], "start")
+        self.assertEqual(conf.get('snes["Boss (USA).zip"].hotkey_r1'), "start")
+        sc.assign(conf, "quit", "start", "game", GAME)                 # back: the extra line goes
+        self.assertNotIn('snes["Boss (USA).zip"].hotkey_r1', conf.d)
+        self.assertEqual(conf.d, {})
+
     def test_knullis_conflict_rule(self):
         """configgen: the action that was on the new button loses it (rewind to Y: no save state)."""
         b = sc.resolve({"left": "y"})
