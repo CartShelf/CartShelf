@@ -67,6 +67,7 @@ class Config:
     screensaver_minutes: int | None = None   # idle minutes before it starts, 0 = off (None: 3 handheld, 5 PC)
     screensaver_blank_s: int | None = None   # handheld: seconds from dim to blank, 0 = stay dim (None: 60)
     screensaver_style: str = "lamp"          # PC: "lamp" (the light closes round the chosen cart and stays) or "art" (a slideshow); owner, 2026-11-25
+    idle_backlight: int = 10                 # handheld: the backlight in % while idle, the person's level back at wake; 0 = off (idle_light.py)
     screensaver_dark_m: int = 10             # PC, the lamp: minutes until the screen is black, 0 = never
     kiosk: bool = False             # kiosk mode (kiosk.py, owner 2026-11-22): off by default everywhere
     kiosk_touch: bool = False       # Android: the two corners have unlocked it once (android/kiosk_corners.py)
@@ -140,7 +141,7 @@ _JSON_KEYS = {
     "poweroff_command", "reboot_command", "clock_24h", "show_hints", "start_on", "animations", "motion",
     "sharp_scaling", "shelf_name", "sounds", "vibration", "warmth", "text_size", "cart_art", "console_art", "system_icons",
     "display_mode", "last_full_mode", "rom_setup", "games_zoom", "systems_zoom", "shelf_sorts", "quick_start", "game_memory", "game_memory_games", "ingame_menu", "ingame_look", "ingame_keep_running", "video_snaps", "demo", "systems_sort", "system_icon_colours",
-    "backdrop", "steam_trailers", "epic_covers", "pause_when", "all_games_shelf", "screensaver_minutes", "screensaver_blank_s", "sleep_never", "sleep_control", "welcome", "screensaver_style", "screensaver_dark_m", "kiosk", "kiosk_touch", "thumb_arrows", "kiosk_combo", "press_lock", "press_lock_code", "new_games_shelf", "demo_games", "shown_systems", "empty_systems", "hidden_systems", "file_names", "add_button", "shelf_filters", "ra_view", "ra_sort", "port_ach_sort",
+    "backdrop", "steam_trailers", "epic_covers", "pause_when", "all_games_shelf", "screensaver_minutes", "screensaver_blank_s", "sleep_never", "sleep_control", "welcome", "screensaver_style", "screensaver_dark_m", "idle_backlight", "kiosk", "kiosk_touch", "thumb_arrows", "kiosk_combo", "press_lock", "press_lock_code", "new_games_shelf", "demo_games", "shown_systems", "empty_systems", "hidden_systems", "file_names", "add_button", "shelf_filters", "ra_view", "ra_sort", "port_ach_sort",
 }
 
 

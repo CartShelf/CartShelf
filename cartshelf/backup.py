@@ -57,6 +57,7 @@ NEEDS_RESCAN = ("custom_shelves.json", "rom_folders.json", "not_sure.json", "fou
 # every other *.json CartShelf names, and why it is not in a backup (a new one goes here or into FILES)
 LEFT_OUT = {
     "accounts.json": "log-ins: never in a backup",
+    "idle_light.json": "idle_light.py: this handheld's brightness while its light is down for idle; gone at the next press or start",
     "lock-state.json": "press_lock.py: this boot's id and sleep clock at the last unlock; means nothing after a restore",
     "defaults.json": "game_defaults.py: that rewind's default was set once on this handheld's knulli.conf; that file isn't in a backup",
     "layer-probe.json": "the in-game layer's answer for this board + screen (ingame/layer.probe): asked again on another handheld",

@@ -469,6 +469,12 @@ class App:
         menus.KIOSK[0] = self.kiosk
         from . import screensaver, screensaver_look     # screensaver (owner-approved 2026-11-22; its own session)
         self.saver = screensaver.from_config(cfg)
+        self.idle_light = None       # handheld: the real backlight down while idle (idle_light.py, owner 2026-12-18)
+        if self.build == "lite" and menus.knulli_build(self):
+            from .idle_light import IdleLight
+            self.idle_light = IdleLight(self.device, cfg)
+            self.idle_light.at_start()
+            self.saver.on_change = self.idle_light.on_change
         self._saver_cache = screensaver_look.Cache()
         try:      # Moonlight (moonlight_menus, its own session): paired -> its shelf + PC games list; else nothing
             from . import moonlight_menus
@@ -3924,6 +3930,8 @@ class App:
                 self.step()
         finally:
             self.cpu_boost.drop()
+            if self.idle_light is not None:
+                self.idle_light.up()             # the person's level back before anything else
         self.stop_video()
         self.perf.flush()
         if frame_times.on():
