@@ -95,7 +95,7 @@ class RowTests(unittest.TestCase):
         self.assertEqual(len(self.app.menu.items), 4)         # no new row (Controls & Wi-Fi stays at 7 on the handheld)
         self.assertEqual((self.row().kind, self.row().shown()), ("text", "KNULLI on Home (192.168.1.60)"))
         self.dev.conf.set("wifi.ssid", "")
-        self.assertEqual(self.app.menu.load() and self.row().shown(), "KNULLI")
+        self.assertEqual(self.app.menu.load() and self.row().shown(), "KNULLI on 192.168.1.60")
         self.app.render()
 
     def test_rename_saves_uses_it_and_says_so(self):

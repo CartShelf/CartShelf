@@ -117,14 +117,38 @@ def rename(app, typed: str) -> None:
     app.background("Renaming...", lambda: apply(app, name), done)
 
 
+FOLLOW = 2.0                    # s between looks at the connection while the Network row is on the screen
+
+
 def row(app, network_line):
-    """The Network row: "<name> on <network> (<IP>)"; A types a new name."""
-    from .menus import Item
+    """The Network row: "<name> on <network> (<IP>)", or "<name>: Not connected"; A types a new name. While its page is open it follows the
+    connection (`follow`)."""
+    from .menus import NOT_CONNECTED, Item
 
     class NameRow(Item):
+        net = ""
+        state = None
+        looked = 0.0
+
+        def load(self):
+            super().load()
+            self.state = app.device.network_state() if app.device.live else None
+            self.net = network_line()
+
         def shown(self):
-            net = network_line()
-            return f"{self.value} on {net}" if net != "none" else str(self.value)
+            return f"{self.value}: {self.net}" if self.net == NOT_CONNECTED else f"{self.value} on {self.net}"
+
+        def follow(self, now) -> bool:
+            """True: the connection came or went, and the row says so now. Every FOLLOW s; a few small files, the rest only on a change."""
+            if not app.device.live or now - self.looked < FOLLOW:
+                return False
+            self.looked = now
+            # (no address yet although there is a way out, or the other way round: asked again too)
+            if app.device.network_state() == self.state and (self.state[0] == (self.net != NOT_CONNECTED)):
+                return False
+            was = self.shown()
+            self.load()
+            return self.shown() != was
 
     item = NameRow("Network", "text", get=lambda: current(app), set=lambda v: rename(app, v),
                    help="A: rename this device (how it shows on Wi-Fi and in File sharing).")

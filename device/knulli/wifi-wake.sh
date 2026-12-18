@@ -21,10 +21,12 @@
 # connman is asked to join it; when that doesn't help the same off / on and asked again (see try); then again after the GAPS: often in
 # the first half hour (a router's restart takes minutes), then every 15 minutes. Not connected since the start or the last
 # wake, and not in range: one try every FAR s (a hidden network never shows as in range). It waits
-#   - while any game runs (games first): the try comes within a minute after the game,
+#   - while any game runs (games first): after it CartShelf asks for a try at the next look (its NOW file; cartshelf/device.py,
+#     wifi_back_soon), else it comes within a minute,
 #   - while CartShelf itself scans, joins or switches Wi-Fi off (its BUSY file; cartshelf/device.py, wifi_busy),
 #   - while connman is joining.
 # A way out over a link that is down counts as none: connman can go on saying "online" (SP 4, 2026-12-16, after the link was cut).
+# So does a connection without an address (2026-12-18): connman says connected, but the network never gave one.
 # A test handheld can have the tries during games too: an empty file system/cartshelf/wifi-wake.games.
 # A network whose password isn't kept gets two tries per drop. No setting is written, and
 # File sharing, its timer and SSH run on untouched (the router normally gives the same address again).
@@ -54,6 +56,7 @@ GAPS=${CARTSHELF_WW_GAPS:-60 60 120 180 300 300 600 900}   # s until the next tr
 FAR=${CARTSHELF_WW_FAR:-900}           # the network isn't in range: s between tries
 GAME_LOOK=${CARTSHELF_WW_GAME_LOOK:-60} # s between looks while a game runs
 BUSY=${CARTSHELF_WIFI_BUSY:-/var/run/cartshelf-wifi-busy}   # CartShelf is using Wi-Fi's switch (cartshelf/device.py)
+NOW=${CARTSHELF_WIFI_NOW:-/var/run/cartshelf-wifi-now}      # ... and asks for a try now: a game has ended
 BUSY_MAX=180                           # ... an older file was left behind: ignored
 INIT=${CARTSHELF_WW_INIT:-/etc/init.d/S*connman}   # Knulli's network service (S20connman)
 LISTED=${CARTSHELF_WW_LISTED:-20}      # s for the network to show up in connman's list
@@ -190,6 +193,10 @@ game_running() {   # any game, as custom.sh's game_running: one grep over every 
 	return 1
 }
 
+has_address() {   # an IPv4 address from a network (169.254...: only the handheld's own stand-in)
+	ip -o -4 addr show 2>/dev/null | awk '$2 != "lo" && $3 == "inet" && $4 !~ /^169\.254\./ { f = 1 } END { exit !f }'
+}
+
 gap() {   # $1 = tries made: s until the next one
 	local n=0 g
 	for g in $GAPS; do
@@ -299,6 +306,7 @@ lost() {
 	wanted || { next=120; tries=0; note "Wi-Fi is off in the settings, or no network chosen"; return; }   # (before the game check: cheaper)
 	if [ ! -e "$GAMES" ] && game_running; then
 		next=$GAME_LOOK
+		[ -n "$asked" ] && next=$TICK          # (the last one is still closing)
 		note "a game is running: after it"
 		return
 	fi
@@ -317,8 +325,13 @@ lost() {
 	elif [ "$state" = "on connected" ]; then         # no way out all the same: a network without one, or an address still to come
 		note "connman says connected, but there is no way out"
 		noway=$((${noway:-0} + 1))
-		[ "${tries:-0}" = 0 ] && { next=300; return; }
-		[ "$noway" -lt 4 ] && return
+		if has_address; then
+			[ "${tries:-0}" = 0 ] && { next=300; return; }
+			[ "$noway" -lt 4 ] && return
+		else
+			[ "$noway" -lt 3 ] && return           # an address can take a moment
+			stale=1                                # connected in name only
+		fi
 	fi
 	noway=0
 	if [ "$unsaved" = "$ssid" ] && [ "${tries:-0}" -ge 2 ]; then
@@ -385,9 +398,17 @@ run() {
 			fi
 			last=$(date +%s)
 		fi
+		asked=
 		if has_route; then
+			[ -e "$NOW" ] && rm -f "$NOW"
 			[ -n "$noted" ] && log "Wi-Fi is connected again"
 			lost_due= tries=0 joins=0 seen=1 far_at= noway=0 noted=
+		elif [ -e "$NOW" ]; then               # CartShelf is back from a game and there is no connection
+			rm -f "$NOW"
+			asked=1 seen=1 noted=
+			lost
+			last=$(date +%s)
+			lost_due=$((last + next))
 		elif [ -z "$lost_due" ]; then
 			lost_due=$((now + LOST))
 		elif [ "$now" -ge "$lost_due" ]; then

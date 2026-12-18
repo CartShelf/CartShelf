@@ -969,7 +969,7 @@ def wifi_items(app) -> list:
     # knulli-wifi takes seconds (10.8 s on the SP, 2026-11-22): on a thread (App.background), never the screen's
     def refreshed(note):
         def done(_result):
-            app.notify(note, 3)
+            app.notify(note() if callable(note) else note, 3)
             if app.menu is not None:
                 app.menu.load()                   # the switch, network and IP address as they are now
         return done
@@ -980,7 +980,7 @@ def wifi_items(app) -> list:
         elif dev.conf.get("wifi.ssid"):
             ssid = dev.conf.get("wifi.ssid")
             app.background("Connecting...", lambda: dev.wifi_connect(ssid, dev.conf.get("wifi.key")),
-                           refreshed(f"Wi-Fi on: {ssid}"))
+                           refreshed(lambda: f"Connected to {ssid}" if connected(dev) else "Wi-Fi is on, not connected yet"))
         else:
             # no network chosen yet: the list opens at once (owner's pick A, 2026-11-30, inner-menus review item 25); it only said "Choose a
             # network first" and the switch stayed Off. This page shows the switch as it really is when the list closes.
@@ -995,12 +995,22 @@ def wifi_items(app) -> list:
     ]
 
 
+NOT_CONNECTED = "Not connected"
+
+
+def connected(dev) -> bool:
+    return dev.ip_address() not in ("", "not connected")
+
+
 def network_line(dev) -> str:
-    """Controls & Wi-Fi's one Network line: the network and the IP address (they were two rows until Vibration
-    took one, 2026-12-08; the IP address is in System Information too)."""
-    ssid = dev.conf.get("wifi.ssid") or "none"
+    """The Wi-Fi page's one Network line: the network and the IP address (they were two rows until Vibration
+    took one, 2026-12-08; the IP address is in System Information too). Without an address the network's name is never shown:
+    it looked connected when it wasn't (owner, 2026-12-18)."""
     ip = dev.ip_address()
-    return f"{ssid} ({ip})" if ip and ip != "not connected" and ssid != "none" else ssid
+    if ip in ("", "not connected"):
+        return NOT_CONNECTED
+    ssid = dev.conf.get("wifi.ssid")
+    return f"{ssid} ({ip})" if ssid else ip
 
 
 def wifi_networks(app) -> Menu:
@@ -1047,10 +1057,11 @@ def wifi_networks(app) -> Menu:
     def rebuild():
         nets = ws.saved(conf)
         on = app.device.wifi_enabled()
+        in_use = "In use" if on and connected(app.device) else NOT_CONNECTED
         rows = []
         for i, (ssid, key) in enumerate(nets):
             kept = not ws.needs_password(conf, ssid, key)
-            rows.append(Item(ssid, action=(lambda s=ssid, k=key: pick(s, k)), right="In use" if i == 0 and on else ("Saved" if kept else ""),
+            rows.append(Item(ssid, action=(lambda s=ssid, k=key: pick(s, k)), right=in_use if i == 0 and on else ("Saved" if kept else ""),
                              alt=(lambda s=ssid: drop(s)) if kept else None, alt_words="Forget",
                              help="A: join without typing the password. Y: forget it." if kept else "A: join (asks for the password)."))
         have = {n for n, _ in nets}

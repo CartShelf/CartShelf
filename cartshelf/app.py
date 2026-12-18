@@ -2143,6 +2143,7 @@ class App:
         on the handheld (owner 2026-12-03, picked 1b: it ran beside the eject)."""
         from .ingame import extras as ingame_extras    # what the in-game menu changed (This game, a fresher RA list): CartShelf
         ingame_extras.apply_changes(self)              # applies it itself, in both "While playing" modes (one writer)
+        self.device.wifi_back_soon()                   # the Wi-Fi dropped meanwhile: the watcher tries now, not when it would be due
         try:
             from .ingame import controls as ingame_controls    # the Controls tab's change (button layer), saved once
             ingame_controls.apply_changes(self.cfg.data_dir)
@@ -3423,6 +3424,13 @@ class App:
                 if getattr(self, "redraw", None) is not None:
                     self.redraw.force("level row")
 
+    def _network_to_menu(self, now: float) -> None:
+        """The Network row is on the screen: it follows the connection (owner, 2026-12-18: "not connected until it reconnects")."""
+        for item in self.menu.items if self.menu is not None else ():
+            follow = getattr(item, "follow", None)
+            if follow is not None and follow(now) and getattr(self, "redraw", None) is not None:
+                self.redraw.force("network row")
+
     def update(self, dt: float, now: float):
         dt = min(dt, 0.1)  # a game just ran for minutes: don't skip animations
         self.t += dt
@@ -3434,6 +3442,7 @@ class App:
             self.renderer.art.start_prep(self._prep_order())
         self._warm_tick()
         self._levels_to_menu()
+        self._network_to_menu(now)
         if self.loading:
             self._loading_tick()
         seal_stamp.tick(self)

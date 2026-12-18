@@ -67,7 +67,7 @@ class WifiBackgroundTests(unittest.TestCase):
             self.release.set()
             self.wait_done()
         connect.assert_called_once()
-        self.assertEqual(self.app.toast[0], "Wi-Fi on: Home")
+        self.assertEqual(self.app.toast[0], "Wi-Fi is on, not connected yet")     # (no address: never "connected", owner 2026-12-18)
         self.assertIsNone(self.app._bg)
 
     def test_one_job_at_a_time(self):
@@ -126,11 +126,16 @@ class WifiBackgroundTests(unittest.TestCase):
         dev = self.app.device
         dev.conf.set("wifi.ssid", "Home")
         dev.conf.set("wifi.key", "k" * 64)
+        dev.conf.set("wifi.enabled", "1")
         self.app.menu = menus.controls(self.app).load()
         with mock.patch.object(dev, "wifi_scan", return_value=["Home", "Phone"]):
             self.app.open_submenu(menus.wifi_networks(self.app))
             self.wait_done()
         page = self.app.menu
+        self.assertEqual(page.items[0].right, "Not connected")          # chosen, but no address: not "In use" (owner, 2026-12-18)
+        online = mock.patch.object(dev, "ip_address", return_value="192.168.1.50")
+        online.start()
+        self.addCleanup(online.stop)
         page.items[1].action()
         with mock.patch.object(wifi_saved, "_restart", return_value=True):
             self.app.entry.on_done("phone-pass-1")

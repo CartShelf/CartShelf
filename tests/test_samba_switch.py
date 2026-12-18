@@ -45,6 +45,9 @@ class Fake:
         self.conf.set("system.services", " ".join(names))
         return ""
 
+    def network_state(self):
+        return (self.ip != "not connected", ())
+
     def ip_address(self):
         return self.ip
 
@@ -111,7 +114,9 @@ class SwitchTests(unittest.TestCase):
 
     def test_network_row_without_an_address(self):
         self.dev.ip = "not connected"
-        self.assertEqual(menus.network_line(self.dev), "Home")
+        self.assertEqual(menus.network_line(self.dev), "Not connected")
+        self.app.menu.load()
+        self.assertEqual(self.app.menu.items[2].shown(), "SP-1: Not connected")
 
     def question(self, move="a"):
         self.press(move)

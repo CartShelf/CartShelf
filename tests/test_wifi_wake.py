@@ -39,7 +39,8 @@ FAKES = {
                   'esac\n',
     "ping": 'echo "$*" >> "$FAKE/ping.calls"; exit $(cat "$FAKE/ping.exit")\n',
     # (generic example addresses, tools/dev/example_ips.txt: never a real network's)
-    "ip": 'echo "default via 192.168.1.1 dev rename_wlan0"; echo "192.168.1.0/24 dev rename_wlan0 scope link"\n',
+    # ("ip -o -4 addr show": $FAKE/addr, when a test made one)
+    "ip": 'case "$*" in *addr*) cat "$FAKE/addr" 2>/dev/null; exit ;; esac; echo "default via 192.168.1.1 dev rename_wlan0"; echo "192.168.1.0/24 dev rename_wlan0 scope link"\n',
     "pgrep": 'cat "$FAKE/games" 2>/dev/null\n',
 }
 
@@ -110,6 +111,7 @@ class WifiWakeTests(unittest.TestCase):
         env = dict(os.environ, FAKE=self.fake.as_posix(), PATH=self.bin.as_posix() + os.pathsep + os.environ["PATH"],
                    CARTSHELF_WW_PROC=self.proc.as_posix(), CARTSHELF_WW_PIDFILE=(self.fake / "ww.pid").as_posix(),
                    CARTSHELF_WW_ROUTES=(self.fake / "route").as_posix(), CARTSHELF_WIFI_BUSY=(self.fake / "busy").as_posix(),
+                   CARTSHELF_WIFI_NOW=(self.fake / "now").as_posix(),
                    CARTSHELF_WW_CONFS=(self.fake / "knulli.conf").as_posix(), CARTSHELF_WW_NET=(self.fake / "net").as_posix(),
                    CARTSHELF_WW_INIT=(self.fake / "S20connman").as_posix(),
                    CARTSHELF_WW_GAP="0", CARTSHELF_WW_LISTED="4")
@@ -357,6 +359,42 @@ class WifiWakeTests(unittest.TestCase):
         (self.fake / "ww.pid").unlink()
         self.run_for(300)
         self.assertEqual(self.tries(), 1)
+
+    def test_cartshelf_back_from_a_game_asks_for_a_try_now(self):
+        """owner 2026-12-18: when a game closes and the Wi-Fi is gone. The network isn't even listed: tried all the same, once per ask"""
+        self.drop(services="")
+        (self.fake / "now").write_text("")
+        self.run_for(30)                                              # one look: far less than LOST
+        self.assertEqual(self.tries(), 1)
+        self.assertFalse((self.fake / "now").exists())
+
+    def test_asked_while_a_game_still_runs_or_connected(self):
+        self.drop()
+        (self.fake / "now").write_text("")
+        self.running("/usr/bin/retroarch", "-L", "core.so", "/userdata/roms/snes/A.sfc")
+        self.run_for(45)
+        self.assertEqual(self.tries(), 0)                             # games first
+        (self.fake / "ww.pid").unlink()
+        shutil.rmtree(self.proc / "777")
+        self.ping_ok(True)
+        self.wifi(True, True)
+        self.route(True)
+        (self.fake / "now").write_text("")
+        self.run_for(45)
+        self.assertEqual((self.tries(), (self.fake / "now").exists()), (0, False))    # nothing to do, and not kept for later
+
+    def test_connected_without_an_address(self):
+        """connman says connected, the network gave no address: off and on (with one, a network without a way out, it is left alone)"""
+        for addr, tries in (("", 1), ("3: wlan0    inet 169.254.7.7/16 scope link wlan0\n", 1), ("3: wlan0    inet 192.168.1.60/24 scope global wlan0\n", 0)):
+            with self.subTest(addr=addr):
+                self.setUp()
+                self.ping_ok(True)
+                self.drop(services=f"*R Home Net             wifi_00aa_{HOME}_managed_psk\n")
+                self.wifi(True, True)
+                self.fixed("enable", 1)
+                (self.fake / "addr").write_text("1: lo    inet 127.0.0.1/8 scope host lo\n" + addr, newline="\n")
+                self.run_for(300)
+                self.assertEqual(self.tries(), tries)
 
     def test_cartshelf_itself_is_no_game(self):
         self.drop(fixed_by=1)

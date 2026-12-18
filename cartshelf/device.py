@@ -48,6 +48,9 @@ ES_SYSTEMS = (Path("/userdata/system/configs/emulationstation/es_systems.cfg"),
               Path("/usr/share/emulationstation/es_systems.cfg"))
 VERSION_FILES = (Path("/usr/share/batocera/batocera.version"), Path("/usr/share/knulli/knulli.version"))
 WIFI_BUSY = Path("/var/run/cartshelf-wifi-busy")       # see Device.wifi_busy
+WIFI_NOW = Path("/var/run/cartshelf-wifi-now")         # see Device.wifi_back_soon
+ROUTES = Path("/proc/net/route")
+NET = Path("/sys/class/net")
 # a key may hold a quoted game name with spaces and brackets: n64["Dr. Mario 64 (USA).zip"].core
 # (Knulli's per-game settings; 2026-11-22, the per-game Emulator item needs to read and replace them)
 _LINE = re.compile(r'^\s*(#?)\s*((?:[A-Za-z0-9_.\-]|\[\"[^"]*\"\])+)\s*=(.*)$')
@@ -274,13 +277,49 @@ class Device:
         with self.wifi_busy():
             self.run(helper("wifi"), "disable", timeout=15)
 
+    def wifi_back_soon(self) -> bool:
+        """A game has ended (owner 2026-12-18): when there is no connection, device/knulli/wifi-wake.sh, which waits while a game runs, tries
+        at its next look (within 20 s) instead of when it would be due. Only small files are read here: no program, no waiting."""
+        if not self.live or self.network_state()[0]:
+            return False
+        if not self.wifi_enabled() or not self.conf.get("wifi.ssid"):
+            return False
+        try:
+            WIFI_NOW.write_text("", encoding="utf-8")
+        except OSError:
+            return False
+        return True
+
     # -- information --------------------------------------------------------
 
+    @staticmethod
+    def link_up(name: str) -> bool:
+        """False: that interface is off or has lost its network. It can keep its old IP address then."""
+        link = NET / name / "carrier"
+        try:
+            return link.read_text(encoding="ascii").strip() != "0"
+        except FileNotFoundError:
+            return True                            # can't tell
+        except OSError:
+            return False                           # (reading it fails while the interface is off)
+
+    def network_state(self) -> tuple:
+        """(a way out over a link that is up, what that was read from). Cheap: two or three small files, no program."""
+        try:
+            lines = ROUTES.read_text(encoding="ascii", errors="replace").splitlines()[1:]
+        except OSError:
+            return (False, ())
+        ways = [f[0] for f in (line.split() for line in lines) if len(f) >= 3 and f[0] != "lo" and f[1] == "00000000"]
+        state = tuple((name, self.link_up(name)) for name in ways)
+        return (any(up for _name, up in state), state)
+
     def ip_address(self) -> str:
+        """The address, or "not connected": also when the link is gone and only its old address is left, or when the network gave none
+        (169.254...: the device's own stand-in)."""
         out = self.run("ip", "-o", "-4", "addr", "show")
         for line in (out or "").splitlines():
             m = re.search(r"\d+:\s+(\S+)\s+inet\s+([\d.]+)", line)
-            if m and m.group(1) != "lo":
+            if m and m.group(1) != "lo" and not m.group(2).startswith("169.254.") and self.link_up(m.group(1)):
                 return m.group(2)
         return "not connected"
 
