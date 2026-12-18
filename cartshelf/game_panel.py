@@ -19,12 +19,6 @@ import pygame
 
 TAB_GAME, TAB_SYS, TAB_SET, TAB_CTL, TAB_SC = "This game", "This system", "Settings", "Controls", "Shortcuts"
 ORANGE = (255, 166, 38)
-SETTINGS = (("Aspect ratio", "ratio", "RATIOS", "Shape of the game picture."),
-            ("Integer scaling", "integerscale", "ON_OFF", "Whole-pixel scaling: sharpest, may leave borders."),
-            ("Smooth picture", "smooth", "ON_OFF", "Bilinear filtering."),
-            ("Shader", "shaderset", "SHADERS", "Screen effects such as scanlines."),
-            ("Rewind", "rewind", "ON_OFF", "Hold MENU + Left in a game to go back. Uses a little more power."),
-            ("Resume prompt", "autosave", "ON_OFF", "Saves when you quit a game; next time asks Resume or Start over."))
 # CartShelf's action -> Knulli's button name (shortcuts.BUTTONS); MENU and the volume keys are never a shortcut's button
 ACTION_BUTTON = {"a": "a", "b": "b", "x": "x", "y": "y", "l": "pageup", "r": "pagedown", "l2": "l2", "r2": "r2",
                  "start": "start", "select": "select", "up": "up", "down": "down", "left": "left", "right": "right"}
@@ -48,27 +42,19 @@ class Ctx:
 
 # -- which emulator ---------------------------------------------------------------------------------------------------------------
 
+def _file(game) -> str:
+    return game.path.name if game is not None else ""
+
+
 def emulator_of(app, sid: str, game=None) -> str:
-    """The emulator that will run it: this game's line, the system's, else es_systems.cfg's default (device.cores, default first)."""
-    from .menus import game_key
-    conf = app.device.conf
-    emu = (conf.get(game_key(game, "emulator")) if game is not None else "") or conf.get(f"{sid}.emulator") or ""
-    if emu:
-        return emu
-    cores = app.device.cores().get(sid) or []
-    if cores:
-        return cores[0][0]
-    return KNULLI_DEFAULT.get(sid, "libretro")      # no es_systems.cfg (the PC dev run): Knulli's own defaults
-
-
-# Knulli's default emulator where it isn't RetroArch (es_systems.cfg on SP 1, 4 and 6, 2026-12-18; SP 6's fake08 PICO-8 is
-# RetroArch, which es_systems.cfg tells us on that SP)
-KNULLI_DEFAULT = {"nds": "advanced_drastic", "psp": "ppsspp", "pico8": "lexaloffle", "scummvm": "scummvm",
-                  "saturn": "yabasanshiro", "ports": "sh"}
+    """The emulator that will run it (emu_rows.emulator: this game's line, the system's, else es_systems.cfg's default)."""
+    from . import emu_rows
+    return emu_rows.emulator(app.device.conf, app.device.cores(), sid, _file(game))
 
 
 def is_retroarch(app, sid: str, game=None) -> bool:
-    return sid != "ports" and emulator_of(app, sid, game) == "libretro"
+    from . import emu_rows
+    return emu_rows.is_retroarch(app.device.conf, app.device.cores(), sid, _file(game))
 
 
 def tabs_for(ctx) -> list:
@@ -157,13 +143,8 @@ def _change_for(ctx):
     return [it]
 
 
-def _words(options, value) -> str:
-    return next((w for v, w in options if v == value), str(value))
-
-
 def _settings_rows(ctx):
     from . import menus
-    from .ingame import retroarch
     app, conf, sid = ctx.app, ctx.app.device.conf, ctx.system.id
     out = _change_for(ctx)
     game = ctx.game if ctx.scope == "game" else None
@@ -173,31 +154,11 @@ def _settings_rows(ctx):
         sys_page = menus.system_settings(app, sid)
         out.append(next(it for it in sys_page.items if it.label == "Emulator"))
     from . import emu_rows
-    ra = is_retroarch(app, sid, game)
-    shared = None if ra else emu_rows.SHARED.get(emulator_of(app, sid, game), ())
-    for label, key, table, help_text in SETTINGS:
-        if key == "rewind" and sid in retroarch.NO_REWIND:
-            continue                   # (owner 2026-12-18: leave it off and hidden where Knulli never rewinds)
-        if shared is not None and key not in shared:
-            continue                   # (owner: no rows that do nothing; this emulator doesn't read it)
-        out.append(_level_row(ctx, label, key, [o for o in getattr(menus, table) if o[0] != ""], help_text))
-    for label, key, options, help_text in emu_rows.rows_for(app, sid, game):
-        out.append(_level_row(ctx, label, key, options, help_text))
+    for r in emu_rows.model(conf, app.device.cores(), sid, ctx.system.short, _file(game), ctx.scope if game is not None else "system"):
+        it = menus.conf_choice(app, r["label"], r["here"], [("", r["inherit"])] + r["options"], r["help"])
+        it.dot = True                  # an orange dot when set at this level (draw)
+        out.append(it)
     return out
-
-
-def _level_row(ctx, label, key, options, help_text):
-    """A knulli.conf row at the panel's level, its first choice "<system>: <value above>" / "Every game: <value>"."""
-    from . import menus
-    conf, sid = ctx.app.device.conf, ctx.system.id
-    game = ctx.game if ctx.scope == "game" else None
-    here = menus.game_key(game, key) if game is not None else f"{sid}.{key}"
-    above = (conf.get(f"{sid}.{key}") or conf.get(f"global.{key}")) if game is not None else conf.get(f"global.{key}")
-    words = _words(options, above) if above else "Default"
-    inherit = f"{ctx.system.short}: {words}" if game is not None else f"Every game: {words}"
-    it = menus.conf_choice(ctx.app, label, here, [("", inherit)] + list(options), help_text)
-    it.dot = True                      # an orange dot when set at this level (draw)
-    return it
 
 
 def _shortcut_rows(ctx):

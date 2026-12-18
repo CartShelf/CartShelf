@@ -8,6 +8,19 @@ ROWS[name] -> [(label, key, [(value, words), ...], help)]; name = the RetroArch 
 from __future__ import annotations
 
 ON_OFF = [("1", "On"), ("0", "Off")]
+# RetroArch's rows for every RetroArch system (the old Game Settings page's; menus.RATIOS / SHADERS without their Default)
+RATIOS = [("auto", "Auto"), ("4/3", "4:3"), ("16/9", "16:9"), ("3/2", "3:2"), ("core", "Core provided"),
+          ("squarepixel", "Square pixels"), ("full", "Full screen")]
+SHADERS = [("none", "None"), ("sharp-bilinear-simple", "Sharp bilinear"), ("scanlines", "Scanlines"), ("retro", "Retro"),
+           ("enhanced", "Enhanced"), ("curvature", "Curvature"), ("zfast", "zfast CRT")]
+COMMON = [("Aspect ratio", "ratio", RATIOS, "Shape of the game picture."),
+          ("Integer scaling", "integerscale", ON_OFF, "Whole-pixel scaling: sharpest, may leave borders."),
+          ("Smooth picture", "smooth", ON_OFF, "Bilinear filtering."),
+          ("Shader", "shaderset", SHADERS, "Screen effects such as scanlines."),
+          ("Rewind", "rewind", ON_OFF, "Hold MENU + Left in a game to go back. Uses a little more power."),
+          ("Resume prompt", "autosave", ON_OFF, "Saves when you quit a game; next time asks Resume or Start over.")]
+# Knulli never rewinds these (configgen libretroConfig.systemNoRewind): the row is left out (owner 2026-12-18)
+NO_REWIND = ("sega32x", "psx", "zxspectrum", "n64", "dreamcast", "atomiswave", "naomi", "saturn")
 
 ROWS = {
     # PlayStation (RetroArch pcsx_rearmed; libretroConfig.py controller1_pcsx, libretroOptions.py)
@@ -67,22 +80,74 @@ SHARED = {"ppsspp": ("ratio",), "advanced_drastic": (), "lexaloffle": (), "yabas
 KNULLI_CORE = {"psx": "pcsx_rearmed", "n64": "parallel_n64", "dreamcast": "flycastvl"}
 
 
-def name_for(app, sid: str, game=None) -> str:
+# Knulli's default emulator where it isn't RetroArch (es_systems.cfg on SP 1, 4 and 6, 2026-12-18; SP 6's fake08 PICO-8 is
+# RetroArch, which es_systems.cfg tells us on that SP)
+KNULLI_DEFAULT = {"nds": "advanced_drastic", "psp": "ppsspp", "pico8": "lexaloffle", "scummvm": "scummvm",
+                  "saturn": "yabasanshiro", "ports": "sh"}
+
+
+# -- without pygame: CartShelf's panel (game_panel.py) and the in-game menu's Settings / Shortcuts tabs (the watcher) ---------------
+
+def game_key(sid: str, file: str, key: str) -> str:
+    """Knulli's per-game key: <system>["<rom file name>"].<key> (menus.game_key)."""
+    return f'{sid}["{file}"].{key}'
+
+
+def emulator(conf, cores: dict, sid: str, file: str = "") -> str:
+    """The emulator that will run it: this game's line, the system's, else es_systems.cfg's default (`cores` = device.cores())."""
+    emu = (conf.get(game_key(sid, file, "emulator")) if file else "") or conf.get(f"{sid}.emulator") or ""
+    if emu:
+        return emu
+    got = cores.get(sid) or []
+    return got[0][0] if got else KNULLI_DEFAULT.get(sid, "libretro")
+
+
+def is_retroarch(conf, cores, sid: str, file: str = "") -> bool:
+    return sid != "ports" and emulator(conf, cores, sid, file) == "libretro"
+
+
+def name_of(conf, cores, sid: str, file: str = "") -> str:
     """The ROWS key for what runs it: the core for RetroArch, else the emulator."""
-    from .game_panel import emulator_of
-    from .menus import game_key
-    emu = emulator_of(app, sid, game)
+    emu = emulator(conf, cores, sid, file)
     if emu != "libretro":
         return emu
-    conf = app.device.conf
-    core = (conf.get(game_key(game, "core")) if game is not None else "") or conf.get(f"{sid}.core") or ""
+    core = (conf.get(game_key(sid, file, "core")) if file else "") or conf.get(f"{sid}.core") or ""
     if core:
         return core
-    for e, c in app.device.cores().get(sid) or []:
+    for e, c in cores.get(sid) or []:
         if e == "libretro" and c:
             return c
     return KNULLI_CORE.get(sid, "")
 
 
-def rows_for(app, sid: str, game=None) -> list:
-    return ROWS.get(name_for(app, sid, game), [])
+def words_of(options, value) -> str:
+    return next((w for v, w in options if v == value), str(value))
+
+
+def model(conf, cores, sid: str, short: str, file: str = "", scope: str = "game") -> list:
+    """The Settings rows at a level (scope "game" with `file`, else the system): each {"key", "label", "options", "here" (the
+    knulli.conf key at this level), "value" (set here, "" = not), "inherit" (the first choice's words: "<short>: <value above>"
+    / "Every game: <value>"), "help"}. Only rows this emulator really reads (owner 2026-12-18)."""
+    file = file if scope == "game" else ""
+    ra = is_retroarch(conf, cores, sid, file)
+    shared = None if ra else SHARED.get(emulator(conf, cores, sid, file), ())
+    rows = []
+    for label, key, options, help_text in COMMON:
+        if key == "rewind" and sid in NO_REWIND:
+            continue                   # (owner 2026-12-18: leave it off and hidden where Knulli never rewinds)
+        if shared is not None and key not in shared:
+            continue                   # (owner: no rows that do nothing; this emulator doesn't read it)
+        rows.append((label, key, options, help_text))
+    rows += ROWS.get(name_of(conf, cores, sid, file), [])
+    out = []
+    for label, key, options, help_text in rows:
+        here = game_key(sid, file, key) if file else f"{sid}.{key}"
+        above = (conf.get(f"{sid}.{key}") or conf.get(f"global.{key}")) if file else conf.get(f"global.{key}")
+        words = words_of(options, above) if above else "Default"
+        out.append({"key": key, "label": label, "options": list(options), "here": here, "value": conf.get(here) or "",
+                    "inherit": f"{short}: {words}" if file else f"Every game: {words}", "help": help_text})
+    return out
+
+
+def scope_words(scope: str, short: str) -> str:
+    return "This game" if scope == "game" else f"Every {short} game"

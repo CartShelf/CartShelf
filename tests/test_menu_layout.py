@@ -110,6 +110,10 @@ class LayoutTests(unittest.TestCase):
             # 2026-12-16), Display & Sound (Closing the lid, 2026-12-16) and the Game Boy / Game Boy Color / Game Boy Advance
             # pages (colour rows, 2026-12-16). Every other page stays at 7.
             limit = 12 if page.tiles else 8 if page.title in EIGHT_ROW_PAGES else 7     # (START: 12 tiles fill the 4 x 3 grid, 2026-12-18)
+            if getattr(page, "panel", False):
+                # This game / a system's panel (game_panel.py, owner's picks 2026-12-18): every setting its emulator really reads,
+                # PS1 / N64 have 10 - 11; it scrolls like the in-game menu ("allow scrolling if we must", owner 2026-12-01)
+                continue
             self.assertLessEqual(len(page.items), limit, f"{page.title}: {[i.label for i in page.items]}")
         return pages
 

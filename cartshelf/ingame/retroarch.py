@@ -180,7 +180,7 @@ def config_value(configs, key: str, default: str = "") -> str:
 # Rewind (owner's pick A, 2026-12-18). RetroArch's network REWIND is "one frame when sent as a command" (command.h): each one steps
 # back one stored state (rewind_granularity frames; Knulli sets 2). So "10 seconds" = 10 * 60 / 2 commands, one a frame: the game
 # plays backwards for as long as holding MENU + Left would. Knulli turns rewind on only for systems not in its systemNoRewind.
-NO_REWIND = ("sega32x", "psx", "zxspectrum", "n64", "dreamcast", "atomiswave", "naomi", "saturn")
+from ..emu_rows import NO_REWIND    # noqa: E402 - Knulli never rewinds these (configgen systemNoRewind)
 FRAME_S = 1 / 60
 
 
