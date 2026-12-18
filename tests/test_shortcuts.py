@@ -47,6 +47,15 @@ class Shortcuts(unittest.TestCase):
         self.assertEqual(b["save_state"], "pageup")
         self.assertEqual(sc.effective(conf, "all")["rewind"], "l2")
 
+    def test_l1_r1_options_are_hotkey_l1_r1(self):
+        """configgen reads hotkey_l1 / hotkey_r1 for the actions on pageup / pagedown (values stay pageup / pagedown)."""
+        self.assertEqual(sc.option("pageup"), "hotkey_l1")
+        self.assertEqual(sc.option("pagedown"), "hotkey_r1")
+        self.assertEqual(sc.option("left"), "hotkey_left")
+        b = sc.effective(Conf(**{"global.hotkey_l1": "left"}), "all")       # screenshot moved onto Left: rewind loses it
+        self.assertEqual(b["screenshot"], "left")
+        self.assertIsNone(b["rewind"])
+
     def test_knullis_conflict_rule(self):
         """configgen: the action that was on the new button loses it (rewind to Y: no save state)."""
         b = sc.resolve({"left": "y"})

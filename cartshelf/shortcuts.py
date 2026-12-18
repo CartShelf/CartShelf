@@ -56,12 +56,18 @@ def _chain(scope: str, game=None, system: str = "") -> list:
     return order[order.index(scope):]
 
 
+def option(btn: str) -> str:
+    """The knulli.conf option that moves the action on default button `btn`: L1 / R1 are pageup / pagedown inside configgen but
+    their options are hotkey_l1 / hotkey_r1 (libretroControllers.py); the VALUES stay pageup / pagedown (es_features choices)."""
+    return {"pageup": "hotkey_l1", "pagedown": "hotkey_r1"}.get(btn, f"hotkey_{btn}")
+
+
 def _moves(conf, prefixes: list) -> dict:
     """{default button: new button} as Knulli would read them, the first prefix that sets one winning."""
     out = {}
     for btn in set(DEFAULTS.values()):
         for p in prefixes:
-            v = (conf.get(f"{p}hotkey_{btn}", "") or "").strip().lower()
+            v = (conf.get(f"{p}{option(btn)}", "") or "").strip().lower()
             if v not in UNSET:
                 out[btn] = v
                 break
@@ -126,9 +132,9 @@ def _write(conf, scope, game, system, want: dict) -> None:
     for act, dflt in DEFAULTS.items():
         new = want.get(act, base.get(act))
         if new == base.get(act) or new is None or act not in SHOWN:     # (actions without a row are never moved here)
-            conf.set(f"{p}hotkey_{dflt}", "")
+            conf.set(f"{p}{option(dflt)}", "")
         else:
-            conf.set(f"{p}hotkey_{dflt}", new)
+            conf.set(f"{p}{option(dflt)}", new)
 
 
 def assign(conf, row: str, new, scope: str = "game", game=None, system: str = "") -> dict:
@@ -161,7 +167,7 @@ def reset(conf, scope: str = "game", game=None, system: str = "") -> None:
     """Every shortcut back to what the scopes above give (at "all": Knulli's defaults)."""
     p = prefix(scope, game, system)
     for btn in set(DEFAULTS.values()):
-        conf.set(f"{p}hotkey_{btn}", "")
+        conf.set(f"{p}{option(btn)}", "")
 
 
 def scope_words(scope: str, game=None, system_name: str = "") -> str:
