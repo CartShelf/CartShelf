@@ -36,7 +36,7 @@ class _Log:
 
 log = _Log()
 
-KIT_VERSION = 15                    # 11: the Controls tab (button mapper, 2026-12-17); 14: Rewind / RetroArch menu rows,
+KIT_VERSION = 16                    # 11: the Controls tab (button mapper, 2026-12-17); 14: Rewind / RetroArch menu rows,
 #                                     31 px rows, see-through help, "Change for" (2026-12-18; above other branches' 12 / 13) 15: rows 116 / 30 (SP 4)
 MAGIC = b"CSK1"
 FOLDER = "ingame"
@@ -1137,7 +1137,7 @@ def draw_set_pieces(settings: dict, panel=None) -> tuple:
         pill[str(i)] = list(ml.colour(i))
     for n, w in enumerate(words["values"]):
         out[f"w_off_{n}"] = _see(look.set_words(w, "off"))
-        out[f"w_ink_{n}"] = _see(look.set_words(f"< {w} >", "ink"))
+        out[f"w_ink_{n}"] = _see(look.set_words(look.ink_words(w), "ink"))
     out["dot"] = _see(look.set_dot())
     chips = []
     if words["sc"]:

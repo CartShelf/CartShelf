@@ -529,6 +529,14 @@ def _row_y(pos: int) -> int:
     return kit.ROW_TOP + pos * kit.ROW_PITCH - kit.ROW_PITCH // 2 + 2
 
 
+NO_ARROWS = ("All shortcuts",)      # Reset to default: A acts, Left / Right do nothing (SP 4 check 2026-12-18)
+
+
+def ink_words(words: str) -> str:
+    """A chosen value's words: "< x >" where Left / Right change it, plain where they don't."""
+    return words if words in NO_ARROWS else f"< {words} >"
+
+
 def _value(c, words: str, i: int, chosen: bool, y: int) -> None:
     """The value at the row's right: grey words, or (chosen) "< words >" on a pill of the row's colour."""
     from . import kit
@@ -538,7 +546,7 @@ def _value(c, words: str, i: int, chosen: bool, y: int) -> None:
         t = set_words(words, "off")
         c.blit(t, (right - t.get_width(), cy - t.get_height() // 2))
         return
-    t = set_words(f"< {words} >", "ink")
+    t = set_words(ink_words(words), "ink")
     w = t.get_width() + 28
     c.blit(set_cap(i, "l"), (right - w, cy - 14))
     pygame.draw.rect(c, _ml().colour(i), (right - w + 14, cy - 14, w - 28, 28))
