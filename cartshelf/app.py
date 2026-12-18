@@ -3559,7 +3559,7 @@ class App:
                 or (self.studio is not None and self.studio.busy)
                 or self.cam != float(self.index) or self.home_cam != float(self.home_i)
                 or self.shelf_t < 1.0 or self.toast is not None or self.wizard is not None
-                or self.entry is not None or self.fx.active(self.t) or self.pending is not None
+                or self.fx.active(self.t) or self.pending is not None      # (the keyboard: redraw.caret_on, 2026-12-18)
                 or self.scanning is not None or self._spin is not None
                 or (self.page is not None and self.page.get("update") is not None and self.input.is_down("a"))
                 or self.start_hold.down or self.switcher is not None or self.filter_pick is not None

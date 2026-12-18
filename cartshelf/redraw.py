@@ -58,14 +58,14 @@ SETTLE = 2               # frames drawn after the last one drawn for a reason
 OFF = "off"              # Redraw(enabled=False): every frame drawn, as before
 
 SCALARS = (int, float, str, bool, type(None), bytes)
-N_EXTRAS = 6             # _extras' values, the last of every values() list
+N_EXTRAS = 7             # _extras' values, the last of every values() list
 SMALL = 16               # a dict with more entries is a table or a cache: by identity (and size when plain), not walked
 # values that change on a still screen without changing the picture (checked frame by frame on the PC, 2026-12-04)
 IGNORE = {
     "app": {"t", "_last_frame", "_renders", "_redraw_why", "redraw", "_frame_present",
             "_remote_checked",                             # (the remote launch's poll time, every 0.5 s: SP re-run 2026-12-05)
             "_foreign_at", "_foreign_seen", "_foreign_full", "_sound_rested", "last_press"},                  # (rest.py's clocks: _foreign_at drew every 3 s on SP 2, 2026-12-10)                            # (the remote launch's poll time, every 0.5 s: SP re-run 2026-12-05)
-    "renderer": {"prefetch_ms", "_warmed", "_scratch",
+    "renderer": {"prefetch_ms", "_warmed", "_scratch", "_look_t",       # (_look_t: the Look pages' cart zoom's clock)
                  "_battery"},                              # ((read time, value): the value is in "battery" below; SP 2 2026-12-10)    # (prefetch's timing; warm_shelf's off-screen draw and its list)
     "art": {"drawn_last", "loaded_last", "built_last", "made_last", "fits_last"},
 }
@@ -75,7 +75,7 @@ IGNORE = {
 SKIP = {"app": {"perf", "remote_cmd", "sounds", "saver", "fx", "levels", "remote", "device", "gpu_watch", "nap"}}
 # never named as a probe find's source: clocks and counters that change on every frame, drawn or not
 NOISE = {"app._foreign_at", "app._sound_rested", "app._foreign_seen", "app._foreign_full", "app.last_press", "renderer._battery", "app.t", "app._last_frame", "app._renders", "app._redraw_why", "app._frame_present", "app._remote_checked", "app.redraw",
-         "renderer.prefetch_ms"}
+         "renderer.prefetch_ms", "renderer._look_t"}
 NOISE_IN = ("app.perf.", "app.remote_cmd.", "app.nap.", "app.gpu_watch.",     # (whole objects: their counters)
             "app.redraw.", "app.renderer.",     # (this module's own; the Renderer again: read as renderer.*)
             "app.fx.")                          # (an effect that runs is App.animating: drawn, never a probe's find)
@@ -159,11 +159,20 @@ def _status(app):
     return tuple(sorted(latest.items())) if isinstance(latest, dict) else _val(latest)
 
 
+def caret_on(app):
+    """The on-screen keyboard's blinking caret (ui.Renderer._keyboard, 2 Hz): its phase, None while no keyboard is open. The
+    keyboard is drawn when it blinks or a button is pressed, not every frame (2026-12-18: SP 5 measured 112 % CPU on it)."""
+    if getattr(app, "entry", None) is None:
+        return None
+    return int(time.monotonic() * 2) % 2
+
+
 def _extras(app, names, values) -> None:
     r = app.renderer
     extra = (("clock", r.clock_text), ("battery", lambda: (r.battery(), r.charging())), ("warmth", app.warmth_tint),
              ("saver", lambda: getattr(getattr(app, "saver", None), "state", None)),
              ("status", lambda: _status(app)),
+             ("caret", lambda: caret_on(app)),
              ("screen", lambda: (app.canvas.get_size(), id(app.canvas), id(getattr(app, "window", None)))))
     for name, read in extra:
         try:
@@ -194,6 +203,8 @@ def live(app, now: float):
     r = app.renderer
     if r.level_moving(now):
         return "level card"
+    if getattr(r, "look_easing", None) is not None and r.look_easing(app):
+        return "look zoom"
     if app.video is not None and getattr(app.video, "wants_frames", True):
         return "video"
     pointer = getattr(app, "pointer", None)

@@ -416,20 +416,28 @@ class Renderer:
     LOOK_ZOOM = 0.6     # carts on the Look pages (Theme, Background, Shelf, Bar): smaller, so the wall / desk shows
     LOOK_ZOOM_S = 0.25  # seconds to shrink or grow back
 
+    @staticmethod
+    def _look_want(app) -> float:
+        menu = app.menu
+        return 1.0 if menu is None or not getattr(menu, "small_carts", False) or getattr(menu, "hold", None) is not None else 0.0
+
+    def look_easing(self, app) -> bool:
+        """The carts are still shrinking or growing back (redraw.live: drawn at full rate until they get there)."""
+        return getattr(self, "_look_p", 1.0) != self._look_want(app)
+
     def look_zoom(self, app, base: float) -> float:
         """The carts' zoom: `base` (the Games / Systems size), or LOOK_ZOOM whatever that size is while a Look page
         with small_carts is open; eased over
         LOOK_ZOOM_S on the animation clock (owner 2026-12-16: "you can't even see the background")."""
-        menu = app.menu
-        want = 1.0 if menu is None or not getattr(menu, "small_carts", False) or getattr(menu, "hold", None) is not None else 0.0
+        want = self._look_want(app)
         now = app.t
-        p, last = getattr(self, "_look_p", (1.0, now))
+        p, last = getattr(self, "_look_p", 1.0), getattr(self, "_look_t", now)
         if not app.cfg.animations:
             p = want
         else:
             step = max(0.0, now - last) / self.LOOK_ZOOM_S
             p = min(want, p + step) if want > p else max(want, p - step)
-        self._look_p = (p, now)
+        self._look_p, self._look_t = p, now     # (the size alone is a picture value; its clock is left out: redraw.IGNORE)
         e = p * p * (3 - 2 * p)                     # smoothstep: 0 = small, 1 = full size
         return self.LOOK_ZOOM + (base - self.LOOK_ZOOM) * e
 
@@ -1963,15 +1971,15 @@ class Renderer:
         from .keyboard import LAYER_NAMES
         e = app.entry
         rect = self._panel(c, 680, 400)
-        c.blit(font(P(24)).render(e.title, True, (255, 255, 255)), (rect.x + P(24), rect.y + P(16)))
+        c.blit(text(P(24), e.title, (255, 255, 255)), (rect.x + P(24), rect.y + P(16)))     # (remembered: art.text)
         field = pygame.Rect(rect.x + P(24), rect.y + P(50), rect.w - P(48), P(44))
         pygame.draw.rect(c, (12, 12, 16), field, border_radius=P(8))
         pygame.draw.rect(c, (90, 90, 100), field, P(1), border_radius=P(8))
         f = font(P(26))
-        text = e.shown()
-        while text and f.size(text)[0] > field.w - P(30):
-            text = text[1:]
-        img = f.render(text, True, (255, 255, 255))
+        typed = e.shown()
+        while typed and f.size(typed)[0] > field.w - P(30):
+            typed = typed[1:]
+        img = f.render(typed, True, (255, 255, 255))
         c.blit(img, (field.x + P(12), field.y + P(11)))
         if int(time.monotonic() * 2) % 2 == 0:
             cx = field.x + P(14) + img.get_width()
@@ -1979,7 +1987,6 @@ class Renderer:
 
         rows = e.rows
         top = rect.y + P(112)
-        kf = font(P(22))
         boxes = []
         for r, keys in enumerate(rows):
             boxes.append([])
@@ -1996,7 +2003,7 @@ class Renderer:
                 colour = (230, 230, 236) if selected else (58, 58, 68)
                 pygame.draw.rect(c, colour, box, border_radius=P(8))
                 label = LAYER_NAMES[(e.layer + 1) % len(LAYER_NAMES)] if key == "aA#" else key
-                kimg = kf.render(label, True, (20, 20, 24) if selected else (240, 240, 245))
+                kimg = text(P(22), label, (20, 20, 24) if selected else (240, 240, 245))     # remembered, not drawn each frame
                 c.blit(kimg, (box.centerx - kimg.get_width() / 2, box.centery - kimg.get_height() / 2))
                 x += kw + gap
         pointer.keys(boxes, "entry-key")
@@ -2004,7 +2011,7 @@ class Renderer:
             self._keyboard_hints(c, rect)
         else:                       # the handheld: no mouse, the line of words as ever
             hint = "A type   B delete   Y shift   X space   START done   SELECT cancel"
-            himg = font(P(17)).render(hint, True, (170, 170, 180))
+            himg = text(P(17), hint, (170, 170, 180))
             c.blit(himg, (rect.centerx - himg.get_width() / 2, rect.bottom - P(30)))
 
     KEYBOARD_HINTS = (("A", "Type"), ("B", "Delete"), ("Y", "Shift"), ("X", "Space"), ("START", "Done"), ("SELECT", "Cancel"))
