@@ -72,6 +72,30 @@
       "where": "Your own pictures",
       "rank": 3,
       "importance": 22
+    },
+    {
+      "icon": "",
+      "head": "Smaller carts while styling",
+      "line": "Carts shrink on the Look pages so you can see the wall and desk.",
+      "where": "START > Look",
+      "rank": 3,
+      "importance": 35
+    },
+    {
+      "icon": "controllers",
+      "head": "Menu slides closed",
+      "line": "The in-game menu now slides away when you go back to the game.",
+      "where": "Press MENU in a game",
+      "rank": 3,
+      "importance": 24
+    },
+    {
+      "icon": "",
+      "head": "Lighter keyboard",
+      "line": "The on-screen keyboard no longer keeps the processor busy.",
+      "where": "Any text entry",
+      "rank": 3,
+      "importance": 18
     }
   ],
   "0.9.12": [
