@@ -2673,7 +2673,8 @@ class App:
         self.kiosk = kiosk_mod.from_config(self.cfg, self.kiosk.can_lock)
         menus.KIOSK[0] = self.kiosk
         from . import screensaver
-        self.saver.set_options(minutes=self.cfg.screensaver_minutes, blank_s=screensaver.dark_s(self.cfg) if self.build == "pc" else self.cfg.screensaver_blank_s)
+        self.saver.set_options(minutes=self.cfg.screensaver_minutes, blank_s=screensaver.dark_s(self.cfg) if self.build == "pc" else
+                               screensaver.lite_blank(self.cfg) if self.build == "lite" else self.cfg.screensaver_blank_s)
         self.set_saver_style()
         self.renderer.art.clear()
         self.renderer._warmed.clear()

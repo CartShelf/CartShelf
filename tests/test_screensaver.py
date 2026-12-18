@@ -117,17 +117,29 @@ class OptionTests(unittest.TestCase):
     def test_from_config_defaults_per_build(self):
         lite = ss.from_config(SimpleNamespace(profile="rg34xx-sp"))
         pc = ss.from_config(SimpleNamespace(profile="pc", screensaver_style="art"), art=arts(3))
-        self.assertEqual((lite.mode, lite.minutes, lite.blank_s), (ss.DIM, 3, 60))
+        self.assertEqual((lite.mode, lite.minutes, lite.blank_s), (ss.DIM, 3, 0))      # the spotlight: never black (owner 2026-12-18)
         self.assertEqual((pc.mode, pc.minutes), (ss.SHOW, 5))
         self.assertIsNotNone(pc.slideshow)
         pc = ss.from_config(SimpleNamespace(profile="pc"), art=arts(3))                  # the lamp (owner, 2026-11-25)
         self.assertEqual((pc.mode, pc.minutes, pc.blank_s, pc.slideshow), (ss.DIM, 5, 600, None))
 
     def test_from_config_saved_values(self):
-        s = ss.from_config(SimpleNamespace(profile="rg34xx-sp", screensaver_minutes=10, screensaver_blank_s=120))
+        s = ss.from_config(SimpleNamespace(profile="rg34xx-sp", screensaver_minutes=10, screensaver_blank_s=120, screensaver_style="dim"))
         self.assertEqual((s.minutes, s.blank_s), (10, 120))
+        s = ss.from_config(SimpleNamespace(profile="rg34xx-sp", screensaver_minutes=10, screensaver_blank_s=120))   # saved before 0.9.14
+        self.assertEqual((s.minutes, s.blank_s), (10, 0))
         s = ss.from_config(SimpleNamespace(profile="pc", screensaver_minutes=10, screensaver_blank_s=120, screensaver_dark_m=30))
         self.assertEqual((s.minutes, s.blank_s), (10, 1800))
+
+    def test_handheld_looks(self):
+        def look(**kw):
+            return ss.lite_look(SimpleNamespace(**kw)), ss.lite_blank(SimpleNamespace(**kw))
+        self.assertEqual(look(), ("spot", 0))
+        self.assertEqual(look(screensaver_style="lamp", screensaver_blank_s=60), ("spot", 0))
+        self.assertEqual(look(screensaver_style="dim", screensaver_blank_s=0), ("dim", 0))
+        self.assertEqual(look(screensaver_style="dim", screensaver_blank_s=60), ("dark60", 60))
+        self.assertEqual(look(screensaver_style="dim", screensaver_blank_s=45), ("dark30", 30))
+        self.assertEqual([v for v, _ in ss.LITE_LOOKS], ["spot", "dim"] + [f"dark{s}" for s in ss.BLANK_CHOICES if s])
 
     def test_labels(self):
         self.assertEqual(ss.minute_label(0), "Off")

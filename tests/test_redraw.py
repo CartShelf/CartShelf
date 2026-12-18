@@ -226,12 +226,24 @@ class StateTests(Base):
         self.assertTrue(self.step().startswith("state:app.page"))
 
     def test_the_screensaver_dims_then_rests(self):
+        self.app.cfg.screensaver_style = "dim"               # the plain dim (the handheld's spotlight: below)
         self.rest()
         self.app.saver.state = "dim"
         self.assertEqual(self.step(), "state:saver")
         self.rest()                                          # a dim / black screen is still: not drawn again
         self.app.saver.state = "show"
         self.assertEqual(self.step(), "slide show")          # the slide show moves
+
+    def test_the_spotlight_closes_then_rests(self):
+        """The handheld's idle look (owner 2026-12-18): drawn while it closes, then a still picture, not drawn again."""
+        self.rest()
+        self.app.saver.started = self.app.saver.since = self.app.saver.clock()
+        self.app.saver.state = "dim"
+        self.assertEqual(self.step(), "lamp")
+        self.app.lamp.start -= 1                             # (closed)
+        self.rest()
+        self.assertIsNotNone(self.app.lamp.still)
+        self.assertEqual(self.step(), "skip")
 
     def test_the_ssh_and_sd_status(self):
         self.rest()

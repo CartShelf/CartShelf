@@ -40,6 +40,31 @@ def style_of(cfg) -> str:
     return style if style in dict(STYLES) else "lamp"
 
 
+# Handheld (owner 2026-12-18: "I don't like when CartShelf goes fully dark", the spotlight on by default on every SP): the dim is the
+# lamp (lamp.py) round the chosen cart and it never goes black, so an idle CartShelf never looks like a sleeping handheld. One row
+# (Display & Sound > Screensaver look) also offers the plain dim, and the plain dim then black. Only "dim" saved as the style turns
+# the spotlight off: a blank time saved before 0.9.14 doesn't (owner: the default for all SPs, nobody has to turn it on).
+LITE_LOOKS = (("spot", "Spotlight"), ("dim", "Dim"), ("dark30", "Dim, dark after 30 s"), ("dark60", "Dim, dark after 1 min"),
+              ("dark120", "Dim, dark after 2 min"))
+
+
+def lite_look(cfg) -> str:
+    if getattr(cfg, "screensaver_style", "lamp") != "dim":
+        return "spot"
+    blank = nearest(getattr(cfg, "screensaver_blank_s", 0) or 0, BLANK_CHOICES, 0)
+    return f"dark{blank}" if blank else "dim"
+
+
+def lite_blank(cfg) -> int:
+    """Seconds from the dim to black on the handheld: 0 with the spotlight (it stays until the handheld sleeps)."""
+    look = lite_look(cfg)
+    return int(look[4:]) if look.startswith("dark") else 0
+
+
+def lite_spotlight(cfg) -> bool:
+    return lite_look(cfg) == "spot"
+
+
 def dark_s(cfg) -> int:
     return nearest(getattr(cfg, "screensaver_dark_m", DEFAULT_DARK_M), DARK_CHOICES, DEFAULT_DARK_M) * 60
 
@@ -276,9 +301,9 @@ def from_config(cfg, art=(), clock=time.monotonic, on_change=None, rng=None) -> 
     minutes = getattr(cfg, "screensaver_minutes", None)
     if minutes is None:
         minutes = DEFAULT_MINUTES.get(build, 3)
-    blank = getattr(cfg, "screensaver_blank_s", None)
-    if blank is None:
-        blank = DEFAULT_BLANK_S
     if build == "pc":
         return Saver(SHOW if style_of(cfg) == "art" else DIM, minutes, dark_s(cfg), clock, art, rng, on_change, tuple(m * 60 for m in DARK_CHOICES))
-    return Saver(DIM, minutes, blank, clock, art, rng, on_change)
+    if build == "lite":
+        return Saver(DIM, minutes, lite_blank(cfg), clock, art, rng, on_change)
+    blank = getattr(cfg, "screensaver_blank_s", None)
+    return Saver(DIM, minutes, DEFAULT_BLANK_S if blank is None else blank, clock, art, rng, on_change)

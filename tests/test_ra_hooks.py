@@ -137,6 +137,7 @@ class ScreensaverHookTests(unittest.TestCase):
     def test_dims_after_idle_and_a_press_only_wakes(self):
         from cartshelf import screensaver
         app = self.app
+        app.cfg.screensaver_style = "dim"                              # the plain dim (the spotlight: test_lamp)
         self.assertEqual(app.saver.mode, screensaver.DIM)            # the handheld dims
         self.clock[0] += app.saver.minutes * 60 + 1
         app.update(1 / 60, 0)
@@ -161,12 +162,16 @@ class ScreensaverHookTests(unittest.TestCase):
 
     def test_display_and_sound_sets_it(self):
         page = menus.display_sound(self.app)
-        row = next(i for i in page.items if i.label == "Screensaver")
+        row = next(i for i in page.items if i.label == "Idle after")
         row.load()
         row.change(10)
         self.assertEqual(self.app.saver.minutes, 10)
         self.assertEqual(self.app.cfg.screensaver_minutes, 10)
-        blank = next(i for i in page.items if i.label == "Then blank after")
-        blank.change(0)
+        look = next(i for i in page.items if i.label == "Idle look")
+        look.load()
+        self.assertEqual(look.get(), "spot")                           # on by default (owner 2026-12-18): never black
         self.assertEqual(self.app.saver.blank_s, 0)
+        for value, style, blank in (("dark60", "dim", 60), ("dim", "dim", 0), ("spot", "lamp", 0)):
+            look.set(value)
+            self.assertEqual((self.app.cfg.screensaver_style, self.app.cfg.screensaver_blank_s, self.app.saver.blank_s), (style, blank, blank))
         self.assertLessEqual(len(page.items), 7)

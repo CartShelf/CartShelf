@@ -907,14 +907,24 @@ def screensaver_items(app) -> list:
 
     def words(sleep=None):
         if not knulli:
-            return "After this long without a button: the screen dims (any button wakes it)."
+            return ("After this long without a button CartShelf goes idle (any button wakes it)." if app.build == "lite" else
+                    "After this long without a button: the screen dims (any button wakes it).")
         from .knulli_saver import sleep_minutes
-        return (f"After this long without a button the screen dims; any button wakes it. Games never dim. "
+        return (f"After this long without a button CartShelf goes idle (Idle look); any button wakes it. Games never go idle. "
                 f"The handheld still sleeps after {sleep or sleep_minutes(app.device)} minutes without a button.")
-    items = [Item("Screensaver", "choice", options=[(m, ss.minute_label(m)) for m in ss.MINUTE_CHOICES],
+    items = [Item("Idle after" if app.build == "lite" else "Screensaver", "choice", options=[(m, ss.minute_label(m)) for m in ss.MINUTE_CHOICES],
                   get=lambda: saver.minutes, set=minutes, help=words())]
-    items.append(Item("Then blank after", "choice", options=[(s, ss.blank_label(s)) for s in ss.BLANK_CHOICES],
-                      get=lambda: saver.blank_s, set=blank, help="How long it stays dim before going dark."))
+    if app.build == "lite":       # the spotlight, on by default (owner 2026-12-18): an idle CartShelf never looks like a sleeping handheld
+        def look(v):
+            save_setting(cfg, "screensaver_style", "lamp" if v == "spot" else "dim")
+            save_setting(cfg, "screensaver_blank_s", int(v[4:]) if v.startswith("dark") else 0)
+            saver.set_options(blank_s=ss.lite_blank(cfg))
+        items.append(Item("Idle look", "choice", options=list(ss.LITE_LOOKS), get=lambda: ss.lite_look(cfg), set=look,
+                          help="Spotlight: the lights go down round the chosen game and stay so until the handheld sleeps, "
+                               "so you can tell it is awake. Dim: the whole screen dims. Dark after: then the screen goes black."))
+    else:
+        items.append(Item("Then blank after", "choice", options=[(s, ss.blank_label(s)) for s in ss.BLANK_CHOICES],
+                          get=lambda: saver.blank_s, set=blank, help="How long it stays dim before going dark."))
     if knulli:
         from . import knulli_saver as ks
 
