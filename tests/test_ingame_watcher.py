@@ -223,8 +223,8 @@ class Opening(Base):
         self.sent.clear()
 
     def test_keys_inside_the_menu(self):
-        # (no state yet: Load state is passed over, so two Downs reach Brightness)
-        p = FakePad([[(pad.DOWN, 1)], [(pad.DOWN, 1)], [(pad.RIGHT, 1)],                         # Brightness 40 -> 45
+        # (no state yet: Load state is passed over, so three Downs (Save state, Rewind) reach Brightness)
+        p = FakePad([[(pad.DOWN, 1)], [(pad.DOWN, 1)], [(pad.DOWN, 1)], [(pad.RIGHT, 1)],                         # Brightness 40 -> 45
                      [(pad.VOL_UP, 1)],                                                            # Vol: the sound
                      [(pad.MENU, 1), (pad.VOL_DOWN, 1)], [(pad.VOL_DOWN, 0), (pad.MENU, 0)],      # MENU + Vol: the light
                      [(pad.MENU, 1), (pad.START, 1)]])                                              # MENU + START: quit
@@ -234,7 +234,7 @@ class Opening(Base):
 
     def test_left_right_on_another_tab_never_moves_a_slider(self):
         """Stage 3: the cursor stays on Brightness in the Menu tab, but on Achievements Left / Right are that tab's."""
-        p = FakePad([[(pad.DOWN, 1)], [(pad.DOWN, 1)],                                             # Menu: on Brightness
+        p = FakePad([[(pad.DOWN, 1)], [(pad.DOWN, 1)], [(pad.DOWN, 1)],                            # Menu: on Brightness
                      [(pad.R1, 1)], [(pad.RIGHT, 1)], [(pad.LEFT, 1)],                             # Achievements
                      [(pad.L1, 1)], [(pad.RIGHT, 1)],                                              # Menu again: the slider
                      [(pad.R1, 1)], [(pad.RIGHT, 1)],                                              # Achievements again
@@ -463,7 +463,8 @@ class TwoPointOne(Base):
         """Owner: "can holding left or right on volume and brightness keep adjusting it? not too fast but keep doing in the
         direction held? Same for holding the volume rocker or menu+volume rocker"."""
         idle = [[] for _ in range(27)]                                   # ~0.8 s with the key held (an empty batch = 0.03 s)
-        p = FakePad([[(pad.DOWN, 1)], [(pad.DOWN, 0)], [(pad.DOWN, 1)], [(pad.DOWN, 0)],        # (no state yet: Load is passed over)
+        p = FakePad([[(pad.DOWN, 1)], [(pad.DOWN, 0)], [(pad.DOWN, 1)], [(pad.DOWN, 0)], [(pad.DOWN, 1)], [(pad.DOWN, 0)],
+                     # (no state yet: Load is passed over; Rewind)
                      [(pad.RIGHT, 1)]] + idle + [[(pad.RIGHT, 0)]] + [[] for _ in range(10)] + [[(pad.B, 1)]])
         self.watcher(p).open(time.time())
         steps = [v for k, v in self.levels.set_calls if k == "brightness"]
@@ -653,6 +654,45 @@ class TwoPointOne(Base):
 
 
 class After(Base):
+    def test_rewind_retroarch_menu_and_rewind_on(self):
+        """Owner's pick A (2026-12-18): Rewind sends REWIND one a frame for the chosen seconds (Knulli's granularity 2: 30 a second);
+        RetroArch menu sends MENU_TOGGLE; Rewind's "Off" row writes <system>.rewind=1 into knulli.conf for the next start."""
+        from unittest import mock
+        from cartshelf.ingame import retroarch
+        cfg = self.tmp / "retroarchcustom.cfg"
+        cfg.write_text('rewind_enable = "true"\nrewind_granularity = "2"\n')
+        conf = self.tmp / "knulli.conf"
+        conf.write_text("# Knulli\nglobal.ratio=auto\n")
+        w = self.watcher(FakePad([]))
+        w.conf_path = str(conf)
+        args = {"system": "gba", "rom": "/userdata/roms/gba/Kirby.gba"}
+        t = {}
+        with mock.patch.object(retroarch, "config_paths", lambda argv: [str(cfg)]):
+            self.ra.sent.clear()
+            w.after("rewind", "retroarch", t, [], args, slot=5)
+            w.rewinding.join(10)
+            self.assertEqual(self.ra.sent.count("REWIND"), 150)
+            self.assertEqual(set(self.ra.sent), {"REWIND"})
+        self.ra.sent.clear()
+        w.after("ra_menu", "retroarch", t, [], args)
+        self.assertEqual(self.ra.sent, ["MENU_TOGGLE"])
+        w.after("rewind_on", "retroarch", t, [], args)
+        self.assertEqual(conf.read_text(), "# Knulli\nglobal.ratio=auto\ngba.rewind=1\n")
+        self.assertIn("Rewind is on from this game's next start", self.ra.messages)
+        w.after("rewind_on", "retroarch", t, [], {"system": "psx"})          # Knulli never rewinds PlayStation: nothing written
+        self.assertNotIn("psx.rewind", conf.read_text())
+
+    def test_rewind_stops_when_the_menu_opens_again(self):
+        from cartshelf.ingame import retroarch
+        ra = type("RA", (), {"sent": [], "command": lambda self, c: self.sent.append(c) or "", "wait": lambda self, s: None})()
+        state = {"n": 0}
+
+        def stop():
+            state["n"] += 1
+            return state["n"] > 20
+        self.assertEqual(retroarch.rewind(ra, 300, stop=stop), 20)
+        self.assertEqual(retroarch.rewind_steps(10, []), 600)              # no granularity line: one frame a step
+
     def test_save_and_load_go_to_retroarch_after_unfreezing(self):
         """Stage 2.1 (owner: choose the slot with Left / Right; "Newest slot"): RetroArch's own states, by slot, sent after the
         game runs again."""
@@ -817,8 +857,8 @@ class After(Base):
         with mock.patch.object(menu_mod, "SLEEP", False):
             m = menu_mod.Menu(menu_mod.rows("port"))
             self.assertNotIn("sleep", [r.key for r in m.rows])
-            p = FakePad([[(pad.UP, 1)], [(pad.UP, 1)], [(pad.A, 1)], [(pad.B, 1)]])
-            self.assertEqual(self.watcher(p).open(time.time()), "resume")      # (Up, Up: Quit game, then Volume; A does nothing)
+            p = FakePad([[(pad.UP, 1)], [(pad.UP, 1)], [(pad.UP, 1)], [(pad.A, 1)], [(pad.B, 1)]])
+            self.assertEqual(self.watcher(p).open(time.time()), "resume")      # (Up x3: Quit game, RetroArch menu, Volume; A: nothing)
         self.assertEqual(self.ran, [])
 
     def test_sleep_closes_the_menu_and_runs_the_game_first(self):
@@ -833,7 +873,8 @@ class After(Base):
             with self.subTest(name), mock.patch.object(menu_mod, "SLEEP", True), mock.patch.object(watcher, "SLEEP_SETTLE_S", 0):
                 self.fb.write_bytes(self.page0 + self.page1)
                 events = []
-                p = FakePad([[(pad.UP, 1)], [(pad.UP, 1)], [(pad.A, 1)]])     # Up from Resume: Quit game; Up: Sleep; A
+                ups = 3 if name == "retroarch" else 2                         # Up from Resume: Quit game, (RetroArch menu), Sleep; A
+                p = FakePad([[(pad.UP, 1)]] * ups + [[(pad.A, 1)]])
                 w = self.watcher(p, tree)
                 w.kill = lambda pid, sig: events.append(("signal", pid, sig))
                 w._run = lambda cmd: events.append(("run", tuple(cmd)))

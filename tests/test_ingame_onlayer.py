@@ -449,7 +449,7 @@ class Watcher(tw.Base):
     def test_sleep_runs_after_the_layer_is_gone_and_the_game_runs(self):
         self.prepare()
         with mock.patch.object(menu_mod, "SLEEP", True), mock.patch.object(watcher, "SLEEP_SETTLE_S", 0):
-            w = self.watcher(tw.FakePad([[(pad.UP, 1)], [(pad.UP, 1)], [(pad.A, 1)]]))
+            w = self.watcher(tw.FakePad([[(pad.UP, 1)], [(pad.UP, 1)], [(pad.UP, 1)], [(pad.A, 1)]]))   # (past RetroArch menu)
             w._run = lambda cmd: self.k.log.append(("run", tuple(cmd)))
             self.assertEqual(w.open(time.time()), "sleep")
         log = self.k.log

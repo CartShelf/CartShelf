@@ -1,7 +1,8 @@
 """The in-game menu's rows and cursor (owner's mock-ups 1 / 2a, 2026-12-01), as data: what is drawn and what a key does. Nothing here
 draws or touches the game.
 
-Rows: Resume / Save state / Load state "N min ago" (RetroArch games only) / Brightness / Volume / Sleep (when SLEEP) / Quit game. Up / Down move
+Rows: Resume / Save state / Load state "N min ago" / Rewind (RetroArch games only) / Brightness / Volume / Sleep (when SLEEP) /
+RetroArch menu (RetroArch games only) / Quit game. Up / Down move
 (and wrap: Up from Resume is Quit game), Left / Right change a slider at once, A does a row, B resumes. Quit game asks once on its own
 row ("Press A again"), no extra page (fewest clicks; a quit loses unsaved progress).
 
@@ -14,8 +15,13 @@ from . import geom, pad
 
 HELP = {
     "resume": "Back to the game, right where you were.",
-    "save": "Left / Right: the slot. A saves into it (a state already there is replaced) and goes back to the game.",
+    "save": "Left / Right: the slot. A saves into it (a state already there is replaced). While playing: MENU + Y.",
     "load": "Left / Right: the slot. A loads it and goes back to the game.",
+    # Rewind and RetroArch menu (owner 2026-12-18: "I don't want anyone to ever have to open EmulationStation for anything"; a gift
+    # SP's friend opened it to find rewind). The help lines name RetroArch's own shortcuts too, so nobody needs to look them up.
+    "rewind": "Left / Right: how far. A goes back that far. While playing: hold MENU + Left.",
+    "rewind_off": "Rewind is off for this system. A turns it on: it works from the game's next start.",
+    "ra_menu": "RetroArch's own menu: every emulator setting. MENU + B there goes back to the game.",
     "brightness": "Left / Right: the screen's brightness.",
     "volume": "Left / Right: the sound.",
     "sleep": "Puts the handheld to sleep, as the power button does. The game carries on when it wakes.",
@@ -26,6 +32,8 @@ HELP = {
     "save_missing": "Your last save may not have been written: check Load state, or save again.",
 }
 AGAIN = "Press A again"
+REWIND_S = ((5, "5 seconds"), (10, "10 seconds"), (30, "30 seconds"))   # how far Rewind goes back (owner's mock-up A)
+REWIND_START = 10
 # Sleep (fix 2026-12-03, owner's OK): the menu closes and the game runs again first, then Knulli's own suspend, as the power
 # button during play (watcher.sleep). Before the fix, Sleep suspended with the game still frozen, and with a Weston port the SP
 # neither slept nor woke. False = the stopgap: no Sleep row (the power button still sleeps the SP).
@@ -98,20 +106,32 @@ def slot_rows(slots: list, now: float, last_loaded=None) -> list:
     return [save, load]
 
 
+def rewind_row(on: bool = True, seconds: int = REWIND_START) -> Row:
+    """Rewind (owner's pick A, 2026-12-18): a choice of how far back when RetroArch was started with rewind on; else one press turns it
+    on for the system (RetroArch only rewinds when it was on at the game's start)."""
+    if not on:
+        return Row("rewind", "Rewind", right="Off", help=HELP["rewind_off"], help_key="rewind_off")
+    return Row("rewind", "Rewind", "choice", seconds, options=REWIND_S, help=HELP["rewind"])
+
+
 def rows(kind: str, slots=None, brightness: int = 50, volume: int = 50, now: float = 0.0, last_loaded=None,
-         states: bool = True, notice=None) -> list:
+         states: bool = True, notice=None, rewind=True, rewind_s: int = REWIND_START) -> list:
     """The menu's rows. Save / Load state only for a RetroArch game whose core can save states (`states`); ports and standalone
     emulators get none at all (owner: "do not show these options like load and save state for games that dont have states").
-    `notice`: a HELP key shown as the first row's line (where the cursor starts), e.g. after a save that missed its slot."""
+    `notice`: a HELP key shown as the first row's line (where the cursor starts), e.g. after a save that missed its slot.
+    `rewind`: whether RetroArch runs with rewind on (the Rewind row's choice) or not (its "Off" row turns it on)."""
     out = [Row("resume", "Resume", help=HELP["resume"])]
     if notice in HELP:
         out[0].help_key, out[0].help = notice, HELP[notice]
     if kind == "retroarch" and states:
         out += slot_rows(list(slots or []), now, last_loaded)
+        out.append(rewind_row(bool(rewind), rewind_s))
     out += [Row("brightness", "Brightness", "slider", brightness, help=HELP["brightness"]),
             Row("volume", "Volume", "slider", volume, help=HELP["volume"])]
     if SLEEP:
         out.append(Row("sleep", "Sleep", help=HELP["sleep"]))
+    if kind == "retroarch":
+        out.append(Row("ra_menu", "RetroArch menu", right="Settings", help=HELP["ra_menu"]))
     out.append(Row("quit", "Quit game", right="Back to CartShelf", help=HELP["quit_ra" if kind == "retroarch" else "quit"]))
     return out
 
@@ -187,7 +207,7 @@ class Menu(_Plain):
 
     def key(self, code: int):
         """One key down. Returns what to do: None, ("set", key, value), ("slot", key, value), ("tab", n), or "resume" / "save" /
-        "load" / "sleep" / "quit"."""
+        "load" / "rewind" / "rewind_on" / "ra_menu" / "sleep" / "quit"."""
         if self.tab == geom.TAB_CTL and self.capture:
             return self._ctl_capture(code)
         if code in (pad.L1, pad.R1):
@@ -232,6 +252,8 @@ class Menu(_Plain):
                     return None
                 return "quit"
             self._disarm()
+            if r.key == "rewind" and r.kind == "action":
+                return "rewind_on"
             return r.key
         return None
 

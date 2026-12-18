@@ -77,10 +77,10 @@ def _help(c, words: str, y: int) -> None:
 def _menu_tab(c, view: dict) -> None:
     from .. import menu_look as ml
     from ..menus import Item
-    from . import screen
+    from . import kit, screen
     rows = view.get("rows", [])
     sel = view.get("sel", 0)
-    x, width, top, pitch = 24, screen.PANEL_W - 48, 120, ml.ROW_PITCH
+    x, width, top, pitch = 24, screen.PANEL_W - 48, kit.ROW_TOP, kit.ROW_PITCH
     for i, r in enumerate(rows):
         off = bool(r.get("off"))
         kind = r.get("kind") if r.get("kind") in ("slider", "choice") else "action"
@@ -92,7 +92,7 @@ def _menu_tab(c, view: dict) -> None:
                         off=(lambda: True) if off else None)
         if r.get("kind") == "slider" and r.get("key") == "brightness":
             item.lo = 0
-        c.blit(ml._row(item, i, i == sel and not off, width), (x, top + i * pitch - pitch // 2 + 2))
+        c.blit(ml._row(item, i, i == sel and not off, width, h=pitch), (x, top + i * pitch - pitch // 2 + 2))
     if 0 <= sel < len(rows) and rows[sel].get("help"):
         _help(c, rows[sel]["help"], top + len(rows) * pitch - 4)
 

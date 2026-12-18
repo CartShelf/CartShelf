@@ -442,17 +442,19 @@ def _value_words(item) -> str:
     return ""
 
 
-def _row(item, i: int, chosen: bool, width: int, words=None, mark: bool = True) -> pygame.Surface:
-    """`mark` False = chosen, but its bar and line are elsewhere (gliding)."""
+def _row(item, i: int, chosen: bool, width: int, words=None, mark: bool = True, h: int | None = None) -> pygame.Surface:
+    """`mark` False = chosen, but its bar and line are elsewhere (gliding). `h`: the row's height in px (default the menus' pitch;
+    the in-game menu's rows are closer, ingame/kit.ROW_PITCH)."""
     words = _value_words(item) if words is None else words
     sw = item.swatch() if item.kind == "slider" and getattr(item, "swatch", None) else None
     from .menus import choosable
     line = not choosable(item)                     # it only says something: no row's line, quieter words, its value easy to read
     key = ("row", item.label, item.kind, line, i, chosen, words, width, tuple(sw) if sw else None,
-           item.lo, item.hi, scale.S, mark)
+           item.lo, item.hi, scale.S, mark, h)
 
     def make():
-        h = Px(ROW_PITCH)
+        nonlocal h
+        h = h or Px(ROW_PITCH)
         s = pygame.Surface((width, h), pygame.SRCALPHA)
         cy = h // 2 - Px(2)
         base = h // 2 + Px(15) - Px(2)

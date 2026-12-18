@@ -56,11 +56,13 @@ def menu_words() -> dict:
     """The menu's rows and words the kit was drawn for (meta "words"). When they change (a row shown or hidden, a help line
     reworded), CartShelf draws base.kit again before the next game, and the watcher won't use an older kit."""
     return {"rows": {k: list(v) for k, v in KINDS.items()}, "help": dict(_menu.HELP), "again": _menu.AGAIN}
-TOKENS = tuple("0123456789%-") + ("Just now", " min ago", " h ago", " day ago", " days ago", "Slot ", "New slot", "< ", " >",
+TOKENS = tuple("0123456789%-") + (" seconds", "Off", "Just now", " min ago", " h ago", " day ago", " days ago", "Slot ", "New slot", "< ", " >",
                                    "  ·  ", " / ", "Earned ", "Locked", "Updated", "Updated ")
 SPIN_FRAMES = 8
 SPIN = 60                           # the spinner's square, px
-ROW_TOP, ROW_PITCH = 120, 38        # as mock-ups 2a / 3 (menu_look.ROW_PITCH)
+ROW_TOP, ROW_PITCH = 120, 31        # mock-ups 2a / 3 had 38 (menu_look.ROW_PITCH); 31 since Rewind and RetroArch menu (owner's pick A,
+                                    # 2026-12-18: "every row kept, rows sit a little closer"): 9 rows and a 2-line help above the hints
+RIGHT = {"quit": "Back to CartShelf", "ra_menu": "Settings"}   # rows whose words on the right are part of the row's picture
 SEE = [False]                       # drawing the themed look's see-through pieces (prepare / the achievements' child)
 ACH_WORDS = {                       # the Achievements tab without its grid: ach["status"] (watcher.AchState), one line each
     "none": "No achievements for this game.",
@@ -261,22 +263,24 @@ def draw_menu_pieces() -> tuple:
     from . import menu, screen
     panel = screen.PANEL
     out, fill = {}, {}
-    back = "Back to CartShelf"
+    h = ROW_PITCH
     for key in KINDS["retroarch"]:
-        item = _row_item(key, right=back if key == "quit" else "")
-        out[f"row_off_{key}"] = _bytes(ml._row(item, 0, False, ROW_W, words=None if key == "quit" else ""), panel)
-    out["row_off_load_none"] = _bytes(ml._row(_row_item("load", right="None yet", off=True), 0, False, ROW_W), panel)
+        item = _row_item(key, right=RIGHT.get(key, ""))
+        out[f"row_off_{key}"] = _bytes(ml._row(item, 0, False, ROW_W, words=None if key in RIGHT else "", h=h), panel)
+    out["row_off_load_none"] = _bytes(ml._row(_row_item("load", right="None yet", off=True), 0, False, ROW_W, h=h), panel)
     for kind, keys in KINDS.items():
         fill[kind] = {}
         for i, key in enumerate(keys):
-            item = _row_item(key, right=back if key == "quit" else "")
-            out[f"row_on_{kind}_{key}"] = _bytes(ml._row(item, i, True, ROW_W, words=None if key == "quit" else ""), panel)
+            item = _row_item(key, right=RIGHT.get(key, ""))
+            out[f"row_on_{kind}_{key}"] = _bytes(ml._row(item, i, True, ROW_W, words=None if key in RIGHT else "", h=h), panel)
             fill[kind][key] = list(ml.colour(i))
             if key == "quit":
-                out[f"row_on_{kind}_quit_again"] = _bytes(ml._row(_row_item(key, right=menu.AGAIN), i, True, ROW_W), panel)
+                out[f"row_on_{kind}_quit_again"] = _bytes(ml._row(_row_item(key, right=menu.AGAIN), i, True, ROW_W, h=h), panel)
     for key, words in menu.HELP.items():
         lines = ml.wrap(words, font(15), screen.PANEL_W - 70)
-        s = pygame.Surface((screen.PANEL_W - HELP_X - 4, 18 * len(lines) + 4), pygame.SRCALPHA)
+        # as wide as its longest line (not the panel's width): the kit stays under its size with the Rewind rows (2026-12-18)
+        wide = max([font(15).size(ln)[0] for ln in lines] + [1]) + 2
+        s = pygame.Surface((min(screen.PANEL_W - HELP_X - 4, wide), 18 * len(lines) + 4), pygame.SRCALPHA)
         for j, ln in enumerate(lines):
             s.blit(text(15, ln, ml.GREY), (0, j * 18))
         out[f"help_{key}"] = _bytes(s, panel)
@@ -293,9 +297,9 @@ def draw_menu_pieces() -> tuple:
         for i, tok in enumerate(TOKENS):
             out[f"t_{state}_{i}"] = _bytes(f18.render(tok, True, col), panel)
     # the slot rows' pill (menu_look's: 28 high, round ends of radius 14, INK words on the row's colour): its two ends, and the
-    # glyphs on its colour, for the rows Save state (1) and Load state (2) of a RetroArch game
+    # glyphs on its colour, for the rows Save state (1), Load state (2) and Rewind (3) of a RetroArch game
     pill = {}
-    for i in (1, 2):
+    for i in (1, 2, 3):
         colour = ml.colour(i)
         pill[str(i)] = list(colour)
         s = pygame.Surface((28, 28), pygame.SRCALPHA)
@@ -306,7 +310,6 @@ def draw_menu_pieces() -> tuple:
         out[f"cap_l_{i}"], out[f"cap_r_{i}"] = _bytes(left, panel), _bytes(right, panel)
         for j, tok in enumerate(TOKENS):
             out[f"t_ink{i}_{j}"] = _bytes(f18.render(tok, True, ml.INK), colour)
-    h = ml.ROW_PITCH
     cy = h // 2 - 2
     from .. import ra_look
     out.update(draw_status_pieces())
@@ -1080,6 +1083,8 @@ def _menu_tab(buf, stride, view, kind, pieces, meta) -> bytearray:
             if filled and colour:
                 screen.fill(buf, stride, x + bx, y + by, filled, bh, tuple(colour))
             _words_right(buf, stride, f"{value}%", x + ROW_W, y + cy, state, pieces, meta)
+        elif key == "rewind" and r.get("right"):                          # Rewind while RetroArch runs without it: "Off" (glyphs)
+            _words_right(buf, stride, r["right"], x + ROW_W, y + cy, state, pieces, meta)
         elif r.get("kind") == "choice" and r.get("words"):
             if chosen:
                 _pill(buf, stride, r["words"], i, x + ROW_W, y + cy, pieces, meta)

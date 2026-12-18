@@ -644,15 +644,22 @@ def first_frame(saved: bytes, info: dict, pieces: dict, nrows: int, animate: boo
     return buf
 
 
+def menu_mod_rewind_start() -> int:
+    from . import menu
+    return menu.REWIND_START
+
+
 class Watcher:
     def __init__(self, data_dir, pad=None, proc: str = "/proc", fb: str = "/dev/fb0", kill=os.kill, levels=None,
                  drawer=None, ra=None, run=None, meminfo: str = "/proc/meminfo", page_copy: str = PAGE_COPY,
                  py: str = sys.executable, screen_info=None, saves: str | None = None, suspend_lock: str = SUSPEND_LOCK,
                  locks: str = LOCKS, slept=slept_so_far, stats_paths=SUSPEND_STATS, layer_open=None,
                  layer_fails: str = LAYER_FAILS, bar_layer_open=None, bar_kw=None, bar_mark: str | None = None,
-                 swaps: str = SWAPS, self_status: str = SELF_STATUS, clear_refs: str = CLEAR_REFS, layer=None):
+                 swaps: str = SWAPS, self_status: str = SELF_STATUS, clear_refs: str = CLEAR_REFS, layer=None, conf_path=None):
         self.data = data_dir
         self.layer = layer                     # the button layer (remap.Runner) when this game has a mapping, else None                   # (a str from main: pathlib isn't imported while waiting)
+        self.conf_path = conf_path             # knulli.conf (tests: a temporary one); None = device.DEVICE_CONFS
+        self.rewinding = None
         self.swaps, self.self_status, self.clear_refs = swaps, self_status, clear_refs
         self.lean = False                      # this opening got through the memory gate under FLOOR_MB (Pause game: >= PAUSED_FLOOR_MB;
                                                # Keep running: with zram counted): its layer picture's still part isn't kept after
@@ -675,6 +682,7 @@ class Watcher:
         self.parent = os.getppid() if hasattr(os, "getppid") else None
         self.timings: list = []
         self.known = (50, 50)                  # the last light and sound seen (the first frame shows them)
+        self.rewind_s = menu_mod_rewind_start()  # Rewind's "how far" (menu.REWIND_S), as last chosen
         self.last_loaded: dict = {}            # rom -> the slot loaded last from the menu (Load state starts there next time)
         self.top_slot: dict = {}               # rom -> the highest slot seen (the menu's save steps down past it)
         self.save_notice: dict = {}            # rom -> a help key: the last save missed its slot; the next menu says so, once
@@ -920,15 +928,17 @@ class Watcher:
         levels = LevelsJob(self._levels_obj)            # the real light and sound, read beside the first frame
         tl = time.time()
         rom = args.get("rom", "")
-        slot_list, states = [], False
+        slot_list, states, rewind = [], False, True
         if kind == "retroarch":
             states = retroarch.core_has_states(procs.core_path(t, tree))
+            rewind = retroarch.rewind_on(retroarch.config_paths(self.ra_argv(t, tree)))
             slot_list = retroarch.slots(args.get("system", ""), rom, self.saves or retroarch.SAVES) if states else []
             if slot_list:
                 self.top_slot[rom] = max(self.top_slot.get(rom, 0), max(n for n, _ in slot_list))
         ts = time.time()
         m = menu_mod.Menu(menu_mod.rows(kind, slot_list, *self.known, now=time.time(), last_loaded=self.last_loaded.get(rom),
-                                        states=states, notice=self.save_notice.pop(rom, None) if kind == "retroarch" else None))
+                                        states=states, notice=self.save_notice.pop(rom, None) if kind == "retroarch" else None,
+                                        rewind=rewind, rewind_s=self.rewind_s))
         ach = info.get("ach") if isinstance(info.get("ach"), dict) else None
         m.ach = list((ach or {}).get("items") or [])
         ctl = info.get("controls")
@@ -995,7 +1005,9 @@ class Watcher:
         self.leave_changes(m, info, state)
         log.info("menu: game given back; then %s", action)
         self._memory("menu closed")
-        self.after(action, kind, t, tree, args, slot=m.value_of(action) if action in ("save", "load") else None)
+        if m.value_of("rewind") in [v for v, _ in menu_mod.REWIND_S]:
+            self.rewind_s = m.value_of("rewind")         # how far Rewind goes: kept for this game run's next openings
+        self.after(action, kind, t, tree, args, slot=m.value_of(action) if action in ("save", "load", "rewind") else None)
         return action
 
     def _on_fb0(self, m, kind, pieces, meta, header, info, state, levels, tap_wall, phases, t2):
@@ -1634,7 +1646,54 @@ class Watcher:
             words, self.save_notice[rom] = "The save state may not have been written", "save_missing"
         ra.command(f"SHOW_MSG {words}")
 
+    @staticmethod
+    def ra_argv(t, tree) -> list:
+        """RetroArch's command line (its config files), from the game's process tree."""
+        return next((t[p][2] for p in tree if p in t and t[p][2] and os.path.basename(t[p][2][0]) == "retroarch"), [])
+
+    def rewind_back(self, seconds, configs) -> None:  # noqa: D401
+        """Rewind: REWIND one a frame for `seconds` (retroarch.rewind), in a thread; a new opening of the menu stops it."""
+        ra = self.ra
+        steps = retroarch.rewind_steps(float(seconds), configs)
+
+        def run():
+            getattr(ra, "wait", time.sleep)(0.1)
+            sent = retroarch.rewind(ra, steps, stop=lambda: self.menu_open)
+            log.info("retroarch rewind %s s: %d of %d steps sent", seconds, sent, steps)
+        import threading
+        th = threading.Thread(target=run, name="ingame-rewind", daemon=True)
+        th.start()
+        self.rewinding = th
+
+    def rewind_turn_on(self, system: str) -> None:
+        """Rewind's "Off" row: Knulli's <system>.rewind=1 (as Game Settings > Per-system settings > Rewind), so the game's next start
+        has it; RetroArch says so on the game's screen."""
+        ra = self.ra
+        if system in retroarch.NO_REWIND:
+            ra.command("SHOW_MSG Rewind isn't available for this system")
+            return
+        from pathlib import Path
+        from ..device import DEVICE_CONFS, BatoceraConf
+        path = next((p for p in DEVICE_CONFS if p.exists()), None)
+        if self.conf_path is not None:
+            path = Path(self.conf_path)
+        ok = path is not None and BatoceraConf(path).set(f"{system}.rewind", "1")
+        log.info("rewind: %s.rewind=1 %s", system, "written" if ok else "NOT written")
+        ra.command("SHOW_MSG Rewind is on from this game's next start" if ok else "SHOW_MSG Rewind couldn't be turned on")
+
     def after(self, action, kind, t, tree, args, slot=None) -> None:
+        _lazy()
+        if action == "rewind" and kind == "retroarch":
+            self.rewind_back(slot or self.rewind_s, retroarch.config_paths(self.ra_argv(t, tree)))
+            return
+        if action == "rewind_on" and kind == "retroarch":
+            self.rewind_turn_on(args.get("system", ""))
+            return
+        if action == "ra_menu" and kind == "retroarch":
+            ra = self.ra
+            getattr(ra, "wait", time.sleep)(0.1)
+            log.info("retroarch menu: %s", "sent" if ra.command("MENU_TOGGLE") is not None else "not sent")
+            return
         if action in ("save", "load") and kind == "retroarch":
             ra = self.ra
             getattr(ra, "wait", time.sleep)(0.1)
@@ -1643,7 +1702,7 @@ class Watcher:
             slot = 0 if slot is None else int(slot)
             top = max(self.top_slot.get(rom, 0), slot)
             if action == "save":
-                argv = next((t[p][2] for p in tree if p in t and t[p][2] and os.path.basename(t[p][2][0]) == "retroarch"), [])
+                argv = self.ra_argv(t, tree)
                 auto = retroarch.auto_index(retroarch.config_paths(argv))
                 before = retroarch.state_files(system, rom, saves)
                 cmds = ra.save_to(slot, top, auto_index=auto)
