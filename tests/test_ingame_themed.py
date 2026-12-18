@@ -189,6 +189,24 @@ class Reveal(Pygame):
         self.assertEqual(watcher_reveal(scr, page, settled, pieces, clock=lambda: next(slow)), 0)    # a slow start: straight on
 
 
+    def test_the_close_is_the_open_backwards_and_quicker(self):
+        """Owner 2026-12-18: a closing animation, "make sure it is quick still": the edge goes back left, the veil lifts."""
+        pieces, meta, gkit = self.themed_kit()
+        page = game_page()
+        settled = kit.compose(kit.frame_base(page, INFO, pieces, gkit.get("header")), S, menu_mod.Menu(menu_mod.rows("port")).view(),
+                              "port", pieces, meta)
+        frames = []
+        scr = SimpleNamespace(info=INFO, write=lambda off, data: frames.append(bytes(data)))
+        ticks = iter([0.0] + [geom.CLOSE_S * f for f in (0.0, 0.3, 0.6, 0.9, 1.0)])
+        from cartshelf.ingame import watcher
+        watcher._lazy()
+        n = watcher.Watcher.conceal(SimpleNamespace(), scr, 480, page, settled, pieces, clock=lambda: next(ticks))
+        self.assertEqual(n, 4)
+        want = [kit.reveal_page(page, settled, INFO, pieces, 1 - f) for f in (0.0, 0.3, 0.6, 0.9)]
+        self.assertEqual(frames, [bytes(b) for b in want])
+        self.assertLessEqual(geom.CLOSE_S, geom.REVEAL_S)
+
+
 class Sweep(unittest.TestCase):
     def test_slow_at_the_start_then_faster_and_a_touch_longer(self):
         """Owner 2026-12-02: "a tiny tiny bit slower? may slow at start and then speed up? I still dont want it too take too much
@@ -238,6 +256,29 @@ class Opening(tw.Base):
         full = W * H * 4
         self.assertGreaterEqual(shots.count(full), 2)                      # at least one sweep frame + the settled menu
         self.assertEqual(self.fb.read_bytes(), self.page0 + self.page1)    # the game's page given back
+
+    def test_the_close_sweeps_back_then_the_game_s_page(self):
+        kit.prepare(self.data, "Kirby", "", t3.INFO_GAME, panel=themed.panel(scene()))
+        from cartshelf.ingame import watcher
+        watcher._lazy()
+        parts = []
+        real = kit.reveal_page
+
+        def reveal(saved, settled, info, pieces, part):
+            parts.append(part)
+            return real(saved, settled, info, pieces, part)
+        with mock.patch.object(kit, "reveal_page", reveal), mock.patch.object(geom, "REVEAL_S", 1e-9), \
+                mock.patch.object(geom, "CLOSE_S", 0.3):
+            self.assertEqual(self.watcher(tw.FakePad([[(pad.B, 1)]])).open(time.time()), "resume")
+        self.assertTrue(parts)                                             # (no open sweep: REVEAL_S ~0) the close's frames
+        self.assertEqual(parts, sorted(parts, reverse=True))
+        self.assertEqual(self.fb.read_bytes(), self.page0 + self.page1)    # then the game's page given back
+
+    def test_quit_has_no_close_sweep(self):
+        from cartshelf.ingame import watcher
+        watcher._lazy()
+        self.assertFalse(watcher.closes("quit", {"theme_panel": 1}, INFO, {}))
+        self.assertFalse(watcher.closes("resume", {}, INFO, {"animate": False}))
 
     def test_animations_off_the_menu_just_appears(self):
         """CartShelf's one Animations setting (owner: "I just want one global setting to turn them all off"): Off = no sweep."""

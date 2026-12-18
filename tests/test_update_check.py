@@ -11,6 +11,7 @@ import unittest
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
@@ -131,6 +132,13 @@ class Check(Base):
         self.assertIsNone(self.app.resume_prompt)
         self.assertEqual(self.app.notes, [])
         self.assertEqual(gh.asked, [self_update.API])                # one look, nothing downloaded
+
+    def test_a_test_build_is_offered_the_final_of_its_version(self):
+        marker = self.dir / "test_build.txt"
+        marker.write_text("rc2\n")
+        with mock.patch.object(self_update, "TEST_BUILD", marker):
+            job = self.run_check(FakeGitHub(__version__))
+        self.assertEqual(job["offer"]["version"], __version__)
 
     def test_no_answer_shows_nothing(self):
         job = self.run_check(FakeGitHub(newer_version(), broken=True))

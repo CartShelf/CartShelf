@@ -171,6 +171,13 @@ def _log_name() -> str:
     import cartshelf
     return cartshelf.LOG_NAME
 
+def _mixer_open() -> bool:
+    try:
+        return bool(pygame.mixer.get_init())
+    except pygame.error:
+        return False
+
+
 class App:
     def __init__(self, cfg: Config, headless: bool = False):
         from . import start_steps
@@ -294,6 +301,7 @@ class App:
         self.redraw = redraw.Redraw(enabled=os.environ.get("CARTSHELF_REDRAW", "") != "all")
         from . import cpu_boost
         self.cpu_boost = cpu_boost.for_app(cfg)    # a short CPU floor after a still screen (RG SP only; cpu_boost.py)
+        self.heat = None                           # (heat_guard: made once the build and pointer are known, below)
         self._redraw_why = ""
         self._frame_present = False
         self.pad_quiet = 0.0        # PC: pads are ignored until then (a press meant for the game that has just gone)
@@ -380,6 +388,8 @@ class App:
             self.sources = ()
             self.scan_systems = None            # library.SYSTEMS, as always
             notices = []
+        from . import heat_guard
+        self.heat = heat_guard.for_app(self)    # idle on the menu and dangerously hot: sleep (live handheld only; heat_guard.py)
         self._headless = headless
         self.nap = None
         if build == "pc" and not headless:
@@ -497,6 +507,8 @@ class App:
             self.levels = LevelWatcher(self.device.volume, self.device.live_brightness).start()
         from . import knulli_saver
         knulli_saver.at_start(self)      # Knulli's own idle dim off, its sleep kept (knulli_saver.py; owner 2026-12-01)
+        from . import game_defaults
+        game_defaults.at_start(self)     # Rewind on out of the box, once, a person's own choice kept (game_defaults.py; owner 2026-12-18)
         # SSH connected / SD card being written, for the bottom line (remote_status.py, 2026-11-22)
         self.remote = None
         if on_device() and not headless:
@@ -506,8 +518,19 @@ class App:
             video.sweep()                     # a preview ffmpeg an earlier CartShelf left behind (games first, 2026-12-10)
         if self.levels is not None:
             self.levels.on_post = rest.wake       # a volume / brightness card ends a resting wait at once (rest.py)
+        if on_device() and not headless and os.path.exists("/dev/disp"):
+            # the in-game menu's hardware layer: asked on a new board / screen (the first setup, a card moved to another
+            # handheld), in the background; the answer is kept in the data folder (ingame/layer.probe; owner 2026-12-15)
+            def _probe_layer(data=str(cfg.data_dir)):
+                try:
+                    from .ingame import layer as layer_mod
+                    layer_mod.probe(saved=os.path.join(data, layer_mod.SAVED_NAME))
+                except Exception as exc:          # noqa: BLE001 - the watcher asks again at the first opening
+                    log.warning("layer probe: %s", exc)
+            threading.Thread(target=_probe_layer, name="layer-probe", daemon=True).start()
         self._last_frame = time.perf_counter()
         self.at_rest = False                  # rest.py: no bob, no video snap, REST_FPS while nothing moves
+        self._input_wait = rest.InputWait() if (rest.applies(self) and on_device() and not self._headless) else None   # resting: block on the buttons
         self.foreign_game = None              # rest.py: a game CartShelf didn't start holds the screen (its command line)
         self._foreign_at = 0.0                # when to look for one next (monotonic)
         self._foreign_seen: dict = {}         # pids already found not to be a game (rest.foreign_game; emptied every FOREIGN_FULL s)
@@ -1121,7 +1144,8 @@ class App:
         device keeps its threads busy with silence (SP 1 2026-12-10, r4 at rest: pipewire data-loop 103 ticks, SDLHotplugALSA 41,
         SDLAudioP2 18 in 20 s, ~8 % of a core beside the main loop's)."""
         if resting:
-            if not self._sound_rested and self.sounds.ok and rest.applies(self):
+            if not self._sound_rested and rest.applies(self) and (self.sounds.ok or _mixer_open()):
+                # (2026-12-17: also a mixer the sounds never used: SP 1's still menu still showed pipewire's data-loop.0 at ~5 %)
                 self.sounds.suspend()
                 self._sound_rested = True
         elif self._sound_rested:
@@ -2131,6 +2155,7 @@ class App:
         on the handheld (owner 2026-12-03, picked 1b: it ran beside the eject)."""
         from .ingame import extras as ingame_extras    # what the in-game menu changed (This game, a fresher RA list): CartShelf
         ingame_extras.apply_changes(self)              # applies it itself, in both "While playing" modes (one writer)
+        self.device.wifi_back_soon()                   # the Wi-Fi dropped meanwhile: the watcher tries now, not when it would be due
         try:
             from .ingame import controls as ingame_controls    # the Controls tab's change (button layer), saved once
             ingame_controls.apply_changes(self.cfg.data_dir)
@@ -2650,7 +2675,8 @@ class App:
         self.kiosk = kiosk_mod.from_config(self.cfg, self.kiosk.can_lock)
         menus.KIOSK[0] = self.kiosk
         from . import screensaver
-        self.saver.set_options(minutes=self.cfg.screensaver_minutes, blank_s=screensaver.dark_s(self.cfg) if self.build == "pc" else self.cfg.screensaver_blank_s)
+        self.saver.set_options(minutes=self.cfg.screensaver_minutes, blank_s=screensaver.dark_s(self.cfg) if self.build == "pc" else
+                               screensaver.lite_blank(self.cfg) if self.build == "lite" else self.cfg.screensaver_blank_s)
         self.set_saver_style()
         self.renderer.art.clear()
         self.renderer._warmed.clear()
@@ -3295,6 +3321,52 @@ class App:
         self.notify("Diagnostics saved: system/retroshelf/diagnostics.txt" if ok  # RENAME-STEP2
                     else f"Diagnostics could not run (see {_log_name()})", 5)
 
+    def open_retroarch(self):
+        """START > System > RetroArch menu (retroarch_menu.py): RetroArch on its own menu, no game; CartShelf lets go of the screen
+        as for a game ("Stay open") and comes back when RetroArch quits, on the System page it was opened from (the row keeps the
+        menu open: SP 4 2026-12-18 landed on the shelf)."""
+        from . import retroarch_menu
+        exe = retroarch_menu.program()
+        if self.cfg.dry_run or not self.device.live:
+            self.notify("Dry run: " + " ".join(retroarch_menu.command(exe or "retroarch", append=None)), 3.5)
+            return
+        if exe is None:
+            self.notify("RetroArch isn't installed on this device", 4)
+            return
+        self.state.save()
+        self.canvas.fill((16, 16, 22))
+        self.renderer._centered(self.canvas, "Opening RetroArch...", 30, 200, (240, 240, 240))
+        self.renderer._centered(self.canvas, "Quit RetroArch saves your changes and brings you back.", 20, 246, (190, 190, 196))
+        self.present()
+        self.cpu_boost.drop()
+        pygame.display.quit()
+        if self.levels:
+            self.levels.paused = True
+        self.sounds.suspend()
+        self.renderer.art.paused = True
+        self.game_running = True              # remote commands, update checks and drops wait, as for a game
+        before = retroarch_menu.saved_line()   # Knulli's config_save_on_exit line, put back after the save on quit
+        try:
+            ok, message = launcher.run(retroarch_menu.command(exe))
+        finally:
+            retroarch_menu.restore(before)
+            self.game_running = False
+            self.renderer.art.paused = False
+            self.sounds.resume()
+            if self.levels:
+                self.levels.paused = False
+            pygame.display.init()
+            self._open_display()
+            self.input.open_joysticks()
+            self.input.reset()
+            pygame.event.clear()
+            self._settle_input("after RetroArch")
+            self.renderer._backdrop = None
+            self._launched = True   # this frame's time was RetroArch's: perf.log skips it
+        if not ok:
+            log.info("RetroArch menu: %s", message)
+            self.notify(f"RetroArch: {message}", 5)
+
     # -- wizard -------------------------------------------------------------
 
     def wizard_event(self, event, now: float):
@@ -3411,6 +3483,13 @@ class App:
                 if getattr(self, "redraw", None) is not None:
                     self.redraw.force("level row")
 
+    def _network_to_menu(self, now: float) -> None:
+        """The Network row is on the screen: it follows the connection (owner, 2026-12-18: "not connected until it reconnects")."""
+        for item in self.menu.items if self.menu is not None else ():
+            follow = getattr(item, "follow", None)
+            if follow is not None and follow(now) and getattr(self, "redraw", None) is not None:
+                self.redraw.force("network row")
+
     def update(self, dt: float, now: float):
         dt = min(dt, 0.1)  # a game just ran for minutes: don't skip animations
         self.t += dt
@@ -3422,6 +3501,7 @@ class App:
             self.renderer.art.start_prep(self._prep_order())
         self._warm_tick()
         self._levels_to_menu()
+        self._network_to_menu(now)
         if self.loading:
             self._loading_tick()
         seal_stamp.tick(self)
@@ -3528,7 +3608,7 @@ class App:
                 or (self.studio is not None and self.studio.busy)
                 or self.cam != float(self.index) or self.home_cam != float(self.home_i)
                 or self.shelf_t < 1.0 or self.toast is not None or self.wizard is not None
-                or self.entry is not None or self.fx.active(self.t) or self.pending is not None
+                or self.fx.active(self.t) or self.pending is not None      # (the keyboard: redraw.caret_on, 2026-12-18)
                 or self.scanning is not None or self._spin is not None
                 or (self.page is not None and self.page.get("update") is not None and self.input.is_down("a"))
                 or self.start_hold.down or self.switcher is not None or self.filter_pick is not None
@@ -3551,6 +3631,7 @@ class App:
         the cart rests too (idle heat), until the next press."""
         game = self.game
         return (self.cfg.animations and self.mode == "shelf" and not self.menu and not self.entry
+                and not self.search                              # (the L1 search covers the shelf: SP 5 2026-12-18, 65 %)
                 and not getattr(self, "at_rest", False)          # resting (rest.py): the cart settles
                 and not (game and anim.kind_of(game.system.media) == "disc")   # dvd / gcdisc too
                 and not self.long_idle())
@@ -3787,7 +3868,10 @@ class App:
             if moving:
                 pygame.time.wait(int(remaining * 1000))
             else:
-                rest.wait_for_event(remaining, rest.POLL_REST_S if getattr(self, "at_rest", False) else rest.POLL_S)
+                resting = getattr(self, "at_rest", False)
+                inputs = getattr(self, "_input_wait", None) if resting else None    # (the device: block on the buttons, rest.InputWait)
+                rest.wait_for_event(remaining, rest.POLL_REST_S if resting else rest.POLL_S,
+                                    **({"inputs": inputs} if inputs is not None else {}))
         return events + pygame.event.get()
 
     def _screen_key(self) -> tuple:
@@ -3886,11 +3970,12 @@ class App:
                 except Exception:  # noqa: BLE001 - a page must never stop the return
                     log.exception("Did it start? not shown")
 
-    def _settle_input(self, why: str) -> None:
+    def _settle_input(self, why: str, events=()) -> None:
         """Nothing held any more, and buttons still down from the game (or from before a sleep or a stall) press and repeat
-        nothing until let go (inputs.Input.settle; the stuck Down after Strikers, SP 4 2026-12-15)."""
+        nothing until let go (inputs.Input.settle; the stuck Down after Strikers, SP 4 2026-12-15). `events`: this frame's,
+        not yet handled; a button pressed in them is a new press and is kept."""
         try:
-            down = self.input.settle()
+            down = self.input.settle(self.input.fresh(events))
         except Exception:  # noqa: BLE001 - never stop the way back
             log.exception("input not settled")
             self.input.reset()
@@ -3927,7 +4012,7 @@ class App:
         now = time.monotonic()
         pressed = False
         if dt > self.INPUT_GAP_S and not self.wizard:   # a sleep, a game or a stall since the last frame: releases may be lost
-            self._settle_input(f"after a {dt:.1f} s gap")
+            self._settle_input(f"after a {dt:.1f} s gap", events)
         if self.gpu_watch is not None:
             self.gpu_watch.poll()
             for event in events:
@@ -4069,7 +4154,32 @@ class App:
         if self.menu is None and not self.animating and self.saver.clock() - self.saver.last_input >= 1.0:
             self.renderer.warm_backdrop(self, self.saver.last_input)   # START's dimmed backdrop, made while nobody waits (ui.py)
         self.cpu_boost.tick(now, busy=self.animating)   # dropped 1.5 s after the last press, once nothing moves
+        on_menu = self._own_screen()
+        self.cpu_boost.rest(getattr(self, "at_rest", False) and on_menu)   # the rest cap (cpu_boost.py): lifted by any press, any game
+        if self.heat is not None and self.heat.tick(rest.idle_s(self, now), on_menu):
+            self._after_heat_sleep()
         frame_times.end(self)
+
+    def _own_screen(self) -> bool:
+        """CartShelf's own screen with no game: none launching, none running beside it, none started outside it."""
+        return (self.playing is None and self.foreign_game is None and not self.pending and self.loading is None
+                and not getattr(self, "_launched", False))
+
+    def heat_sleep(self) -> None:
+        """heat_guard.py: the way to sleep (games first: nothing raised stays raised), then knulli-suspend (back after the wake)."""
+        self.cpu_boost.drop()
+        self.stop_video()
+        self._rest_sound(True)
+        from . import heat_guard
+        heat_guard.knulli_suspend()
+
+    def _after_heat_sleep(self) -> None:
+        """Back from the heat guard's sleep: awake as after a press (the power button woke it)."""
+        self.last_press = time.monotonic()
+        self._last_frame = time.perf_counter()
+        self.perf.skip()
+        if getattr(self, "redraw", None) is not None:
+            self.redraw.force("heat guard wake")
 
     def _describe(self) -> str:
         """What was on screen, for perf.log's slow-frame lines."""

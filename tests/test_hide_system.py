@@ -188,7 +188,7 @@ class OnTheHandheld(Hiding):
 
     def test_the_menu_has_room(self):
         self.at("gb")
-        self.assertLessEqual(len(menus.main_menu(self.a).items), 8)
+        self.assertLessEqual(len(menus.main_menu(self.a).items), 12)     # (4 x 3, owner 2026-12-18)
 
 
 del Base

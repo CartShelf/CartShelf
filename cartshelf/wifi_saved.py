@@ -229,7 +229,9 @@ def switch(dev, ssid: str, password: str | None = None, keep: bool | None = None
         conf.set(f"{P}.unsaved", "")
         if conf.get("wifi.enabled") != "1":
             conf.set("wifi.enabled", "1")
-        if _restart(dev, others, ssid):
+        with dev.wifi_busy():                      # wifi-wake.sh waits meanwhile
+            joined = _restart(dev, others, ssid)
+        if joined:
             result = "ok" if i == 0 else "ok-typed"
             break
     if password is not None and (not keep or result == "failed"):

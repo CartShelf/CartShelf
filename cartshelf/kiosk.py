@@ -39,11 +39,12 @@ FEATURES = ("settings", "cart_studio", "hide_game", "delete_game", "art_download
 # What a locked kiosk lets through: page title -> item labels. A page not listed here shows nothing,
 # so any page or item added later is hidden until someone decides it belongs (safe by default).
 ALLOWED = {
-    "Main Menu": ("This game", "Display & Sound", "System"),
+    "Main Menu": ("This game", "Display & Sound", "Power", "System"),
     "This program": ("Favorite",),                    # PC: one of the user's own programs, in a folder
     "This game": ("Favorite",),                       # no Cart colour, Emulator, folders, Hide
     "Display & Sound": ("Brightness", "Volume"),      # no sounds / night light / window options
     "System": ("Sleep", "Power off", "Reboot"),       # no info, diagnostics, advanced, quit to ES
+    "Power": ("Sleep", "Power off", "Reboot"),        # the handheld's Power tile (2026-12-18): the same, no quit to ES
 }
 
 
@@ -174,7 +175,10 @@ class Kiosk:
         """`items` (menus.Item list) without the rows kiosk hides."""
         if not self.locked:
             return items
-        return [it for it in items if self.allowed(page, it.label)]
+        kept = [it for it in items if self.allowed(page, it.label)]
+        if page == "Main Menu" and any(it.label == "Power" for it in kept):    # the handheld (2026-12-18): Sleep / Power off are
+            kept = [it for it in kept if it.label != "System"]                 # on Power; its System holds nothing kiosk allows
+        return kept
 
     def menu_items(self, app) -> list:
         """Rows for System > Advanced (only reachable when not locked). `app` is optional: when it has

@@ -132,6 +132,15 @@ class ReleaseFilesTests(unittest.TestCase):
                         release_files.write(self.zip, self.setup, self.out, h)
                 self.assertEqual(self.left(), [])
 
+    def test_a_test_build_is_refused(self):
+        h = self.handheld("9.9.9")
+        with zipfile.ZipFile(h, "a") as z:
+            z.writestr("cartshelf/app/cartshelf/test_build.txt", "rc2\n")
+        self.assertTrue(release_files.is_test_build(h))
+        with mock.patch.object(release_files, "version", return_value="9.9.9"), \
+                self.assertRaisesRegex(release_files.Refused, "test build"):
+            release_files.write(self.zip, self.setup, self.out, h)
+
     def test_the_handheld_asset_is_what_the_update_downloads(self):
         sys.path.insert(0, str(ROOT))
         from cartshelf import self_update

@@ -271,7 +271,8 @@ def saved_matches(app) -> list:
         if getattr(cfg, key, None) != getattr(app.cfg, key, None):
             bad.append(f"config {key}: saved {getattr(cfg, key, None)!r}, running {getattr(app.cfg, key, None)!r}")
     if (app.cfg.data_dir / "theme.json").is_file():
-        saved = Theme.load(app.cfg.data_dir / "theme.json")
+        handheld = getattr(app, "_handheld", lambda: False)()       # read as the app reads it (the handheld's real shelf starts Off;
+        saved = Theme.load(app.cfg.data_dir / "theme.json", handheld=handheld)   # 2026-12-18: Display & Sound now comes before Look)
         for f in fields(app.theme):
             if f.name == "path":
                 continue

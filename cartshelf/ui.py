@@ -413,6 +413,34 @@ class Renderer:
             x += g.get_width() + gap
         return surf
 
+    LOOK_ZOOM = 0.6     # carts on the Look pages (Theme, Background, Shelf, Bar): smaller, so the wall / desk shows
+    LOOK_ZOOM_S = 0.25  # seconds to shrink or grow back
+
+    @staticmethod
+    def _look_want(app) -> float:
+        menu = app.menu
+        return 1.0 if menu is None or not getattr(menu, "small_carts", False) or getattr(menu, "hold", None) is not None else 0.0
+
+    def look_easing(self, app) -> bool:
+        """The carts are still shrinking or growing back (redraw.live: drawn at full rate until they get there)."""
+        return getattr(self, "_look_p", 1.0) != self._look_want(app)
+
+    def look_zoom(self, app, base: float) -> float:
+        """The carts' zoom: `base` (the Games / Systems size), or LOOK_ZOOM whatever that size is while a Look page
+        with small_carts is open; eased over
+        LOOK_ZOOM_S on the animation clock (owner 2026-12-16: "you can't even see the background")."""
+        want = self._look_want(app)
+        now = app.t
+        p, last = getattr(self, "_look_p", 1.0), getattr(self, "_look_t", now)
+        if not app.cfg.animations:
+            p = want
+        else:
+            step = max(0.0, now - last) / self.LOOK_ZOOM_S
+            p = min(want, p + step) if want > p else max(want, p - step)
+        self._look_p, self._look_t = p, now     # (the size alone is a picture value; its clock is left out: redraw.IGNORE)
+        e = p * p * (3 - 2 * p)                     # smoothstep: 0 = small, 1 = full size
+        return self.LOOK_ZOOM + (base - self.LOOK_ZOOM) * e
+
     def _title_alpha(self, app) -> float:
         game = app.game
         if game is None:
@@ -968,7 +996,9 @@ class Renderer:
 
     def _overlays(self, c, app) -> None:
         frame_times.cut("page")                    # (frame_times: what this frame drew since the last cut)
-        self._status_drop = P(34) if self._status_where(app) == "top-busy" else 0   # level card under the pill
+        info = getattr(getattr(app, "remote", None), "latest", None) or {}
+        top = not self._status_low(app)            # what the level card (top right since 2026-12-18) shares the corner with
+        self._status_top = ("busy" if info.get("busy") else "ssh" if info.get("ssh") else "") if top else ""
         if app.job:
             self._job(c, app.job.progress)
         if app.menu and not self._typing(app) and not app.wizard:   # button setup first: a first start opens both (welcome
@@ -987,29 +1017,42 @@ class Renderer:
             self._toast(c, app)
         shown = [lv for lv in (app.levels.latest if getattr(app, "levels", None) else None,
                                getattr(app, "level_popup", None)) if lv]
+        self._remote_status(c, app)                # (first: the level card goes beside the >_ chip, over the amber pill)
         if shown:
             self._level_popup(c, max(shown, key=lambda lv: lv[2]))   # the newest change
-        self._remote_status(c, app)
         frame_times.cut("overlays")
 
     def _level_popup(self, c, latest) -> None:
         """Volume / brightness / night light, shown when the device's keys change a level
-        (osd.py) or MENU + L/R changes the night light. A card centred at the top (owner's
-        choice 2026-11-21, option C; it used to be slot's dark strip across the top)."""
+        (osd.py) or MENU + L/R changes the night light. The card of the owner's option C (2026-11-21; it used to be slot's dark
+        strip across the top), top right since 2026-12-18 (centred, it covered the page title at 640 wide)."""
         from .osd import alpha
         a = alpha(latest, time.monotonic())
         if a <= 0:
             return
         kind, target = latest[0], max(0, min(100, latest[1]))
         card = self._level_card(kind, self._level_value(kind, target, time.monotonic()))
+        # top right (owner, 2026-12-18: centred, it covered the page title on the 640-wide RG35XX SP; the in-game bar is top right
+        # too). Never lower than the header: moved down it covered the START tiles (SP 5, 2026-12-18). With the >_ chip: a little
+        # smaller, beside it. With the amber "don't power off" pill (too wide to share the corner): over it while the card shows.
+        right = self.w - P(14)
+        if self._status_top == "ssh":
+            card = pygame.transform.smoothscale(card, (card.get_width() * 9 // 10, card.get_height() * 9 // 10))
+            right = self.w - P(16) - self._status_chip().get_width() - P(8)
+        at = (right - card.get_width(), P(14))
+        if self._status_top == "busy":            # (the card's own ground lets a little through: the pill must not show under it)
+            under = pygame.Surface(card.get_size(), pygame.SRCALPHA)
+            pygame.draw.rect(under, (18, 19, 26), under.get_rect(), border_radius=P(14))
+            under.set_alpha(int(255 * a))
+            c.blit(under, at)
         card.set_alpha(int(255 * a))
-        c.blit(card, ((self.w - card.get_width()) // 2, P(14) + self._status_drop))
+        c.blit(card, at)
 
     # -- SSH connected / SD card busy (owner 2026-11-22: "I want to know when I am safe to
     #    reboot"; chose option B: top right on every screen). Data: app.remote.latest
     #    (remote_status.py, the features session): {"ssh": n, "busy": bool, "why": ...}.
     STATUS_AMBER = (240, 168, 48)
-    _status_drop = 0          # how far the level card moves down while the amber pill shows
+    _status_top = ""          # "busy" / "ssh": what shows top right with the level card (_level_popup)
 
     @staticmethod
     def _status_low(app) -> bool:
@@ -1376,6 +1419,7 @@ class Renderer:
         shelves = app.shelves
         aspects = {s.id: self.consoles.aspect(s.id) for s in shelves}
         zoom = zoom_factor(self.cfg.systems_zoom)   # Systems size (X on this page)
+        zoom = self.look_zoom(app, zoom)             # smaller on the Look pages
         widest = max(console_height(a) * a for a in aspects.values()) * zoom
 
         def get(i, scale, dim):
@@ -1927,23 +1971,23 @@ class Renderer:
         from .keyboard import LAYER_NAMES
         e = app.entry
         rect = self._panel(c, 680, 400)
-        c.blit(font(P(24)).render(e.title, True, (255, 255, 255)), (rect.x + P(24), rect.y + P(16)))
+        c.blit(text(P(24), e.title, (255, 255, 255)), (rect.x + P(24), rect.y + P(16)))     # (remembered: art.text)
         field = pygame.Rect(rect.x + P(24), rect.y + P(50), rect.w - P(48), P(44))
         pygame.draw.rect(c, (12, 12, 16), field, border_radius=P(8))
         pygame.draw.rect(c, (90, 90, 100), field, P(1), border_radius=P(8))
         f = font(P(26))
-        text = e.shown()
-        while text and f.size(text)[0] > field.w - P(30):
-            text = text[1:]
-        img = f.render(text, True, (255, 255, 255))
+        typed = e.shown()
+        while typed and f.size(typed)[0] > field.w - P(30):
+            typed = typed[1:]
+        img = f.render(typed, True, (255, 255, 255))
         c.blit(img, (field.x + P(12), field.y + P(11)))
-        if int(time.monotonic() * 2) % 2 == 0:
+        from .redraw import caret_on
+        if caret_on(app) == 0:                     # (the frame's one clock reading, redraw.caret_on)
             cx = field.x + P(14) + img.get_width()
             pygame.draw.line(c, (255, 255, 255), (cx, field.y + P(10)), (cx, field.bottom - P(10)), P(2))
 
         rows = e.rows
         top = rect.y + P(112)
-        kf = font(P(22))
         boxes = []
         for r, keys in enumerate(rows):
             boxes.append([])
@@ -1960,7 +2004,7 @@ class Renderer:
                 colour = (230, 230, 236) if selected else (58, 58, 68)
                 pygame.draw.rect(c, colour, box, border_radius=P(8))
                 label = LAYER_NAMES[(e.layer + 1) % len(LAYER_NAMES)] if key == "aA#" else key
-                kimg = kf.render(label, True, (20, 20, 24) if selected else (240, 240, 245))
+                kimg = text(P(22), label, (20, 20, 24) if selected else (240, 240, 245))     # remembered, not drawn each frame
                 c.blit(kimg, (box.centerx - kimg.get_width() / 2, box.centery - kimg.get_height() / 2))
                 x += kw + gap
         pointer.keys(boxes, "entry-key")
@@ -1968,7 +2012,7 @@ class Renderer:
             self._keyboard_hints(c, rect)
         else:                       # the handheld: no mouse, the line of words as ever
             hint = "A type   B delete   Y shift   X space   START done   SELECT cancel"
-            himg = font(P(17)).render(hint, True, (170, 170, 180))
+            himg = text(P(17), hint, (170, 170, 180))
             c.blit(himg, (rect.centerx - himg.get_width() / 2, rect.bottom - P(30)))
 
     KEYBOARD_HINTS = (("A", "Type"), ("B", "Delete"), ("Y", "Shift"), ("X", "Space"), ("START", "Done"), ("SELECT", "Cancel"))

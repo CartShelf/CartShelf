@@ -3,7 +3,7 @@
 
     python tools/make_pc.py
     ISCC installer\\CartShelf-PC.iss /DAppVersion=<version>
-    python tools/make_port.py              (the handheld's dist/cartshelf.zip)
+    python tools/make_port.py --release    (the handheld's dist/cartshelf.zip)
     python tools/release_files.py          -> dist/release/CartShelf-PC.zip         + .sha256
                                               dist/release/CartShelf-PC-Setup.exe   + .sha256
                                               dist/release/cartshelf.zip            + .sha256   (the handheld)
@@ -61,12 +61,20 @@ def handheld_version(path: Path) -> str | None:
     return m.group(1) if m else None
 
 
+def is_test_build(path: Path) -> bool:
+    """make_port.py without --release: it carries cartshelf/test_build.txt."""
+    with zipfile.ZipFile(path) as z:
+        return "cartshelf/app/cartshelf/test_build.txt" in z.namelist()
+
+
 def check(zip_path: Path, setup: Path, handheld: Path | None = None) -> None:
     if handheld is not None:
         if not handheld.is_file():
-            raise Refused(f"no handheld zip: {handheld} (python tools/make_port.py)")
+            raise Refused(f"no handheld zip: {handheld} (python tools/make_port.py --release)")
         if handheld_version(handheld) != version():
-            raise Refused(f"{handheld.name} holds CartShelf {handheld_version(handheld)}, not {version()}: run tools/make_port.py again")
+            raise Refused(f"{handheld.name} holds CartShelf {handheld_version(handheld)}, not {version()}: run tools/make_port.py --release again")
+        if is_test_build(handheld):
+            raise Refused(f"{handheld.name} is a test build: run tools/make_port.py --release")
     if not zip_path.is_file():
         raise Refused(f"no zip: {zip_path} (python tools/make_pc.py)")
     if not setup.is_file():

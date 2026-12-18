@@ -91,19 +91,19 @@ class ChannelTests(unittest.TestCase):
         self.assertIn("diagnostics", remote_cmd.COMMANDS)
 
     def test_storage_opens_the_row_and_reads_the_count(self):
-        """Manager, 2026-12-04: the SP test of System Information > Storage over SSH, no presses."""
+        """Manager, 2026-12-04: the SP test of the Storage count over SSH, no presses (START > Storage on the handheld, 2026-12-18)."""
         from cartshelf import art, menu_look
         self.app._headless = False                       # (as on the handheld: headless runs have no breakdown)
         from tests.test_storage_view import made_up_disk
         made_up_disk(self)                               # (the disk's size and free space made up: never the real one)
-        self.assertIn("error the System Information page hasn't been opened", self.send("storage"))
+        self.assertIn("error the Storage page hasn't been opened", self.send("storage"))
         (self.dir / "app").mkdir()
         with mock.patch("cartshelf.config.PROJECT_ROOT", self.dir / "app"):    # not the real checkout (its dev_data's GBs
             self.assertEqual(self.send("storage open"), "ok storage open")    # made the count outlast join(10), 2026-12-05)
         roots = [p for p, _ in self.app._storage.roots]
         self.assertTrue(all(Path(p).is_relative_to(self.dir) for p in roots), roots)
-        self.assertEqual(self.app.menu.title, "System Information")
-        self.assertEqual(self.app.menu.items[self.app.menu.sel].label, "Storage")
+        self.assertEqual(self.app.menu.title, "Storage")
+        self.assertEqual(self.app.menu.items[0].label, "Free space")
         pygame.init()
         art.reset_fonts()
         menu_look.clear()
@@ -113,10 +113,16 @@ class ChannelTests(unittest.TestCase):
         self.assertTrue(got.startswith("ok storage done page=yes chosen=yes words='As of "), got)
         self.assertIn(" games=", got)
         self.assertIn(" free=", got)
-        self.app.menu.sel = 0
-        self.assertIn("chosen=no", self.send("storage"))
+        self.app.menu.sel = len(self.app.menu.items) - 1
+        self.assertIn("chosen=yes", self.send("storage"))                  # (the page's bar shows whatever row is chosen)
         self.app.menu = None
         self.assertIn("page=no", self.send("storage"))
+        with mock.patch("cartshelf.menus.knulli_build", return_value=False):      # the PC: System Information's Storage row
+            self.assertEqual(self.send("storage open"), "ok storage open")
+            self.assertEqual((self.app.menu.title, self.app.menu.items[self.app.menu.sel].label), ("System Information", "Storage"))
+            self.assertIn("chosen=yes", self.send("storage"))
+            self.app.menu.sel = 0
+            self.assertIn("chosen=no", self.send("storage"))
         self.assertEqual(self.send("storage now"), "error storage takes no arguments or `open`")
 
     def test_menu_profile_opens_start_and_writes_the_table(self):

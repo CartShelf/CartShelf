@@ -34,6 +34,7 @@ class Lamp:
     pool: tuple = ()                   # (x, y, half diagonal) in canvas pixels
     size: tuple = ()
     still: object = None               # the finished picture
+    clock: str = ""                    # the bar clock's text in it (a new minute: drawn again once, then kept)
     made: tuple = ()                   # ((level's number), the light as a canvas-sized picture)
     shown: float = 0.0                 # how far it has closed
     ready: dict = field(default_factory=dict)      # SP: level's number -> its picture, made ahead
@@ -52,6 +53,16 @@ def lite(app) -> bool:
     return motion.build(app.cfg) == "lite"
 
 
+def enabled(app) -> bool:
+    """The lamp is the dim. Handheld (owner 2026-12-18, on by default on every SP): Display & Sound > Screensaver look = Spotlight,
+    whatever the Motion setting (with Motion Off it closes at once), and it stays until the handheld sleeps: never black while awake.
+    Elsewhere: the builds whose motions list it, at Full."""
+    if lite(app):
+        from . import screensaver as ss
+        return ss.lite_spotlight(app.cfg)
+    return motion.on(app.cfg, "lamp") == "full"
+
+
 def tick(app) -> None:
     """Once a frame, after the saver's own update."""
     from . import screensaver as ss
@@ -67,7 +78,7 @@ def tick(app) -> None:
         return
     if m is not None and m.woke is not None:
         app.lamp = m = None                            # idle again already
-    wanted = s.state in (ss.DIM, ss.SHOW) and motion.on(app.cfg, "lamp") == "full" and _here(app)
+    wanted = s.state in (ss.DIM, ss.SHOW) and enabled(app) and _here(app)
     if m is None:
         if wanted and s.clock() - s.since < 0.5 and s.since == s.started:
             app.lamp = Lamp(t, pool=_pool(app), size=app.canvas.get_size(), soft=motion.build(app.cfg) == "pc")
@@ -79,7 +90,7 @@ def tick(app) -> None:
         return
     over = t - m.start
     if not wanted or m.size != app.canvas.get_size() or (s.state == ss.SHOW and over >= SECONDS) \
-            or (s.state == ss.DIM and not s.blank_s and over >= LEAVE):
+            or (s.state == ss.DIM and not s.blank_s and over >= LEAVE and not lite(app)):
         app.lamp = None
 
 
@@ -87,7 +98,7 @@ def ahead(app) -> None:
     """SP: the dim comes in a few seconds and nothing moves: one of its pictures a frame."""
     s = app.saver
     left = s.minutes * 60 - (s.clock() - s.last_input) if s.minutes else AHEAD + 1
-    if left > AHEAD or not lite(app) or motion.on(app.cfg, "lamp") != "full" or not _here(app):
+    if left > AHEAD or not lite(app) or not enabled(app) or not _here(app):
         app.lamp_ahead = None
         return
     pool, size = _pool(app), app.canvas.get_size()
@@ -164,7 +175,8 @@ def picture(m: Lamp, q: float) -> pygame.Surface:
     if m.made and m.made[0] == key:
         return m.made[1]
     if key in m.ready:
-        return m.ready[key]
+        m.made = (key, m.ready[key])
+        return m.made[1]
     w, h = m.size
     sw, sh = max(8, w // DIVIDE), max(8, h // DIVIDE)
     floor = round(255 * (1 - (1 - plain() if m.soft else DARK) * clamp(q * 1.5)))
@@ -199,16 +211,28 @@ def closed(app, m: Lamp) -> float:
     if m.woke is not None:
         return m.shown * (1 - clamp((t - m.woke) / WAKE))
     p = clamp((t - m.start) / SECONDS)
+    if lite(app) and motion.level(app.cfg) == "off":
+        p = 1.0                                        # Motion Off: nothing moves, the light is simply there
     if lite(app):
         p = int(p * STEPS + 1e-6) / STEPS
     m.shown = ease_in_out(p)
     return m.shown
 
 
+def _clock(app) -> str:
+    try:
+        return app.renderer.clock_text()
+    except Exception:  # noqa: BLE001 - only a refresh of the still picture
+        return ""
+
+
 def still(app) -> bool:
     """The finished picture is on the canvas again: nothing else to draw this frame."""
     m = app.lamp
     if m is None or m.still is None or m.woke is not None or not _here(app):
+        return False
+    if getattr(m, "clock", "") != _clock(app):   # a new minute (SP 6 2026-12-18: the clock stayed at the minute it went idle): one
+        m.still = None                 # whole frame, which makes the picture again
         return False
     app.canvas.blit(m.still, (0, 0))
     return True
@@ -224,4 +248,6 @@ def draw(app) -> bool:
         app.canvas.blit(picture(m, q), (0, 0), special_flags=pygame.BLEND_RGB_MULT)
     if q >= 1 and m.woke is None and app.video is None:            # (a video snap plays on in the dark)
         m.still = app.canvas.copy()
+        m.clock = _clock(app)
+        m.ready = {}                                   # (the steps before the last aren't needed again: about 7 MB on the SP)
     return True

@@ -209,20 +209,25 @@ class DiagnosticsMenuTests(unittest.TestCase):
         return SimpleNamespace(device=dev, renderer=SimpleNamespace(battery=lambda: 50), library={},
                                cfg=SimpleNamespace(roms_dir=Path(".")), run_diagnostics=lambda: None,
                                run_selftest=lambda: None, quit=lambda: None, reboot=lambda: None,
-                               power_off=lambda: None, open_backup=lambda: None)
+                               power_off=lambda: None, open_backup=lambda: None, open_retroarch=lambda: None)
 
     def test_run_diagnostics_is_in_system_information(self):
         from cartshelf.menus import system_menu
         app = self._app()
         app.cfg.profile = "rg34xx-sp"
-        labels = [i.label for i in system_menu(app).items]   # START > System (layout "A", 2026-11-21)
-        self.assertIn("System Information", labels)
+        labels = [i.label for i in system_menu(app).items]   # START > System (layout "A", 2026-11-21; the handheld's 12 tiles, 2026-12-18)
+        self.assertEqual(labels, ["Advanced", "Checks", "Backup & restore", "RetroArch menu"])
+        with mock.patch("cartshelf.menus.knulli_build", return_value=False):
+            self.assertIn("System Information", [i.label for i in system_menu(app).items])
         checks = next(i for i in system_menu(app).items if i.label == "Checks").action()   # joined 2026-11-22
         self.assertEqual([i.label for i in checks.items], ["Run diagnostics", "Run settings self-test"])
         with mock.patch.object(sys, "frozen", True, create=True):       # the built PC program can't start it
             checks = next(i for i in system_menu(app).items if i.label == "Checks").action()
         self.assertEqual([i.label for i in checks.items], ["Run settings self-test"])
-        self.assertIn("system/retroshelf/selftest.txt", checks.items[0].help)  # RENAME-STEP2
+        self.assertIn("system/cartshelf/selftest.txt", checks.items[0].help)   # (the real data folder's name, 2026-12-18)
+        app.cfg.data_dir = Path("/userdata/system/retroshelf")                 # a card not moved yet: its own name
+        checks = next(i for i in system_menu(app).items if i.label == "Checks").action()
+        self.assertIn("system/retroshelf/diagnostics.txt", checks.items[0].help)
         with mock.patch("cartshelf.menus.pc_build", return_value=True):
             checks = next(i for i in system_menu(app).items if i.label == "Checks").action()
         self.assertIn("%APPDATA%\\CartShelf", next(i for i in checks.items if i.label == "Run settings self-test").help)

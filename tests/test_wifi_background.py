@@ -67,7 +67,7 @@ class WifiBackgroundTests(unittest.TestCase):
             self.release.set()
             self.wait_done()
         connect.assert_called_once()
-        self.assertEqual(self.app.toast[0], "Wi-Fi on: Home")
+        self.assertEqual(self.app.toast[0], "Wi-Fi is on, not connected yet")     # (no address: never "connected", owner 2026-12-18)
         self.assertIsNone(self.app._bg)
 
     def test_one_job_at_a_time(self):
@@ -86,7 +86,7 @@ class WifiBackgroundTests(unittest.TestCase):
         # owner's pick A, 2026-11-30 (review-wifi-no-network-before-after.png): it only said "Choose a network first"
         dev = self.app.device
         dev.conf.set("wifi.ssid", "")
-        page = self.app.menu = menus.controls(self.app).load()
+        page = self.app.menu = menus.wifi_page(self.app).load()   # (Wi-Fi has its own tile since 2026-12-18)
         page.sel = [i.label for i in page.items].index("Wi-Fi")
         with mock.patch.object(dev, "wifi_enabled", lambda: False),                 mock.patch.object(dev, "wifi_scan", return_value=["Home", "Cafe"]), mock.patch.object(dev, "wifi_connect") as connect:
             page.items[page.sel].change(True)
@@ -121,16 +121,21 @@ class WifiBackgroundTests(unittest.TestCase):
         self.assertEqual(self.app.toast[0], "Connected to Home")
 
     def test_the_wifi_page_behind_shows_the_new_network(self):
-        # owner, 2026-12-11: back on Controls & Wi-Fi it still named the old network until reopened
+        # owner, 2026-12-11: back on Controls & Wi-Fi (now the Wi-Fi page) it still named the old network until reopened
         from cartshelf import wifi_saved
         dev = self.app.device
         dev.conf.set("wifi.ssid", "Home")
         dev.conf.set("wifi.key", "k" * 64)
-        self.app.menu = menus.controls(self.app).load()
+        dev.conf.set("wifi.enabled", "1")
+        self.app.menu = menus.wifi_page(self.app).load()   # (Wi-Fi has its own tile since 2026-12-18)
         with mock.patch.object(dev, "wifi_scan", return_value=["Home", "Phone"]):
             self.app.open_submenu(menus.wifi_networks(self.app))
             self.wait_done()
         page = self.app.menu
+        self.assertEqual(page.items[0].right, "Not connected")          # chosen, but no address: not "In use" (owner, 2026-12-18)
+        online = mock.patch.object(dev, "ip_address", return_value="192.168.1.50")
+        online.start()
+        self.addCleanup(online.stop)
         page.items[1].action()
         with mock.patch.object(wifi_saved, "_restart", return_value=True):
             self.app.entry.on_done("phone-pass-1")

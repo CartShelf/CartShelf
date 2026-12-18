@@ -99,6 +99,24 @@ class LampTests(Base):
             self.clock += 5
             self.assertEqual(self.frame(), last)
 
+    def test_a_new_minute_draws_the_still_picture_again_once(self):
+        """The bar clock in the spotlight follows the time (SP 6 2026-12-18: it stayed at the minute it went idle)."""
+        self.out()
+        for _ in range(3):
+            self.clock += 0.1
+            self.frame()
+        if self.app.lamp.still is None:
+            self.skipTest("this build keeps no still picture")
+        with mock.patch.object(type(self.app.renderer), "clock_text", lambda r: "9:99"):
+            drawn = []
+            real = self.app.renderer.draw
+            with mock.patch.object(self.app.renderer, "draw", side_effect=lambda *a, **k: (drawn.append(1), real(*a, **k))[1]):
+                self.frame()
+                self.frame()
+                self.frame()
+            self.assertEqual(len(drawn), 1)                   # once for the new minute, then the kept picture again
+            self.assertEqual(self.app.lamp.clock, "9:99")
+
     def test_the_middle_is_as_it_was_and_it_only_gets_darker(self):
         lit = self.app.canvas.copy()
         self.out()
@@ -231,6 +249,47 @@ class UprightTests(LampTests):
 class SpTests(LampTests):
     LITE = True
 
+    def test_never_blank_goes_to_the_plain_dim(self):
+        """SP (owner 2026-12-18): the spotlight stays until the handheld sleeps, never the plain dim or black."""
+        self.app.saver.blank_s = 0
+        self.out()
+        self.clock += 1200
+        self.frame()
+        self.assertIsNotNone(self.app.lamp)
+        self.assertIsNotNone(self.app.lamp.still)
+        self.assertEqual(self.app.lamp.ready, {})                      # only the finished picture is kept
+
+    def test_other_screens_calm_and_off_have_the_plain_dim(self):
+        """SP: other screens and Idle look = Dim have the plain dim; Motion Calm / Off keep the spotlight (Off: at once)."""
+        def menu():
+            self.app.on_action("start")
+
+        def studio():
+            self.app.open_studio()
+
+        def dim():
+            self.app.cfg.screensaver_style = "dim"
+        for what in (menu, studio, dim):
+            what()
+            self.frame()
+            self.idle()
+            self.assertIsNone(self.app.lamp, what.__name__)
+            self.assertEqual(self.app.saver.state, "dim")
+            self.app.saver.note_input()
+            self.app.menu = None
+            self.app.close_studio()
+            self.app.cfg.screensaver_style = "lamp"
+            self.frame()
+        for motion_ in ("calm", "off"):
+            self.app.cfg.motion = motion_
+            self.app.cfg.animations = motion_ != "off"
+            self.idle()
+            self.assertIsNotNone(self.app.lamp, motion_)
+            if motion_ == "off":
+                self.assertEqual(lamp.closed(self.app, self.app.lamp), 1.0)
+            self.app.saver.note_input()
+            self.frame()
+
     def test_steps(self):
         self.idle()
         seen = []
@@ -295,11 +354,11 @@ class AheadTests(Base):
     def test_not_elsewhere(self):
         a = self.app
         self.clock = a.saver.last_input + a.saver.minutes * 60 - 1
-        for change in (lambda: setattr(a.cfg, "motion", "calm"), lambda: setattr(a.saver, "minutes", 0)):
+        for change in (lambda: setattr(a.cfg, "screensaver_style", "dim"), lambda: setattr(a.saver, "minutes", 0)):
             change()
             lamp.tick(a)
             self.assertIsNone(a.lamp_ahead)
-            a.cfg.motion = "full"
+            a.cfg.screensaver_style = "lamp"
         with mock.patch.object(lamp, "lite", lambda app: False):
             a.saver.minutes = 1
             lamp.tick(a)

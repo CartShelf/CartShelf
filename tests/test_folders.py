@@ -167,7 +167,7 @@ class FolderShelfTests(unittest.TestCase):
         self.app.home_i = self.ids().index(sid)
         tiles = [i.label for i in menus.main_menu(self.app).items]
         self.assertEqual(tiles[0], "This folder")
-        self.assertLessEqual(len(tiles), 8)
+        self.assertLessEqual(len(tiles), 12)          # (the handheld's 4 x 3, 2026-12-18)
         this = menus.this_folder(self.app, self.app.shelves[self.app.home_i])
         this.items[0].change("Party night")
         self.assertIn("Party night", [s.title for s in self.app.shelves])

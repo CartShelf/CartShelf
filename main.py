@@ -113,6 +113,7 @@ def main() -> int:
     else:
         _fault_log(cfg.data_dir)
         _term_handler()
+        _QUICK_EXIT[0] = True
         start()
         if _TERM[0]:
             logging.info("closed by SIGTERM: exit 143 (the start script starts CartShelf again, not EmulationStation)")
@@ -121,6 +122,31 @@ def main() -> int:
 
 
 _TERM = [False]
+_QUICK_EXIT = [False]
+
+
+def quick_exit(code) -> None:
+    """The handheld: end without Python's own teardown (SP 5 2026-12-18 14:10: exit 143 logged after a SIGTERM, then a segfault
+    one second later "Garbage-collecting, <no Python frame>": pygame / SDL objects freed after their subsystems were gone).
+    Everything that matters is already done when main() returns (state saved, the CPU values put back in App.run's finally);
+    the exit handlers still run (pygame.quit, cpu_boost.drop), the log is flushed, then os._exit with the same code, so the
+    garbage collector never walks the half-closed pygame objects."""
+    if code is None:
+        code = 0
+    elif not isinstance(code, int):
+        code = 1
+    try:
+        import atexit
+        atexit._run_exitfuncs()
+    except BaseException:  # noqa: BLE001 - the exit code is what the start script needs
+        pass
+    try:
+        logging.shutdown()
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except BaseException:  # noqa: BLE001
+        pass
+    os._exit(code)
 
 
 def _term_handler() -> None:
@@ -187,4 +213,7 @@ def single_instance(path):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    _code = main()
+    if _QUICK_EXIT[0]:
+        quick_exit(_code)
+    sys.exit(_code)

@@ -1,7 +1,10 @@
 """Build CartShelf as a PortMaster-style port: dist/cartshelf.zip (2026-11-20; named retroshelf.zip before 2026-11-28),
 and its release copy dist/release/cartshelf.zip + cartshelf.zip.sha256.
 
-    python tools/make_port.py [SCREENSHOT_DATA_DIR]
+    python tools/make_port.py [--test NAME] [SCREENSHOT_DATA_DIR]    a test build: cartshelf/test_build.txt in the app says NAME ("rc2";
+                                                                     default "test"), so the final release of the same version is
+                                                                     offered to it. No release copy is made
+    python tools/make_port.py --release [SCREENSHOT_DATA_DIR]        the final zip, and the release copy
 
 Install on a Knulli handheld: put cartshelf.zip in roms/ports/autoinstall/ and open
 PortMaster (or unzip it into roms/ports/). Updating = the same with a newer zip. It
@@ -19,6 +22,7 @@ Knulli / Batocera only: games start through Knulli's emulatorlauncher.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
@@ -36,9 +40,12 @@ SKIP_DIRS = {"__pycache__", "backup-own-carts-2026-11-19"}
 SKIP_PATHS = ("cartshelf/pc/", "cartshelf/android/", "cartshelf/app_icon.py", "assets/demo_labels/")   # PC-only and Android-only packages, the PC's demo games' labels
 
 
+TEST_BUILD = "cartshelf/app/cartshelf/test_build.txt"     # cartshelf/self_update.py, TEST_BUILD: only in a test build's zip
+
+
 def skipped(rel: Path) -> bool:
     """True for files the handheld zip leaves out."""
-    return (any(part in SKIP_DIRS for part in rel.parts) or rel.suffix == ".pyc"
+    return (rel.as_posix() == "cartshelf/test_build.txt" or any(part in SKIP_DIRS for part in rel.parts) or rel.suffix == ".pyc"
             or rel.as_posix().startswith(SKIP_PATHS))
 
 DESC = ("A cartridge-shelf front-end for Knulli, inspired by slot: your games as carts and "
@@ -160,13 +167,19 @@ def add(z: zipfile.ZipFile, src: Path, arc: str) -> None:
     z.writestr(info, data)
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Build the handheld zip.")
+    kind = ap.add_mutually_exclusive_group()
+    kind.add_argument("--release", action="store_true", help="the final zip of this version (else a test build)")
+    kind.add_argument("--test", default="test", metavar="NAME", help="the test build's name, such as rc2")
+    ap.add_argument("screenshots", nargs="?", help="a data folder to draw the screenshot from")
+    args = ap.parse_args(argv)
     DIST.mkdir(exist_ok=True)
     build = DIST / "build"
     build.mkdir(exist_ok=True)
     shot = build / "screenshot.png"
-    if len(sys.argv) > 1:
-        screenshot(Path(sys.argv[1]), shot)
+    if args.screenshots:
+        screenshot(Path(args.screenshots), shot)
     out = DIST / "cartshelf.zip"
     count = 0
     with zipfile.ZipFile(out, "w") as z:
@@ -190,8 +203,13 @@ def main() -> int:
                     continue
                 add(z, f, "cartshelf/app/" + rel.as_posix())
                 count += 1
-    print(f"wrote {out}: CartShelf {__version__}, {count} app files, {out.stat().st_size / 1e6:.1f} MB")
-    print(f"release: {release(out)}")
+        if not args.release:
+            z.writestr(TEST_BUILD, args.test + "\n")
+    print(f"wrote {out}: CartShelf {__version__}{'' if args.release else ' ' + args.test + ' (a test build)'}, {count} app files, {out.stat().st_size / 1e6:.1f} MB")
+    if args.release:
+        print(f"release: {release(out)}")
+    else:
+        print("no release copy: --release makes the final zip")
     return 0
 
 

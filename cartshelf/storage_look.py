@@ -1,4 +1,4 @@
-"""System Information's Storage row, highlighted: a coloured bar of what fills the card and, under it, the same as a paragraph
+"""START > Storage on the handheld (always) / System Information's Storage row, highlighted (the PC): a coloured bar of what fills the card and, under it, the same as a paragraph
 ("■ Games 62% · 47.1 GB  ■ Scraped art 9% · 6.8 GB ..."), between the rows and the help line (owner's pick "In the Storage
 row's info", 2026-12-04: no new page, no extra presses; the words are a paragraph, never rows). The counting is
 storage_view.py's; this only draws its newest result. The paragraph is made once per result and kept."""
@@ -78,11 +78,12 @@ def bar(c, rect: pygame.Rect, parts) -> None:
 
 def draw(c, menu, row, scan) -> None:
     """menu_look.draw_rows' `extra` for System Information. The page on screen starts a count (once each time it opens, and
-    only when the kept one is old); the bar and its paragraph show while the Storage row is the chosen one."""
+    only when the kept one is old); the bar and its paragraph show while the Storage row is the chosen one. `row` None (the
+    handheld's Storage page, 2026-12-18): always."""
     if not getattr(menu, "_counted", False):
         menu._counted = True
         scan.start()
-    if not menu.items or not 0 <= menu.sel < len(menu.items) or menu.items[menu.sel] is not row:
+    if row is not None and (not menu.items or not 0 <= menu.sel < len(menu.items) or menu.items[menu.sel] is not row):
         return
     res = scan.shown()
     parts = storage_view.breakdown(res)

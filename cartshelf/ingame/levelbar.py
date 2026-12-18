@@ -384,7 +384,7 @@ class Bar:
                 self.lay = self.layer_open(W, H)
                 self.lay.write(0, pic)
                 from . import layer
-                win = (layer.W - W - MARGIN, MARGIN, W, H)
+                win = (layer.screen_size()[0] - W - MARGIN, MARGIN, W, H)   # (the screen as read at this open: 640 wide on the RG35XX SP)
                 self.lay.show(win=win)
                 if not self.logged and self.log is not None:
                     self.logged = True

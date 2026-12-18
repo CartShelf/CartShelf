@@ -100,14 +100,14 @@ class Welcome(unittest.TestCase):
         self.assertIn(f"{ks.MODE}={ks.DIM_OFF}", self.knulli(app))
 
     def test_changing_screensaver_or_sleep_after_is_choosing_it(self):
-        for row in ("Screensaver", "Sleep after"):
+        for row in ("Idle after", "Sleep after"):
             with self.subTest(row=row):
                 (self.data / "config.json").unlink(missing_ok=True)
                 app = self.make()
                 app.menu = None
                 self.assertFalse(app.cfg.sleep_control)
                 item = next(i for i in menus.screensaver_items(app) if i.label == row)
-                item.set(5 if row == "Screensaver" else (30, False))
+                item.set(5 if row == "Idle after" else (30, False))
                 self.assertTrue(app.cfg.sleep_control)
                 self.assertTrue(self.saved()["sleep_control"])
 

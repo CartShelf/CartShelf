@@ -2,7 +2,8 @@
 picks: the rows in System Information, no new page; "A to restart into it").
 
 From the System Information row (A), or from the pop-up of the quiet check at every start (update_check.py, owner, 2026-12-15):
-  1. check:    GitHub's latest CartShelf release (REPO), its tag against __version__;
+  1. check:    GitHub's latest CartShelf release (REPO), its tag against __version__; a test build (TEST_BUILD, below) counts as
+               older than the release of the same number;
   2. download: cartshelf.zip and cartshelf.zip.sha256 (tools/make_port.py's release copy) into <data>/update/, the zip as .part
                until its SHA-256 matches; enough free space first; a wrong file is thrown away and nothing changes;
   3. stage:    the zip's cartshelf/app/ unpacked into a NEW folder <data>/app.new (only names inside it: no "..", no absolute
@@ -42,6 +43,9 @@ FOLDER = "update"
 NEW, PREV = "app.new", "app.prev"
 READY = ".ready"
 PREFIX = "cartshelf/app/"               # where CartShelf itself sits in cartshelf.zip
+# In a test build (release candidate) only, written by tools/make_port.py: its name ("rc2"). Its __version__ is already the coming
+# release's, so by number alone the final one was never offered (SP 4, 2026-12-16: five files of 0.9.12 differed and stayed old).
+TEST_BUILD = Path(__file__).resolve().parent / "test_build.txt"
 MIN_FREE = 64 * 2**20                   # beyond 3 x the zip: room for the unpacked copy and the old one
 
 
@@ -54,6 +58,24 @@ def version_key(text: str):
 def newer(latest: str, current: str = __version__) -> bool:
     a, b = version_key(latest), version_key(current)
     return a is not None and b is not None and a > b
+
+
+def test_build(path: Path | None = None) -> str:
+    """The test build's name ("rc2"), "" for a release. Read when asked: a check and a page opening, never a frame."""
+    try:
+        return (path or TEST_BUILD).read_text(encoding="utf-8", errors="replace").strip()[:20] or "test"
+    except OSError:
+        return ""
+
+
+def name() -> str:
+    """"0.9.13", or "0.9.13 rc2" for a test build."""
+    return f"{__version__} {test_build()}".strip()
+
+
+def offered(latest: str) -> bool:
+    """The latest release is for this device: a newer version, or the final one of the version this test build was for."""
+    return newer(latest) or (version_key(latest) is not None and version_key(latest) == version_key(__version__) and bool(test_build()))
 
 
 def _opener(url: str):
@@ -186,6 +208,7 @@ def stage(zip_path: Path, data_dir, version: str, sha: str = "") -> Path:
         m = re.search(r'^__version__\s*=\s*"([^"]+)"', init.read_text(encoding="utf-8"), re.M)
         if not m or m.group(1) != version:
             raise ValueError(f"the zip holds CartShelf {m.group(1) if m else '?'}, not {version}")
+        (tmp / "cartshelf" / TEST_BUILD.name).unlink(missing_ok=True)   # what GitHub released is the final one: never offered again
         (tmp / READY).write_text(json.dumps({"version": version, "sha256": sha, "from": __version__}) + "\n", encoding="utf-8")
         new = data / NEW
         if new.exists():
@@ -335,11 +358,11 @@ class Updater:
         self.info = info
         if info["version"] in failed_versions(self.data_dir):
             self.state = "set-aside"
-        elif newer(info["version"]):
+        elif offered(info["version"]):
             self.state = "available"
         else:
             self.state = "up-to-date"
-        log.info("update check: %s (latest %s, this %s)", self.state, info["version"], __version__)
+        log.info("update check: %s (latest %s, this %s)", self.state, info["version"], name())
 
     def _download(self):
         self.state, self.progress = "downloading", 0.0

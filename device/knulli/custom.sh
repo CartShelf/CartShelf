@@ -26,7 +26,7 @@
 #    Don't just delete this file: Knulli would then boot to a black screen until
 #    system.es.atstartup=0 is removed from system/knulli.conf.
 # What happened at each boot is written to system/cartshelf/boot.log (system/retroshelf/ before the rename).
-# It also starts device/knulli/wifi-wake.sh: Wi-Fi switched off and on once when it is stuck after a wake.
+# It also starts device/knulli/wifi-wake.sh: Wi-Fi switched off and on when it is stuck after a wake or dropped.
 
 # >>> update guard: the same lines in custom.sh and CartShelf.sh (tests/test_update_guard.py checks they match)
 # CartShelf's own update (cartshelf/self_update.py, owner 2026-12-01) stages a new version in $DATA/app.new (.ready inside when it
@@ -87,6 +87,7 @@ swap_update() {
 	rm -f "$h/app/.ready"
 	stamp_now "$h/app/main.py"                 # newer than a PortMaster copy: this one starts
 	mkdir -p "$h/update"
+	rm -f "$h/update/ok-$new"                  # a test build of the same version started here: it says nothing about this one (roll_back)
 	echo "$new from ${old:-none}" > "$h/update/trial"
 	guard_log "update: CartShelf $new in place (${old:-no system copy} kept as app.prev)"
 	pick_app
@@ -630,7 +631,7 @@ start)
 		&& { es_at_boot; start_es; exit 0; }  # OLD-NAME: turned off before the rename
 	log_battery_saver
 	move_settings && log "settings in $DATA"
-	# Wi-Fi back after the handheld wakes up (device/knulli/wifi-wake.sh): it only sleeps between checks, so it never
+	# Wi-Fi back after a wake or a dropped connection (device/knulli/wifi-wake.sh): it only sleeps between checks, so it never
 	# keeps the handheld awake. Off switch: an empty file wifi-wake.off in the settings folder.
 	if [ -f "$APP/device/knulli/wifi-wake.sh" ]; then
 		/bin/bash "$APP/device/knulli/wifi-wake.sh" run "$DATA" > /dev/null 2>&1 < /dev/null &

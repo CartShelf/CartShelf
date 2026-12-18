@@ -138,9 +138,11 @@ class MenuTests(unittest.TestCase):
                               ip_address=lambda: "192.168.1.50")
         self.assertEqual(menus.network_line(dev), "Home (192.168.1.50)")
         dev.ip_address = lambda: "not connected"
-        self.assertEqual(menus.network_line(dev), "Home")
+        self.assertEqual(menus.network_line(dev), "Not connected")      # never the name then (owner, 2026-12-18)
         dev.conf = SimpleNamespace(get=lambda k, d=None: d)
-        self.assertEqual(menus.network_line(dev), "none")
+        self.assertEqual(menus.network_line(dev), "Not connected")
+        dev.ip_address = lambda: "192.168.1.50"                              # connected some other way
+        self.assertEqual(menus.network_line(dev), "192.168.1.50")
 
 
 class SampleTests(unittest.TestCase):

@@ -203,18 +203,18 @@ class InTheApp(unittest.TestCase):
         from cartshelf import menus
         app = self.make("rg34xx-sp")
         self.assertFalse(app.device.live)                                    # (a PC: the dev conf, never a real knulli.conf)
-        help_ = next(i for i in menus.screensaver_items(app) if i.label == "Screensaver").help
-        self.assertEqual(help_, "After this long without a button the screen dims; any button wakes it. Games never dim. "
+        help_ = next(i for i in menus.screensaver_items(app) if i.label == "Idle after").help
+        self.assertEqual(help_, "After this long without a button CartShelf goes idle (Idle look); any button wakes it. Games never go idle. "
                                 "The handheld still sleeps after 15 minutes without a button.")
         app.device.conf.set(ks.SLEEP_TIMER, 1800)
-        self.assertIn("sleeps after 30 minutes", next(i for i in menus.screensaver_items(app) if i.label == "Screensaver").help)
+        self.assertIn("sleeps after 30 minutes", next(i for i in menus.screensaver_items(app) if i.label == "Idle after").help)
 
     def test_sleep_after_on_display_and_sound(self):
         from cartshelf import menus
         app = self.make("rg34xx-sp")
         page = menus.display_sound(app).load()
         labels = [i.label for i in page.items]
-        self.assertEqual(labels[-3:], ["Screensaver", "Then blank after", "Sleep after"])
+        self.assertEqual(labels[-3:], ["Idle after", "Idle look", "Sleep after"])
         self.assertLessEqual(len(labels), 7)                                # the page's limit: nothing scrolls
         row = page.items[-1]
         self.assertEqual([v for v, _ in row.options], [(m, c) for c in (False, True) for m in (5, 10, 15, 30, 60)])   # no "never"
@@ -223,7 +223,7 @@ class InTheApp(unittest.TestCase):
             row.set((30, False))
         self.assertIn("system.idlewatcher.extendedtimer=1800", app.device.conf.path.read_text(encoding="utf-8"))
         ran.assert_called_once_with(ks.DAEMON, "restart")
-        self.assertIn("sleeps after 30 minutes", page.items[labels.index("Screensaver")].help)   # its help follows at once
+        self.assertIn("sleeps after 30 minutes", page.items[labels.index("Idle after")].help)   # its help follows at once
         self.assertIn("in games too", row.help)
 
     def test_never_sleep_in_advanced_start_up_on_the_sp_only(self):

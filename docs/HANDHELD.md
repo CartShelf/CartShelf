@@ -33,4 +33,4 @@ First turn Start at power-on off and restart once. Then delete `roms/ports/carts
 
 ## Build the zip
 
-`python tools/make_port.py` writes it to `dist/`. `python tools/install_to_card.py --help`: copy the app to a card in your PC.
+`python tools/make_port.py --release` writes it to `dist/`; without `--release` it is a test build, which is offered the release of the same version. `python tools/install_to_card.py --help`: copy the app to a card in your PC.

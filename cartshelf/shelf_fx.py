@@ -326,6 +326,7 @@ def draw_media(r, c, app, shelf, off) -> dict:
     t, fx, animate = app.t, app.fx, app.cfg.animations
     from .config import zoom_factor
     zoom = zoom_factor(app.cfg.games_zoom)   # Games size (X on the shelf, 2026-11-21)
+    zoom = r.look_zoom(app, zoom)            # smaller on the Look pages (Renderer.look_zoom)
     real = getattr(shelf, "real", False)     # mixed shapes at real-life sizes (owner, 2026-11-23)
     if real or getattr(shelf, "shaped", False):
         app.renderer.art.mixed = True        # one heavy cart job a frame there, outlines meanwhile (art._placeholder; 2026-12-02)

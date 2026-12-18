@@ -35,6 +35,7 @@ TILE_ROWS = 3                           # rows shown at once
 TILE_TOP = 84
 ROW_TOP, ROW_PITCH, ROWS = 96, 38, 8
 HELP_Y, HINT_Y = 418, 452
+HELP_SIZE = 16                          # the help line's letters (15 until 2026-12-18: owner, "a tiny bit bigger")
 STEP_FROM = 44                          # how far a page's rows step in from
 PARA, PARA_PITCH, PARA_AIR = 18, 25, 10    # a page's sentences: their letters, lines, and the air under them
 WORDS = (206, 206, 200)
@@ -153,6 +154,21 @@ def _icon_draw(name, s, col, k):
     elif name == "remove":
         pygame.draw.circle(s, col, P(0, 0), 17 * k)
         pygame.draw.rect(s, hole, R(-9, -2, 18, 5))
+    elif name == "storage":                                 # an SD card
+        pygame.draw.polygon(s, col, [P(-13, -18), P(7, -18), P(14, -11), P(14, 18), P(-13, 18)])
+        for j in range(4):
+            pygame.draw.rect(s, hole, R(-9 + j * 5, -14, 3, 8))
+    elif name == "update":                                  # an arrow down into a tray
+        pygame.draw.rect(s, col, R(-3, -18, 6, 18))
+        pygame.draw.polygon(s, col, [P(-11, -2), P(11, -2), P(0, 10)])
+        pygame.draw.rect(s, col, R(-17, 12, 34, 5), border_radius=int(2 * k))
+    elif name == "gear":
+        pygame.draw.circle(s, col, P(0, 0), 13 * k)
+        for j in range(8):
+            a = j * math.pi / 4
+            pygame.draw.polygon(s, col, [P(17 * math.cos(a + d), 17 * math.sin(a + d)) for d in (-0.22, 0.22)]
+                                + [P(10 * math.cos(a + d), 10 * math.sin(a + d)) for d in (0.35, -0.35)])
+        pygame.draw.circle(s, hole, P(0, 0), 6 * k)
     else:   # anything new: a plain dot
         pygame.draw.circle(s, col, P(0, 0), 9 * k)
 
@@ -164,7 +180,9 @@ ICONS = {"Favorite": "favorite", "Cart colour": "colour", "Game Settings": "game
          # layout "A" (owner, 2026-11-21): the 8 START tiles
          "This game": "favorite", "This program": "favorite", "Look": "interface", "Games & Library": "rescan",
          "Controls & Wi-Fi": "controllers", "Controls": "controllers", "Accounts": "achievements",
-         "System": "info", "This shelf": "colour", "This system": "game",
+         "System": "gear", "This shelf": "colour", "This system": "game",
+         # the handheld's 12 (owner, 2026-12-18)
+         "Wi-Fi": "network", "Storage": "storage", "Updates": "update", "Power": "quit",
          # a game's own menu (hold_menu.py; the PC's card)
          "Play": "play", "Open": "play", "Sort": "sort", "Sort systems": "sort", "About this game": "info", "Info": "info", "Cart Editor": "edit",
          "Add to folder": "folder", "Folder": "folder", "New folder...": "folder", "Hide": "hide",
@@ -215,8 +233,8 @@ def help_line(c, words: str, y: int | None = None) -> None:
     if y is None:
         y = Px(HELP_Y)
     if words:
-        for j, ln in enumerate(wrap(words, font(Px(15)), c.get_width() - Px(100))):
-            t = text(Px(15), ln, GREY)
+        for j, ln in enumerate(wrap(words, font(Px(HELP_SIZE)), c.get_width() - Px(100))):
+            t = text(Px(HELP_SIZE), ln, GREY)
             c.blit(t, ((c.get_width() - t.get_width()) // 2, y + j * Px(18) - Px(4) - t.get_height() // 2))
 
 
@@ -375,9 +393,21 @@ def draw_tiles(c, menu) -> None:
         y = tile_rect((menu.top + TILE_ROWS) * COLS, menu.top, c.get_width()).y - Px(GAP_Y) + Px(4)
         pygame.draw.polygon(c, GREY, [(mid - Px(7), y), (mid + Px(7), y), (mid, y + Px(7))])
     item = menu.items[menu.sel] if menu.items else None
-    help_line(c, item.help if item else "")
+    words = item.help if item else ""
+    help_line(c, words, _help_middle(c, words, max((r.bottom for r in shown), default=0)))
     second = hint_for(item)
     hints(c, [("B", "Back")] + ([second] if second else []))
+
+
+def _help_middle(c, words: str, grid_bottom: int):
+    """The help line centred between the grid's bottom and the hint keycaps' top (owner, 2026-12-18: with 12 tiles it sat close
+    under the last row). Never higher than HELP_Y (a short grid keeps it where it was)."""
+    if not words or not grid_bottom:
+        return None
+    n = len(wrap(words, font(Px(HELP_SIZE)), c.get_width() - Px(100)))
+    keys_top = Px(HINT_Y) - Px(10)
+    first = (grid_bottom + keys_top) // 2 - (n - 1) * Px(18) // 2 + Px(4)      # (help_line draws each line Px(4) above its y)
+    return max(Px(HELP_Y), first)
 
 
 def tile_move(menu, a: str) -> bool:

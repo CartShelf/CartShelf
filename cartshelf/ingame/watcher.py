@@ -744,7 +744,7 @@ class Watcher:
         refusals' mark, two stats; nothing imported."""
         if not setting_on(self.data) or not config_true(self.data, LAYER_KEY) or self._layer_fails() >= LAYER_FAILS_MAX:
             return False
-        if self.layer_open is None and not os.path.exists("/dev/disp"):
+        if self.layer_open is None and not (os.path.exists("/dev/disp") and self._layer_here()):
             return False
         if not os.path.exists(os.path.join(str(self.data), BAR_KIT)):
             if say:
@@ -1060,6 +1060,12 @@ class Watcher:
                 self.pad.take()
                 took = True
             action = self.menu(m, kind, scr, off, saved, pieces, paint, levels, tap_wall, info=info, state=state)
+            if paint is not None and closes(action, pieces, scr.info, info):
+                now = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
+                                  apieces=state.pieces)
+                tc = time.time()
+                n = self.conceal(scr, off, saved, now, pieces)
+                log.info("timing: close (%d frames) %.0f ms", n, 1000 * (time.time() - tc))
             if not self.pad.wait_all_up(ALL_UP_S):
                 log.warning("menu: a key is still held after %.0f s: giving the pad back anyway", ALL_UP_S)
         finally:
@@ -1089,12 +1095,23 @@ class Watcher:
             if self.layer_open is not None:
                 lay = self.layer_open()
             else:
-                lay = layer.Layer.open() if os.path.exists("/dev/disp") else None
+                lay = layer.Layer.open() if self._layer_here(layer) else None
         except layer.LayerError as exc:
             self._layer_failed(exc)
             return None
         self.layer_split = (first, 1000 * (tj - ti), 1000 * (time.time() - tj))   # (D: open()'s timing line)
         return lay
+
+    def _layer_here(self, layer=None) -> bool:
+        """This handheld has a usable free layer (layer.probe: asked once per boot, the answer kept in /tmp). A "no" is said once
+        and means fb0 quietly: it is no failure (RG35XX SP and other Anbernics, 2026-12-15)."""
+        if layer is None:
+            from . import layer
+        got = layer.probe(saved=os.path.join(str(self.data), layer.SAVED_NAME))
+        if not got.get("ok") and not getattr(self, "_said_no_layer", False):
+            self._said_no_layer = True
+            log.info("layer: not on this handheld (%s): the in-game menu uses fb0", got.get("why"))
+        return bool(got.get("ok"))
 
     def _layer_fails(self) -> int:
         try:
@@ -1104,6 +1121,9 @@ class Watcher:
             return 0
 
     def _layer_failed(self, exc) -> None:
+        from . import layer
+        layer.forget(os.path.join(str(self.data), layer.SAVED_NAME))   # (the probe asks again at the next opening)
+        self._said_no_layer = False
         n = self._layer_fails() + 1
         try:
             with open(self.layer_fails, "w", encoding="ascii") as f:
@@ -1185,6 +1205,16 @@ class Watcher:
                 self.pad.take()
                 took = True
             action = self.menu(m, kind, None, None, None, pieces, paint, levels, tap_wall, info=info, state=state)
+            if closes(action, pieces, geo, info):
+                try:
+                    frame = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
+                                        apieces=state.pieces)
+                    now = kit.with_alpha(frame, kit.status_alpha(st, frame, geo, pieces, m.status))
+                    tc = time.time()
+                    n = self.conceal_layer(lay, now, pieces, geo, strips=st["strips"])
+                    log.info("timing: close (%d frames) %.0f ms (hardware layer)", n, 1000 * (time.time() - tc))
+                except Exception as exc:      # noqa: BLE001 - the close is only a look: the game comes back without it
+                    log.warning("layer: close sweep: %s", exc)
             if not self.pad.wait_all_up(ALL_UP_S):
                 log.warning("menu: a key is still held after %.0f s: giving the pad back anyway", ALL_UP_S)
             return True, action
@@ -1439,6 +1469,39 @@ class Watcher:
             runner.stop()
             self.layer = None
 
+    def conceal(self, scr, off, saved, settled, pieces, clock=time.monotonic) -> int:
+        """The close (owner 2026-12-18): R1's sweep run backwards in geom.CLOSE_S, timed by the clock as reveal(): the edge goes
+        back left and the veil lifts. The game's own page is written next (open()'s finally). Returns the frames shown."""
+        if geom.CLOSE_S <= 0:
+            return 0
+        start, n = clock(), 0
+        while True:
+            part = (clock() - start) / geom.CLOSE_S
+            if part >= 1:
+                return n
+            scr.write(off, kit.reveal_page(saved, settled, scr.info, pieces, 1 - part))
+            n += 1
+
+    def conceal_layer(self, lay, settled, pieces, geo, clock=time.monotonic, strips=None) -> int:
+        """conceal() on the layer: Sweep's frames backwards; the layer goes off next (lay.close()). As reveal_layer, a frame isn't
+        started when the last one's time would carry it past CLOSE_S: the game never waits longer than that for the close."""
+        if geom.CLOSE_S <= 0:
+            return 0
+        sweep = kit.Sweep(settled, geo, pieces, strips)
+        start = prev = clock()
+        n, step = 0, 0.0
+        while True:
+            now = clock()
+            if n:
+                step, prev = now - prev, now
+            elapsed = now - start
+            if elapsed >= geom.CLOSE_S or (n and elapsed + step > geom.CLOSE_S):
+                return n
+            lay.write(0, sweep.frame(1 - elapsed / geom.CLOSE_S))
+            if n == 0:
+                prev = now
+            n += 1
+
     def leave_changes(self, m, info, state) -> None:
         """A fresher RA list -> ach-fresh.json: CartShelf saves it when it is back (the watcher never writes CartShelf's own files)."""
         from . import extras
@@ -1627,6 +1690,12 @@ class Watcher:
                     HOLD["pending"] = False
                     log.info("quit: the close sweep is done; ending on the stop signal that came during it")
                     raise SystemExit(0)
+
+
+def closes(action, pieces, geo, info) -> bool:
+    """Whether the menu closes with the sweep: back to the game (Resume, B, MENU, a save / load, Sleep), with the themed look
+    and CartShelf's Animations on; a Quit just ends (the game goes, nothing to sweep back to)."""
+    return action != "quit" and kit.themed(pieces, geo) and (info or {}).get("animate", True) is not False
 
 
 HOLD = {"on": False, "pending": False}      # a stop signal held back while the Quit's close sweep runs (Watcher.after)

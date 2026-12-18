@@ -220,7 +220,7 @@ jobs:
           Start-Sleep 5
           if (Test-Path "$app\CartShelf.exe") { throw "the uninstaller left CartShelf.exe" }
       - name: Handheld zip (no data folder = no screenshot)
-        run: dist/demo-build/venv-3.11.9/Scripts/python.exe tools/make_port.py
+        run: dist/demo-build/venv-3.11.9/Scripts/python.exe tools/make_port.py --release
       - name: Release files under fixed names, with their .sha256 (refuses a zip with ffmpeg in it)
         run: dist/demo-build/venv-3.11.9/Scripts/python.exe tools/release_files.py
       - name: SHA-256 list of the Windows files (made last, of the files as they are released)

@@ -42,16 +42,27 @@ class StatusLookTests(unittest.TestCase):
         app.renderer.draw(app.canvas, app)
         self.assertFalse(self.amber_at(720 - 16 - 34 - 8 - 20, 16 + 13))
 
-    def test_busy_pill_top_right_and_the_level_card_steps_down(self):
+    def test_busy_pill_top_right_and_the_level_card_stays_at_the_top(self):
+        """SP 5, 2026-12-18: moved down under the pill, the card covered the START tiles. It stays at the top now: beside the
+        >_ chip (a little smaller), over the amber pill while it shows."""
         app, r = self.app, self.app.renderer
         app.mode = "home"
         app.remote = SimpleNamespace(latest={"ssh": 1, "busy": True, "why": "writing"})
-        app.level_popup = ("volume", 50, time.monotonic())
         r.draw(app.canvas, app)
         pill = r._status_pill()
         x = 720 - 16 - 34 - 8 - pill.get_width()
         self.assertTrue(self.amber_at(x + 6, 16 + 13))      # the pill's left end
-        self.assertEqual(r._status_drop, 34)                 # the level card moved under it
+        app.level_popup = ("volume", 50, time.monotonic())
+        r.draw(app.canvas, app)
+        self.assertEqual(r._status_top, "busy")
+        self.assertFalse(self.amber_at(x + 6, 16 + 13))     # the card over it, at the top
+        self.assertFalse(any(self.amber_at(x2, 70) for x2 in range(300, 700, 20)))
+        app.remote = SimpleNamespace(latest={"ssh": 1, "busy": False, "why": ""})
+        r.draw(app.canvas, app)
+        self.assertEqual(r._status_top, "ssh")
+        chip_left = 720 - 16 - r._status_chip().get_width()
+        bg = app.canvas.get_at((chip_left + 17, 16 + 2 + 11))[:3]    # the chip still shows, not covered by the card
+        self.assertNotEqual(bg, (18, 19, 26))
 
     def test_bottom_right_on_the_cart_editor(self):
         app, r = self.app, self.app.renderer

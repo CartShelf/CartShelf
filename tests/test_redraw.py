@@ -226,12 +226,24 @@ class StateTests(Base):
         self.assertTrue(self.step().startswith("state:app.page"))
 
     def test_the_screensaver_dims_then_rests(self):
+        self.app.cfg.screensaver_style = "dim"               # the plain dim (the handheld's spotlight: below)
         self.rest()
         self.app.saver.state = "dim"
         self.assertEqual(self.step(), "state:saver")
         self.rest()                                          # a dim / black screen is still: not drawn again
         self.app.saver.state = "show"
         self.assertEqual(self.step(), "slide show")          # the slide show moves
+
+    def test_the_spotlight_closes_then_rests(self):
+        """The handheld's idle look (owner 2026-12-18): drawn while it closes, then a still picture, not drawn again."""
+        self.rest()
+        self.app.saver.started = self.app.saver.since = self.app.saver.clock()
+        self.app.saver.state = "dim"
+        self.assertEqual(self.step(), "lamp")
+        self.app.lamp.start -= 1                             # (closed)
+        self.rest()
+        self.assertIsNotNone(self.app.lamp.still)
+        self.assertEqual(self.step(), "skip")
 
     def test_the_ssh_and_sd_status(self):
         self.rest()
@@ -286,9 +298,60 @@ class LiveTests(Base):
         self.app._held = None
 
     def test_the_search_caret(self):
-        with mock.patch.object(type(self.app), "_render_live", lambda app: None):
+        """Android's finger search draws a blinking caret: every frame."""
+        with mock.patch.object(type(self.app), "_render_live", lambda app: None), \
+                mock.patch.object(redraw, "_touch_search", lambda app: True):
             self.live("search caret", lambda: setattr(self.app, "search", SimpleNamespace()))
         self.app.search = None
+
+    def test_the_keyboard_rests_with_a_steady_caret(self):
+        """The on-screen keyboard (Wi-Fi password, names) rests like any page: a steady caret, drawn again only at a press
+        (SP 5 2026-12-18: a blinking caret kept it at 52-58 % of a core)."""
+        from cartshelf import keyboard
+        self.app.entry = keyboard.TextEntry("Name", "", lambda v: None, False)
+        try:
+            self.rest()
+            drawn, pushed, whys = self.counted(30)
+            self.assertEqual((drawn, pushed), (0, 0), whys)
+        finally:
+            self.app.entry = None
+
+    def test_no_probe_before_the_screen_was_kept(self):
+        """A probe compares with the kept picture (rest() keeps it at the first frame not drawn): none before, or every
+        probe after a drawn frame would count as a change and draw at full rate."""
+        self.rest()
+        r = redraw.Redraw()
+        r.forced, r.ref, r.shown, r.next_probe = None, redraw.values(self.app), None, 0.0
+        r.last = (time.monotonic(), time.time())
+        self.assertIsNone(r.plan(self.app, (), False))
+
+    def test_search_over_a_games_shelf_stops_the_cart_bob(self):
+        """L1 on a games shelf: the search covers the shelf, so its cart doesn't bob under it (SP 5 2026-12-18: 65 %)."""
+        self.on_shelf("gba")
+        self.app.last_press = time.monotonic()
+        self.app.cfg.animations = True
+        try:
+            self.assertTrue(self.app.idle_motion)
+            self.app.open_search()
+            self.assertFalse(self.app.idle_motion)
+        finally:
+            self.app.search = None
+            self.app.cfg.animations = False
+
+    def test_the_pad_search_rests_and_typing_is_drawn(self):
+        """The L1 search (search.draw) has a still caret: it rests like any page, and a typed letter is drawn
+        (2026-12-18: SP 5 measured it at 59 % of a core when every frame was drawn)."""
+        self.app.open_search()
+        try:
+            self.rest()
+            drawn, pushed, whys = self.counted(20)
+            self.assertEqual((drawn, pushed), (0, 0), whys)
+            self.app.search.type_text("m")
+            self.assertTrue(self.step().startswith("state:"))
+            self.rest()
+            self.assertEqual(self.counted(10)[:2], (0, 0))
+        finally:
+            self.app.search = None
 
     def test_the_loading_screen(self):
         with mock.patch.object(type(self.app), "_render_live", lambda app: None):
@@ -306,6 +369,7 @@ class LiveTests(Base):
         with mock.patch("cartshelf.lamp.tick"), mock.patch.object(type(self.app), "_render_live", lambda app: None):
             self.live("lamp", lambda: setattr(self.app, "lamp", SimpleNamespace(still=None, woke=None)))
             self.app.lamp.still = pygame.Surface(self.app.canvas.get_size())
+            self.app.lamp.clock = self.app.renderer.clock_text()        # (made with the minute on the bar: lamp.draw)
             with mock.patch("cartshelf.lamp._here", return_value=True):
                 self.rest()
         self.app.lamp = None

@@ -58,14 +58,14 @@ SETTLE = 2               # frames drawn after the last one drawn for a reason
 OFF = "off"              # Redraw(enabled=False): every frame drawn, as before
 
 SCALARS = (int, float, str, bool, type(None), bytes)
-N_EXTRAS = 6             # _extras' values, the last of every values() list
+N_EXTRAS = 7             # _extras' values, the last of every values() list
 SMALL = 16               # a dict with more entries is a table or a cache: by identity (and size when plain), not walked
 # values that change on a still screen without changing the picture (checked frame by frame on the PC, 2026-12-04)
 IGNORE = {
     "app": {"t", "_last_frame", "_renders", "_redraw_why", "redraw", "_frame_present",
             "_remote_checked",                             # (the remote launch's poll time, every 0.5 s: SP re-run 2026-12-05)
             "_foreign_at", "_foreign_seen", "_foreign_full", "_sound_rested", "last_press"},                  # (rest.py's clocks: _foreign_at drew every 3 s on SP 2, 2026-12-10)                            # (the remote launch's poll time, every 0.5 s: SP re-run 2026-12-05)
-    "renderer": {"prefetch_ms", "_warmed", "_scratch",
+    "renderer": {"prefetch_ms", "_warmed", "_scratch", "_look_t",       # (_look_t: the Look pages' cart zoom's clock)
                  "_battery"},                              # ((read time, value): the value is in "battery" below; SP 2 2026-12-10)    # (prefetch's timing; warm_shelf's off-screen draw and its list)
     "art": {"drawn_last", "loaded_last", "built_last", "made_last", "fits_last"},
 }
@@ -75,7 +75,7 @@ IGNORE = {
 SKIP = {"app": {"perf", "remote_cmd", "sounds", "saver", "fx", "levels", "remote", "device", "gpu_watch", "nap"}}
 # never named as a probe find's source: clocks and counters that change on every frame, drawn or not
 NOISE = {"app._foreign_at", "app._sound_rested", "app._foreign_seen", "app._foreign_full", "app.last_press", "renderer._battery", "app.t", "app._last_frame", "app._renders", "app._redraw_why", "app._frame_present", "app._remote_checked", "app.redraw",
-         "renderer.prefetch_ms"}
+         "renderer.prefetch_ms", "renderer._look_t"}
 NOISE_IN = ("app.perf.", "app.remote_cmd.", "app.nap.", "app.gpu_watch.",     # (whole objects: their counters)
             "app.redraw.", "app.renderer.",     # (this module's own; the Renderer again: read as renderer.*)
             "app.fx.")                          # (an effect that runs is App.animating: drawn, never a probe's find)
@@ -159,11 +159,21 @@ def _status(app):
     return tuple(sorted(latest.items())) if isinstance(latest, dict) else _val(latest)
 
 
+def caret_on(app):
+    """The on-screen keyboard's blinking caret (ui.Renderer._keyboard, 2 Hz): its phase, None while no keyboard is open. The
+    keyboard is drawn when it blinks or a button is pressed, not every frame (2026-12-18: SP 5 measured 112 % CPU on it)."""
+    if getattr(app, "entry", None) is None:
+        return None
+    return 0     # a steady caret, like search's (SP 5 2026-12-18: every blink redrew the whole keyboard, ~100 ms at rest clocks;
+    #              blinking kept the name keyboard at 52-58 % of a core, steady at 35 %)
+
+
 def _extras(app, names, values) -> None:
     r = app.renderer
     extra = (("clock", r.clock_text), ("battery", lambda: (r.battery(), r.charging())), ("warmth", app.warmth_tint),
              ("saver", lambda: getattr(getattr(app, "saver", None), "state", None)),
              ("status", lambda: _status(app)),
+             ("caret", lambda: caret_on(app)),
              ("screen", lambda: (app.canvas.get_size(), id(app.canvas), id(getattr(app, "window", None)))))
     for name, read in extra:
         try:
@@ -194,6 +204,8 @@ def live(app, now: float):
     r = app.renderer
     if r.level_moving(now):
         return "level card"
+    if getattr(r, "look_easing", None) is not None and r.look_easing(app):
+        return "look zoom"
     if app.video is not None and getattr(app.video, "wants_frames", True):
         return "video"
     pointer = getattr(app, "pointer", None)
@@ -210,12 +222,14 @@ def live(app, now: float):
     m = getattr(app, "lamp", None)
     if m is not None and (lamp.moving(app) or getattr(m, "still", None) is None or getattr(m, "woke", None) is not None):
         return "lamp"
-    for attr, why in (("_held", "after a game"), ("loading", "loading"), ("search", "search caret"),
+    for attr, why in (("_held", "after a game"), ("loading", "loading"),
                       ("desk_editor", "desk editor"), ("wifi_page", "wi-fi page"), ("kiosk_screen", "kiosk"),
                       ("combo_entry", "kiosk"), ("exit_key", "exit"), ("fresh_wait", "android"),
                       ("android_watch", "android"), ("playing", "playing")):
         if getattr(app, attr, None):
             return why
+    if getattr(app, "search", None) and _touch_search(app):
+        return "search caret"    # (Android's finger search draws its own caret; the pad's search.draw shows a still "_")
     ps = getattr(app, "port_store", None)
     if ps is not None and ps.busy:
         return "port store"
@@ -230,9 +244,18 @@ def live(app, now: float):
     return None
 
 
+def _touch_search(app) -> bool:
+    """ui.Renderer.draw's own test for Android's finger search (touch_search.draw). The pad's search (search.draw) has no
+    blinking caret: its picture changes only with app.search's values, which the read sees (2026-12-18: SP 5 measured the
+    L1 search page at 59 % of a core when it was drawn every frame)."""
+    inp = getattr(app, "input", None)
+    return bool(getattr(inp, "remote", False)) and getattr(inp, "last_device", None) == "touch"
+
+
 class Redraw:
     def __init__(self, enabled: bool = True):
         self.enabled = enabled
+        self.frame_now = None        # plan's clock reading for this frame (caret_on)
         self.ref = None              # values(app) right after the last drawn frame that ended its settle frames (or a probe's)
         self.forced = "start"
         self.shown = None            # the screen's picture (bytes) while it rests, for the probe
@@ -259,6 +282,7 @@ class Redraw:
     def plan(self, app, events, acted: bool, now: float | None = None, wall: float | None = None):
         """Why this frame is drawn (a short word: "probe" means draw, compare, push only if it changed), or None."""
         now = time.monotonic() if now is None else now
+        self.frame_now = now             # this frame's clock for caret_on (drawing and the ref after it read the same)
         wall = time.time() if wall is None else wall
         late = REST_GAP_S if getattr(app, "at_rest", False) else GAP_S     # (resting: frames 0.5 s apart are normal, rest.py)
         gap = self.last[0] is not None and (now - self.last[0] > late or abs(wall - self.last[1]) > late)
@@ -294,8 +318,8 @@ class Redraw:
                 return "state:" + _changed(self.ref, snapshot(app))
         if self.next_probe is None:
             self.next_probe = now + self.probe_wait
-        if now >= self.next_probe:
-            return "probe"
+        if now >= self.next_probe and self.shown is not None:     # (a probe needs the screen's kept picture: rest() keeps it at the
+            return "probe"                                        # first frame not drawn; SP 5 2026-12-18 "rows ?" finds)
         return None
 
     def rest(self, app) -> None:
@@ -321,6 +345,16 @@ class Redraw:
         self.drawn += 1
         self.forced = None
         self.art_due = standins > 0
+        if why == "state:caret":             # only the keyboard's caret blinked: no settle frames, the probes' pace kept
+            self.settle = 0              # (SP 5 2026-12-18: each blink cost a draw, 2 settles and a probe)
+            if pushed:
+                self.shown = None
+                self.wide = None
+            self.seen = None
+            self.cause = why
+            if self.enabled:
+                self.ref = values(app)
+            return
         if why == "probe":
             if pushed:                       # something changed that nothing else caught
                 self.awake_until = now + AWAKE_S
