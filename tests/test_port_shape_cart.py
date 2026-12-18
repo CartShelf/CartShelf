@@ -206,14 +206,16 @@ class PortRealPictureTests(unittest.TestCase):
 
     # -- Your own pictures: a GameCube disc ---------------------------------------------------------------------------
 
-    def test_a_gamecube_port_is_drawn_like_the_gamecube_shelf(self):
+    def test_a_gamecube_port_shows_its_own_disc_scan_whole(self):
         """The port's disc scan on the GameCube-disc shape == the GameCube ROM shelf's own drawing of the same scan
         (CartShelf's labels/gc/<rom>.png: a label, printed whole on our drawn GameCube disc)."""
         self.make([(DISC, "shape-gcdisc.png")])
         game, cache = self.game(DISC), self.app.renderer.art
         scan = self.photo("shape-gcdisc.png", DISC)
         self.assertEqual(game.system.media, "gcdisc")
-        self.assertEqual(art.label_choice(self.app.theme, game), ("label", scan))
+        # 2026-12-18 (owner, the Galaxy disc): a disc shape's own scan is chosen as the photo ("cart"); one with see-through corners
+        # is shown whole, one without (this one) is still printed on our drawn disc, as the GameCube shelf does
+        self.assertEqual(art.label_choice(self.app.theme, game), ("cart", scan))
         gc = next(s for s in PC_EMU_SYSTEMS if s.id == "gc")
         (self.roms / "gc").mkdir()
         (self.roms / "gc" / f"{DISC}.iso").write_bytes(b"\0" * 16)
@@ -225,12 +227,15 @@ class PortRealPictureTests(unittest.TestCase):
         self.assertEqual(rom.title, game.title)
         got, shelf = cache._base(game), cache._base(rom)
         self.assertEqual(got.get_size(), shelf.get_size())
-        self.assertEqual(pygame.image.tobytes(got, "RGBA"), pygame.image.tobytes(shelf, "RGBA"))   # the same disc
+        # (2026-12-18, owner: the port's round scan is the disc itself, whole, with its own hub and rim; the GameCube ROM shelf's
+        # label is still printed on our drawn disc, so the two pictures are no longer the same bytes)
+        self.assertNotEqual(pygame.image.tobytes(got, "RGBA"), pygame.image.tobytes(shelf, "RGBA"))
+        self.assertLess(got.get_at((0, 0))[3], 40)                                          # see-through corner: the scan, whole
         mid = got.get_at((got.get_width() // 2 + got.get_width() // 4, got.get_height() // 2))
         self.assertGreater(mid[1], 120, mid)                                                 # its green print
         st = self.editor(DISC)
-        self.assertEqual(st.choices[0], ("label", scan))
-        self.assertEqual(st.choices[st.printer], ("label", scan))
+        self.assertEqual(st.choices[0], ("cart", scan))
+        self.assertEqual(st.choices[st.printer], ("cart", scan))
         st.page = "shape"
         self.app.render()
         self.app.close_studio()
