@@ -172,21 +172,32 @@ def _settings_rows(ctx):
     else:
         sys_page = menus.system_settings(app, sid)
         out.append(next(it for it in sys_page.items if it.label == "Emulator"))
-    if not is_retroarch(app, sid, game):
-        return out                     # (owner: no rows that do nothing; other emulators' own rows come per emulator)
+    from . import emu_rows
+    ra = is_retroarch(app, sid, game)
+    shared = None if ra else emu_rows.SHARED.get(emulator_of(app, sid, game), ())
     for label, key, table, help_text in SETTINGS:
         if key == "rewind" and sid in retroarch.NO_REWIND:
             continue                   # (owner 2026-12-18: leave it off and hidden where Knulli never rewinds)
-        options = getattr(menus, table)
-        here = menus.game_key(game, key) if game is not None else f"{sid}.{key}"
-        above = (conf.get(f"{sid}.{key}") or conf.get(f"global.{key}")) if game is not None else conf.get(f"global.{key}")
-        words = _words(options, above) if above else "Default"
-        inherit = f"{ctx.system.short}: {words}" if game is not None else f"Every game: {words}"
-        opts = [("", inherit)] + [o for o in options if o[0] != ""]
-        it = menus.conf_choice(app, label, here, opts, help_text)
-        it.dot = True                  # an orange dot when set at this level (draw)
-        out.append(it)
+        if shared is not None and key not in shared:
+            continue                   # (owner: no rows that do nothing; this emulator doesn't read it)
+        out.append(_level_row(ctx, label, key, [o for o in getattr(menus, table) if o[0] != ""], help_text))
+    for label, key, options, help_text in emu_rows.rows_for(app, sid, game):
+        out.append(_level_row(ctx, label, key, options, help_text))
     return out
+
+
+def _level_row(ctx, label, key, options, help_text):
+    """A knulli.conf row at the panel's level, its first choice "<system>: <value above>" / "Every game: <value>"."""
+    from . import menus
+    conf, sid = ctx.app.device.conf, ctx.system.id
+    game = ctx.game if ctx.scope == "game" else None
+    here = menus.game_key(game, key) if game is not None else f"{sid}.{key}"
+    above = (conf.get(f"{sid}.{key}") or conf.get(f"global.{key}")) if game is not None else conf.get(f"global.{key}")
+    words = _words(options, above) if above else "Default"
+    inherit = f"{ctx.system.short}: {words}" if game is not None else f"Every game: {words}"
+    it = menus.conf_choice(ctx.app, label, here, [("", inherit)] + list(options), help_text)
+    it.dot = True                      # an orange dot when set at this level (draw)
+    return it
 
 
 def _shortcut_rows(ctx):

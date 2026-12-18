@@ -15,7 +15,8 @@ from cartshelf import game_panel as gp, menus, shortcuts  # noqa: E402
 from cartshelf.app import App  # noqa: E402
 from cartshelf.config import load_config  # noqa: E402
 
-GAMES = {"nes": "Alpha.nes", "psx": "Beta.cue", "nds": "Gamma.nds", "ports": "Delta.sh"}
+GAMES = {"nes": "Alpha.nes", "psx": "Beta.cue", "nds": "Gamma.nds", "ports": "Delta.sh", "n64": "Eta.z64",
+         "psp": "Theta.iso", "pico8": "Iota.p8"}
 
 
 class PanelTests(unittest.TestCase):
@@ -59,10 +60,24 @@ class PanelTests(unittest.TestCase):
         self.open("nes", gp.TAB_SET)
         self.assertEqual(self.labels(), ["Change for", "Emulator", "Aspect ratio", "Integer scaling", "Smooth picture",
                                          "Shader", "Rewind", "Resume prompt"])
-        self.open("psx", gp.TAB_SET)
-        self.assertNotIn("Rewind", self.labels())                       # Knulli never rewinds PS1: hidden
-        self.open("nds", gp.TAB_SET)
-        self.assertEqual(self.labels(), ["Change for", "Emulator"])     # no rows that do nothing
+        common = ["Change for", "Emulator", "Aspect ratio", "Integer scaling", "Smooth picture", "Shader"]
+        want = {   # Rewind hidden where Knulli never rewinds; each emulator's own rows; no rows that do nothing
+            "psx": common + ["Resume prompt", "Controller", "Multitap", "Sharper 3D", "Frame skip"],
+            "n64": common + ["Resume prompt", "Controller Pak", "Resolution", "Textures", "Frame rate"],
+            "nds": ["Change for", "Emulator", "Sharper 3D", "Threaded 3D", "Frame skip"],
+            "psp": ["Change for", "Emulator", "Aspect ratio", "Resolution", "Frame skip", "Auto frame skip", "Textures"],
+            "pico8": ["Change for", "Emulator"]}
+        for sid, rows in want.items():
+            self.open(sid, gp.TAB_SET)
+            self.assertEqual(self.labels(), rows, sid)
+
+    def test_emulator_row_per_game(self):
+        game = self.open("psx", gp.TAB_SET)
+        self.app.menu.sel = self.labels().index("Controller")
+        self.app.on_action("right")
+        self.app.on_action("right")
+        self.assertEqual(self.conf().get(menus.game_key(game, "controller1_pcsx")), "517")    # DualShock, this game only
+        self.assertFalse(self.conf().get("psx.controller1_pcsx"))
 
     def test_l1_r1_walk_the_tabs(self):
         self.open("nes")
