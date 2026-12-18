@@ -7,6 +7,7 @@ in <data_dir>/wallpapers/ still overrides the background colour.
 from __future__ import annotations
 
 import colorsys
+import copy
 import json
 import logging
 import os
@@ -72,6 +73,7 @@ class Theme:
     cart_shuffle: dict = field(default_factory=dict)      # the carts of all systems shuffled (cart_shuffle.py); {} = not
     shuffle_bar: dict = field(default_factory=dict)       # the bar before a shuffle of shapes switched it on (studio.bars_on); {} = it didn't
     done: list = field(default_factory=list)              # one-time changes already made to this file (load: PORTS_BLUE)
+    custom_look: dict = field(default_factory=dict)       # the Custom look while a preset is picked, so Custom brings it back (2026-12-18)
     path: Path | None = field(default=None, repr=False, compare=False)
 
     # -- storage --------------------------------------------------------------
@@ -143,12 +145,32 @@ class Theme:
             log.error("could not save theme: %s", exc)
             safe_fs.save_failed(self.path)
 
+    def look(self) -> dict:
+        """The fields a preset sets (everything but KEPT and the preset's name)."""
+        return {f.name: copy.deepcopy(getattr(self, f.name)) for f in fields(Theme) if f.name not in KEPT and f.name != "preset"}
+
     def apply_preset(self, name: str) -> None:
+        """Picking a preset. Leaving Custom first keeps the Custom look in custom_look; picking Custom again brings it back
+        (SP 4 bug 2026-12-18: Custom > Classic wood > Custom had kept Classic wood's wall and shelf)."""
+        if name == "custom":
+            self.use_custom()
+            return
+        if self.preset == "custom":
+            self.custom_look = self.look()
         base = Theme(**PRESETS.get(name, {}))
         for f in fields(Theme):
             if f.name not in KEPT:
                 setattr(self, f.name, getattr(base, f.name))
         self.preset = name
+
+    def use_custom(self) -> None:
+        """Custom: the saved Custom look if there is one, else the look on screen now, to fine-tune."""
+        if self.preset != "custom" and isinstance(self.custom_look, dict):
+            names = {f.name for f in fields(Theme)} - set(KEPT) - {"preset"}
+            for key, value in self.custom_look.items():
+                if key in names:
+                    setattr(self, key, copy.deepcopy(value))
+        self.preset = "custom"
 
     # -- colours --------------------------------------------------------------
 
@@ -211,7 +233,7 @@ PRESETS = {
 # a preset keeps the cart and console colours, and the bottom bar with its colour (owner, 2026-11-25: picking a theme had switched it off)
 PORTS_BLUE = "ports_black_2026_12_02"     # Theme.done: the built-in Ports blue was looked for (Theme._ports_black)
 FIRST_RUN_BLUE = "#2f6fd8"
-KEPT = ("path", "done", "cart_systems", "cart_games", "console_systems", "cart_shuffle", "shuffle_bar", "bar_mode", "bar_style", "bar_hue", "bar_sat", "bar_val")
+KEPT = ("path", "done", "custom_look", "cart_systems", "cart_games", "console_systems", "cart_shuffle", "shuffle_bar", "bar_mode", "bar_style", "bar_hue", "bar_sat", "bar_val")
 PRESET_NAMES = [("classic", "Classic wood"), ("desk", "Desk"), ("midnight", "Midnight"), ("arcade", "Arcade"),
                 ("pastel", "Pastel"), ("mono", "Mono"), ("handheld", "Pocket green"),
                 ("custom", "Custom")]

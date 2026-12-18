@@ -1529,10 +1529,7 @@ def theme_items(app, menu) -> dict:
         return setter
 
     def set_preset(name):
-        if name != "custom":
-            th.apply_preset(name)
-        else:
-            th.preset = "custom"
+        th.apply_preset(name)       # Custom brings back the Custom look kept when a preset was picked (Theme.custom_look)
         changed()
 
     def slider(label, name, hi, step, switch=None, swatch=None, unit="%", help_text=""):

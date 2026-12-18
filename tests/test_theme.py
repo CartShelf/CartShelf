@@ -287,3 +287,44 @@ class SceneTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CustomLookKeptTests(unittest.TestCase):
+    """SP 4 bug 2026-12-18: Custom > Classic wood > Custom kept Classic wood's wall and shelf."""
+
+    def _custom(self):
+        t = Theme()
+        t.preset, t.scene, t.wall_paint, t.wall_shelf, t.bg_hue = "custom", "wall", "blue", "off", 123
+        return t
+
+    def test_custom_comes_back_after_a_preset(self):
+        t = self._custom()
+        t.apply_preset("classic")
+        self.assertEqual((t.scene, t.preset), ("shelf", "classic"))
+        t.apply_preset("custom")
+        self.assertEqual((t.preset, t.scene, t.wall_paint, t.wall_shelf, t.bg_hue), ("custom", "wall", "blue", "off", 123))
+
+    def test_through_several_presets_and_saved(self):
+        t = self._custom()
+        with tempfile.TemporaryDirectory() as d:
+            t.path = Path(d) / "theme.json"
+            for name in ("classic", "midnight", "desk"):
+                t.apply_preset(name)
+            t.save()
+            again = Theme.load(t.path)
+            again.apply_preset("custom")
+            self.assertEqual((again.scene, again.wall_paint, again.bg_hue), ("wall", "blue", 123))
+
+    def test_custom_with_nothing_kept_keeps_the_look_on_screen(self):
+        t = Theme()
+        t.apply_preset("midnight")
+        t.apply_preset("custom")
+        self.assertEqual((t.preset, t.shelf_wood), ("custom", "ebony"))
+
+    def test_kept_colours_untouched(self):
+        t = self._custom()
+        t.cart_systems = {"gb": {"colour": "#ff0000", "finish": "solid"}}
+        t.apply_preset("classic")
+        t.cart_systems = {"gb": {"colour": "#00ff00", "finish": "solid"}}   # changed while on Classic: stays
+        t.apply_preset("custom")
+        self.assertEqual(t.cart_systems["gb"]["colour"], "#00ff00")
