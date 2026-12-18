@@ -1098,15 +1098,16 @@ def _ach_tab(buf, stride, view, ach, ap, pieces, meta) -> bytearray:
 
 def set_words_for(settings: dict) -> dict:
     """What a set kit is drawn for (its meta "words"): the rows' labels, values and help at both levels, the shortcut rows."""
-    from .. import emu_rows, shortcuts
+    from .. import drastic_keys, emu_rows, shortcuts
     from . import menu
     rows = list(settings.get("rows") or [])
     for r in settings.get("sys_rows") or []:
         if r[1] not in {x[1] for x in rows}:
             rows.append(r)
     return {"short": settings.get("short", ""), "rows": [[r[0], r[1], r[3]] for r in rows],
-            "values": emu_rows.all_words(rows, settings.get("short", "")), "sc": bool(settings.get("ra")),
-            "sc_rows": [[k, label] for k, label, _ in shortcuts.ROWS], "help": dict(menu.SET_HELP)}
+            "values": emu_rows.all_words(rows, settings.get("short", "")), "sc": bool(settings.get("ra") or settings.get("ds")),
+            "sc_rows": [[k, label] for k, label, _ in (drastic_keys.ROWS if settings.get("ds") else shortcuts.ROWS)],
+            "help": dict(menu.SET_HELP)}
 
 
 def set_name(settings: dict, look: str) -> str:

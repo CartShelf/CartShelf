@@ -215,5 +215,41 @@ class Pages(unittest.TestCase):
                 self.assertLess(diff, W * H // 300)
 
 
+class DrasticTab(unittest.TestCase):
+    """DS games: the Shortcuts tab shows DraStic's MENU-combos (drastic_keys), one set for every DS game, kept until DraStic closes."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.cfg = self.dir / "drastic.cfg"
+        shutil.copy(Path(__file__).resolve().parent / "data" / "drastic-sp4.cfg", self.cfg)
+
+    def test_rows_assign_and_wait(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from cartshelf import drastic_keys as dk
+        from cartshelf.ingame import watcher
+        st = {"sid": "nds", "short": "DS", "file": "AC.nds", "ra": False, "ds": True, "rows": [], "sys_rows": []}
+        self.assertEqual([k for k, _ in kit.set_words_for(st)["sc_rows"]], [k for k, _, _ in dk.ROWS])
+        me = SimpleNamespace(knulli_conf=lambda: Conf(), data=self.dir)
+        me.fill_sets = lambda m: watcher.Watcher.fill_sets(me, m)
+        m = menu_mod.Menu(menu_mod.rows("retroarch"), tab=geom.TAB_SC)
+        m._settings, m.sc = st, None
+        with mock.patch.object(dk, "CFG", self.cfg), mock.patch.object(dk, "drastic_running", lambda: True):
+            watcher.Watcher.fill_sets(me, m)
+            self.assertEqual(m.sc["scope"], "system")
+            self.assertEqual(m.sc["rows"][0]["btns"], ("y",))
+            watcher.Watcher.sets_changed(me, m, ("sc_scope", "game"))
+            self.assertEqual(m.sc["scope"], "system")                       # DraStic: one set for all DS games
+            watcher.Watcher.sets_changed(me, m, ("sc_assign", "cursor", "select"))
+            self.assertEqual(next(r for r in m.sc["rows"] if r["key"] == "cursor")["btns"], ("select",))
+            self.assertEqual(dk.buttons(dk.read(self.cfg))["cursor"], None)  # DraStic still runs: the file waits
+            watcher.Watcher.sets_changed(me, m, ("sc_assign", "save", "x"))
+            self.assertEqual(m.sc["note"], "sc_taken")
+        with mock.patch.object(dk, "CFG", self.cfg):
+            self.assertTrue(dk.apply(self.dir, running=lambda: False))       # CartShelf, after the game
+            self.assertEqual(dk.buttons(dk.read(self.cfg))["cursor"], "select")
+
+
 if __name__ == "__main__":
     unittest.main()

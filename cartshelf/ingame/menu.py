@@ -187,7 +187,8 @@ SET_HELP = {"scope": "Left / Right: this game only, or every game of its system.
             "sc_wait": "Hold MENU and press the new button. B: keep it as it is.",
             "sc_pair": "Change slot needs a pair: hold MENU and press Up, Left, L1 or L2.",
             "sc_reset": "Every shortcut back to the level above's. Press A.",
-            "sc_pair_taken": "That button is Change slot's: change Change slot first, or pick another."}
+            "sc_pair_taken": "That button is Change slot's: change Change slot first, or pick another.",
+            "sc_taken": "Another shortcut has that button: change that one first, or pick another."}
 
 
 def row_help(words: str) -> str:

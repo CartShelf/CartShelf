@@ -119,6 +119,7 @@ def settings_data(app, game) -> dict | None:
     conf, cores, file = app.device.conf, app.device.cores(), game.path.name
     return {"sid": sid, "short": getattr(sysm, "short", sid), "file": file,
             "ra": emu_rows.is_retroarch(conf, cores, sid, file), "rows": emu_rows.spec(conf, cores, sid, file),
+            "ds": emu_rows.emulator(conf, cores, sid, file) == "advanced_drastic",      # DraStic's own shortcuts (drastic_keys)
             "sys_rows": emu_rows.spec(conf, cores, sid, "")}
 
 

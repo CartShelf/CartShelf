@@ -1459,7 +1459,8 @@ class Watcher:
         if not isinstance(st, dict) or not st.get("sid") or not info.get("set_kit"):
             return
         m._settings = st
-        m.tabs = menu_mod.BASE_TABS + (geom.TAB_SET,) + ((geom.TAB_SC,) if st.get("ra") and kind == "retroarch" else ())
+        sc = (st.get("ra") and kind == "retroarch") or st.get("ds")
+        m.tabs = menu_mod.BASE_TABS + (geom.TAB_SET,) + ((geom.TAB_SC,) if sc else ())
 
     def knulli_conf(self):
         from pathlib import Path
@@ -1483,6 +1484,13 @@ class Watcher:
             rows = st.get("rows") if game else (st.get("sys_rows") or st.get("rows"))
             s.update(short=short, rows=emu_rows.values(rows or [], conf, sid, short, file if game else ""))
             m.sets = s
+        elif m.tab == geom.TAB_SC and st.get("ds"):           # DraStic: one set for every DS game, in drastic.cfg
+            from .. import drastic_keys
+            c = m.sc or {"scope": "system", "sel": 0, "top": 0, "capture": None, "note": ""}
+            b = drastic_keys.now(self.data)
+            c.update(scope="system", short=short, rows=[{"key": k, "label": label, "btns": (b.get(k),),
+                                                         "changed": drastic_keys.changed(b, k)} for k, label, _ in drastic_keys.ROWS])
+            m.sc = c
         elif m.tab == geom.TAB_SC:
             c = m.sc or {"scope": "game", "sel": 0, "top": 0, "capture": None, "note": ""}
             g = SimpleNamespace(system=SimpleNamespace(id=sid), path=SimpleNamespace(name=file))
@@ -1508,7 +1516,15 @@ class Watcher:
             elif act[0] == "set_scope":
                 m.sets["scope"] = act[1]
             elif act[0] == "sc_scope":
-                m.sc["scope"] = act[1]
+                if not st.get("ds"):                           # DS: DraStic has one set for all its games
+                    m.sc["scope"] = act[1]
+            elif act[0] in ("sc_assign", "sc_reset") and st.get("ds"):
+                from .. import drastic_keys                    # kept until DraStic has closed (it saves its file then)
+                if act[0] == "sc_reset":
+                    drastic_keys.reset_all(self.data)
+                elif drastic_keys.set_row(self.data, act[1], act[2]):
+                    m.sc["note"] = "sc_taken"
+                    return
             elif act[0] == "sc_assign":
                 row, new = act[1], act[2]
                 if row != "slot":
