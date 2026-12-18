@@ -507,6 +507,8 @@ class App:
             self.levels = LevelWatcher(self.device.volume, self.device.live_brightness).start()
         from . import knulli_saver
         knulli_saver.at_start(self)      # Knulli's own idle dim off, its sleep kept (knulli_saver.py; owner 2026-12-01)
+        from . import game_defaults
+        game_defaults.at_start(self)     # Rewind on out of the box, once, a person's own choice kept (game_defaults.py; owner 2026-12-18)
         # SSH connected / SD card being written, for the bottom line (remote_status.py, 2026-11-22)
         self.remote = None
         if on_device() and not headless:
