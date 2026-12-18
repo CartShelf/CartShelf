@@ -35,6 +35,14 @@
     },
     {
       "icon": "",
+      "head": "Idle spotlight",
+      "line": "Leave it for a while and the lights go down round your cart, instead of the screen going black.",
+      "where": "START > Display & Sound > Idle look",
+      "rank": 1,
+      "importance": 50
+    },
+    {
+      "icon": "",
       "head": "Hold MENU fixed",
       "line": "The controls panel and the night light shortcut work again.",
       "where": "Hold MENU",
@@ -92,10 +100,18 @@
     {
       "icon": "",
       "head": "Lighter keyboard",
-      "line": "The on-screen keyboard no longer keeps the processor busy.",
-      "where": "Any text entry",
+      "line": "The on-screen keyboard and search no longer keep the processor busy.",
+      "where": "Any text entry, or L1 search",
       "rank": 3,
       "importance": 18
+    },
+    {
+      "icon": "",
+      "head": "Custom look kept",
+      "line": "Your Custom look comes back after you try a preset.",
+      "where": "START > Look > Theme",
+      "rank": 3,
+      "importance": 26
     }
   ],
   "0.9.12": [
