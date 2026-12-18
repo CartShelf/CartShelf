@@ -14,8 +14,8 @@ clock (battery). Rules (games first):
 - CARTSHELF_CPU_BOOST=off turns it off; only the RG SP's profile on the device turns it on (for_app).
 
 Rest cap (2026-12-17, heat guard thread: SP 1's still menu sat at 1200 MHz, ~27 % of a core, warm on a couch): while the menu rests
-(rest.py: 30 s without a press, no game) the policy's scaling_max_freq is lowered to REST_TOP_KHZ (the highest listed clock at or under
-it). Two frames a second need no more. Nothing shows: the first press lifts it BEFORE the floor goes up, and every drop() (a game
+(rest.py: 30 s without a press, no game) the policy's scaling_max_freq is lowered to the highest listed clock at or under REST_TOP_KHZ
+(792 MHz on the RG SP, whose steps are 480 / 792 / 1008 ...). Two frames a second need no more. Nothing shows: the first press lifts it BEFORE the floor goes up, and every drop() (a game
 starts, exit, sleep) lifts it too. Same rules as the floor: noted in TOP_MARK first, put back from there after a crash, only ever put
 back when the value is still ours (someone else's later setting stays), any error turns it off for the run.
 """
@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 POLICY = "/sys/devices/system/cpu/cpufreq/policy0"
 MARK = "/tmp/cartshelf_cpu_floor"        # the min it had, while ours is set
 TOP_MARK = "/tmp/cartshelf_cpu_top"      # the max it had, while the rest cap is set
-REST_TOP_KHZ = 816000                    # the rest cap (480 / 720 / 816 ... on the H700)
+REST_TOP_KHZ = 816000                    # the rest cap's ceiling: the highest listed step at or under it (792000 on the RG SP)
 FLOOR_KHZ = 1008000
 STILL_S = 0.5      # a press after this long without one raises the floor
 HOLD_S = 1.5       # dropped this long after the last press

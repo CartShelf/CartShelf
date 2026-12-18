@@ -11,6 +11,14 @@
     },
     {
       "icon": "",
+      "head": "Wi-Fi reconnects",
+      "line": "Wi-Fi comes back by itself after a drop and right after you close a game.",
+      "where": "Automatic",
+      "rank": 1,
+      "importance": 55
+    },
+    {
+      "icon": "",
       "head": "Heat guard",
       "line": "Left idle on the menu and dangerously hot, your handheld goes to sleep.",
       "where": "Automatic, never during a game",
@@ -19,19 +27,27 @@
     },
     {
       "icon": "",
-      "head": "Cooler menu",
-      "line": "The menu uses less power while you're away.",
-      "where": "Automatic",
-      "rank": 3,
-      "importance": 25
-    },
-    {
-      "icon": "",
       "head": "Hold MENU fixed",
       "line": "The controls panel and the night light shortcut work again.",
       "where": "Hold MENU",
       "rank": 3,
       "importance": 30
+    },
+    {
+      "icon": "network",
+      "head": "Wi-Fi status fixed",
+      "line": "The Wi-Fi page now says Not connected when the handheld isn't connected.",
+      "where": "Controls & Wi-Fi",
+      "rank": 3,
+      "importance": 28
+    },
+    {
+      "icon": "",
+      "head": "Cooler menu",
+      "line": "The menu uses less power while you're away.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 25
     }
   ],
   "0.9.12": [
