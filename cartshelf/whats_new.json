@@ -64,6 +64,14 @@
       "where": "Volume or MENU + volume in a game",
       "rank": 3,
       "importance": 20
+    },
+    {
+      "icon": "",
+      "head": "Real disc pictures",
+      "line": "A round disc scan now shows whole, with its own centre and rim.",
+      "where": "Your own pictures",
+      "rank": 3,
+      "importance": 22
     }
   ],
   "0.9.12": [

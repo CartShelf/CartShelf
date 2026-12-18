@@ -1109,12 +1109,15 @@ def shape_cart(game, media: str | None = None):
 def real_choice(game, media: str | None = None):
     """(kind, path) of shape_cart drawn exactly as that console's own shelf draws its Skraper picture, or None: on a cart
     shape ("cart") the photo IS the cart, as the N64 shelf shows media/cartphotos (whole when its corners are see-through,
-    else its label cut onto our cart: ArtCache._base); on a disc shape ("label") the scan is printed whole on our drawn
-    disc, as a disc shelf shows a scan in labels/ (the GameCube shelf: render_from_template("gcdisc"))."""
+    else its label cut onto our cart: ArtCache._base); on a disc shape the same: a round disc scan with see-through
+    corners is the disc, whole (owner 2026-12-18), else it is printed on our drawn disc."""
     path = shape_cart(game, media)
     if path is None:
         return None
-    return ("label" if (media or game.system.media) in DISC_MEDIA else "cart", path)
+    # 2026-12-18, owner (SP photo of the Galaxy port): a real disc scan is shown WHOLE, its own silver hub and rim, as
+    # the scan is; printed on our drawn disc it got a big drawn hub and a rim in the Ports cart colour (pink/purple).
+    # "cart" = the photo is the disc (whole_photo: see-through corners), else it is still cut onto our disc.
+    return ("cart", path)
 
 
 def without_photo(game, photo=None, want=True):
