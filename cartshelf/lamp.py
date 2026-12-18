@@ -34,6 +34,7 @@ class Lamp:
     pool: tuple = ()                   # (x, y, half diagonal) in canvas pixels
     size: tuple = ()
     still: object = None               # the finished picture
+    clock: str = ""                    # the bar clock's text in it (a new minute: drawn again once, then kept)
     made: tuple = ()                   # ((level's number), the light as a canvas-sized picture)
     shown: float = 0.0                 # how far it has closed
     ready: dict = field(default_factory=dict)      # SP: level's number -> its picture, made ahead
@@ -218,10 +219,20 @@ def closed(app, m: Lamp) -> float:
     return m.shown
 
 
+def _clock(app) -> str:
+    try:
+        return app.renderer.clock_text()
+    except Exception:  # noqa: BLE001 - only a refresh of the still picture
+        return ""
+
+
 def still(app) -> bool:
     """The finished picture is on the canvas again: nothing else to draw this frame."""
     m = app.lamp
     if m is None or m.still is None or m.woke is not None or not _here(app):
+        return False
+    if getattr(m, "clock", "") != _clock(app):   # a new minute (SP 6 2026-12-18: the clock stayed at the minute it went idle): one
+        m.still = None                 # whole frame, which makes the picture again
         return False
     app.canvas.blit(m.still, (0, 0))
     return True
@@ -237,5 +248,6 @@ def draw(app) -> bool:
         app.canvas.blit(picture(m, q), (0, 0), special_flags=pygame.BLEND_RGB_MULT)
     if q >= 1 and m.woke is None and app.video is None:            # (a video snap plays on in the dark)
         m.still = app.canvas.copy()
+        m.clock = _clock(app)
         m.ready = {}                                   # (the steps before the last aren't needed again: about 7 MB on the SP)
     return True

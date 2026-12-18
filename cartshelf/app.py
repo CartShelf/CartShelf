@@ -3631,6 +3631,7 @@ class App:
         the cart rests too (idle heat), until the next press."""
         game = self.game
         return (self.cfg.animations and self.mode == "shelf" and not self.menu and not self.entry
+                and not self.search                              # (the L1 search covers the shelf: SP 5 2026-12-18, 65 %)
                 and not getattr(self, "at_rest", False)          # resting (rest.py): the cart settles
                 and not (game and anim.kind_of(game.system.media) == "disc")   # dvd / gcdisc too
                 and not self.long_idle())

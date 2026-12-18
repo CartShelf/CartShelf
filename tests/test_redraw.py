@@ -325,6 +325,19 @@ class LiveTests(Base):
         r.last = (time.monotonic(), time.time())
         self.assertIsNone(r.plan(self.app, (), False))
 
+    def test_search_over_a_games_shelf_stops_the_cart_bob(self):
+        """L1 on a games shelf: the search covers the shelf, so its cart doesn't bob under it (SP 5 2026-12-18: 65 %)."""
+        self.on_shelf("gba")
+        self.app.last_press = time.monotonic()
+        self.app.cfg.animations = True
+        try:
+            self.assertTrue(self.app.idle_motion)
+            self.app.open_search()
+            self.assertFalse(self.app.idle_motion)
+        finally:
+            self.app.search = None
+            self.app.cfg.animations = False
+
     def test_the_pad_search_rests_and_typing_is_drawn(self):
         """The L1 search (search.draw) has a still caret: it rests like any page, and a typed letter is drawn
         (2026-12-18: SP 5 measured it at 59 % of a core when every frame was drawn)."""
@@ -356,6 +369,7 @@ class LiveTests(Base):
         with mock.patch("cartshelf.lamp.tick"), mock.patch.object(type(self.app), "_render_live", lambda app: None):
             self.live("lamp", lambda: setattr(self.app, "lamp", SimpleNamespace(still=None, woke=None)))
             self.app.lamp.still = pygame.Surface(self.app.canvas.get_size())
+            self.app.lamp.clock = self.app.renderer.clock_text()        # (made with the minute on the bar: lamp.draw)
             with mock.patch("cartshelf.lamp._here", return_value=True):
                 self.rest()
         self.app.lamp = None

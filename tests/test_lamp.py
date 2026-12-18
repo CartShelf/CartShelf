@@ -99,6 +99,24 @@ class LampTests(Base):
             self.clock += 5
             self.assertEqual(self.frame(), last)
 
+    def test_a_new_minute_draws_the_still_picture_again_once(self):
+        """The bar clock in the spotlight follows the time (SP 6 2026-12-18: it stayed at the minute it went idle)."""
+        self.out()
+        for _ in range(3):
+            self.clock += 0.1
+            self.frame()
+        if self.app.lamp.still is None:
+            self.skipTest("this build keeps no still picture")
+        with mock.patch.object(type(self.app.renderer), "clock_text", lambda r: "9:99"):
+            drawn = []
+            real = self.app.renderer.draw
+            with mock.patch.object(self.app.renderer, "draw", side_effect=lambda *a, **k: (drawn.append(1), real(*a, **k))[1]):
+                self.frame()
+                self.frame()
+                self.frame()
+            self.assertEqual(len(drawn), 1)                   # once for the new minute, then the kept picture again
+            self.assertEqual(self.app.lamp.clock, "9:99")
+
     def test_the_middle_is_as_it_was_and_it_only_gets_darker(self):
         lit = self.app.canvas.copy()
         self.out()
