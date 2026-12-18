@@ -148,7 +148,7 @@ class LayoutTests(unittest.TestCase):
                          ["This game", "Game Settings", "Display & Sound", "Controls",
                           "Look", "Games & Library", "Wi-Fi", "Storage",
                           "Accounts", "Updates", "Power", "System"])
-        self.assertEqual([i.label for i in menus.system_menu(app).items], ["Advanced", "Checks", "Backup & restore"])
+        self.assertEqual([i.label for i in menus.system_menu(app).items], ["Advanced", "Checks", "Backup & restore", "RetroArch menu"])   # (RetroArch menu: owner 2026-12-18, mock-up B)
         with mock.patch("cartshelf.menus.on_device", return_value=True):
             self.assertEqual([i.label for i in menus.power_page(app).items],
                              ["Sleep", "Reboot", "Power off", "Exit to EmulationStation"])

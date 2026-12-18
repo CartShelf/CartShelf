@@ -2064,9 +2064,15 @@ def system_menu(app) -> Menu:
     if knulli_build(app):
         page = _system_rows(app)
         advanced_row = next(i for i in page.items if i.label == "Advanced")
-        page.items = [advanced_row] + [i for i in page.items if i.label in ("Checks", "Backup & restore")]
+        page.items = [advanced_row] + [i for i in page.items if i.label in ("Checks", "Backup & restore")] + [_retroarch_row(app)]
         return page
     return _system_rows(app)
+
+
+def _retroarch_row(app) -> Item:
+    """System > RetroArch menu (owner 2026-12-18, mock-up B): RetroArch's own settings, no game (retroarch_menu.py)."""
+    from . import retroarch_menu
+    return Item(retroarch_menu.LABEL, action=app.open_retroarch, close=True, help=retroarch_menu.HELP)
 
 
 def _system_rows(app) -> Menu:

@@ -3321,6 +3321,50 @@ class App:
         self.notify("Diagnostics saved: system/retroshelf/diagnostics.txt" if ok  # RENAME-STEP2
                     else f"Diagnostics could not run (see {_log_name()})", 5)
 
+    def open_retroarch(self):
+        """START > System > RetroArch menu (retroarch_menu.py): RetroArch on its own menu, no game; CartShelf lets go of the screen
+        as for a game ("Stay open") and comes back when RetroArch quits."""
+        from . import retroarch_menu
+        exe = retroarch_menu.program()
+        cmd = retroarch_menu.command(exe or "retroarch")
+        if self.cfg.dry_run or not self.device.live:
+            self.notify("Dry run: " + " ".join(cmd), 3.5)
+            return
+        if exe is None:
+            self.notify("RetroArch isn't installed on this device", 4)
+            return
+        self.state.save()
+        self.canvas.fill((16, 16, 22))
+        self.renderer._centered(self.canvas, "Opening RetroArch...", 30, 200, (240, 240, 240))
+        self.renderer._centered(self.canvas, "Main Menu > Quit RetroArch brings you back.", 20, 246, (190, 190, 196))
+        self.present()
+        self.cpu_boost.drop()
+        pygame.display.quit()
+        if self.levels:
+            self.levels.paused = True
+        self.sounds.suspend()
+        self.renderer.art.paused = True
+        self.game_running = True              # remote commands, update checks and drops wait, as for a game
+        try:
+            ok, message = launcher.run(cmd)
+        finally:
+            self.game_running = False
+            self.renderer.art.paused = False
+            self.sounds.resume()
+            if self.levels:
+                self.levels.paused = False
+            pygame.display.init()
+            self._open_display()
+            self.input.open_joysticks()
+            self.input.reset()
+            pygame.event.clear()
+            self._settle_input("after RetroArch")
+            self.renderer._backdrop = None
+            self._launched = True   # this frame's time was RetroArch's: perf.log skips it
+        if not ok:
+            log.info("RetroArch menu: %s", message)
+            self.notify(f"RetroArch: {message}", 5)
+
     # -- wizard -------------------------------------------------------------
 
     def wizard_event(self, event, now: float):
