@@ -116,8 +116,8 @@ def _ach_tab(c, view: dict) -> None:
     ach = view.get("ach") or {}
     items = ach.get("items") or []
     if not items:
-        words = kit.ACH_WORDS[kit.ach_status(ach)]
-        c.blit(look.paragraph(words), (geom.PARA_XY[0], geom.PARA_XY[1] + 20))
+        words = ach.get("words") or kit.ACH_WORDS[kit.ach_status(ach)]
+        c.blit(look.paragraph(str(words), kit.ACH_LINES), (geom.PARA_XY[0], geom.PARA_XY[1] + 20))
         return
     earned = sum(1 for a in items if a.get("earned"))
     bx, by, bw, bh = geom.BAR

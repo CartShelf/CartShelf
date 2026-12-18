@@ -48,10 +48,10 @@ def tab_bar(active: int, names=None) -> pygame.Surface:
     return s
 
 
-def paragraph(words: str) -> pygame.Surface:
+def paragraph(words: str, lines: int = 2) -> pygame.Surface:
     from ..art import font, text
     ml = _ml()
-    lines = ml.wrap(words, font(16), geom.ROW_W - 16, 2)
+    lines = ml.wrap(words, font(16), geom.ROW_W - 16, lines)
     s = pygame.Surface((geom.ROW_W, 22 * len(lines) + 2), pygame.SRCALPHA)
     for k, ln in enumerate(lines):
         s.blit(text(16, ln, ml.WORDS), (0, k * 22))

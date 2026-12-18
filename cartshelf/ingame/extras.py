@@ -70,7 +70,7 @@ def _ra(app, game):
         return None
     rid = active.ra_id(getattr(game, "key", ""))
     if rid is None:
-        return None
+        return _why_none(active, game)
     user = ra_menus.web_user(app)                  # as the RA pages: accounts.json ra_user, else Knulli's user name (the SP)
     detail = ra_progress.RAStore(app.cfg.data_dir).load_game(user, rid) if user else {}
     items = [{"id": str(a.get("id")), "title": a.get("title", ""), "desc": a.get("description", ""), "earned": bool(a.get("earned")),
@@ -78,6 +78,24 @@ def _ra(app, game):
              for a in (detail.get("achievements") or []) if isinstance(a, dict)]
     return {"source": "ra", "items": items, "ra_id": rid, "user": user, "fetched_at": detail.get("fetched_at"),
             "accounts": str(ra_menus.accounts_path(app))}
+
+
+WHY = {"wrong_version": "wrong_version", "unsupported": "cant_check", "error": "cant_check", "pending": "not_checked",
+       "no_list": "no_list"}            # why_none's status -> the tab's line (kit.WHY_WORDS); no_set / off: None ("No achievements")
+
+
+def _why_none(active, game):
+    """No RA game for this file: say why on the tab (owner 2026-12-18, Mario vs. Donkey Kong (USA) has none because RA supports
+    only the Europe file). source "ra_why": the watcher fetches nothing for it; ach["words"] is drawn into game.kit (kit.prepare), else the tab falls back
+    to "No achievements". None = "No achievements" (RA has no game of that name, or RA isn't set up)."""
+    sys_id = getattr(getattr(game, "system", None), "id", "") or ""
+    why = active.why_none(getattr(game, "key", ""), sys_id, getattr(game, "path", "") or "", getattr(game, "title", "") or "")
+    status = WHY.get(why.get("status"))
+    if status is None:
+        return None
+    from . import kit
+    words = kit.wrong_version_words(why.get("versions") or []) if status == "wrong_version" else kit.WHY_WORDS[status]
+    return {"source": "ra_why", "items": [], "status": status, "words": words}
 
 
 def game_data(app, game) -> dict:

@@ -919,6 +919,8 @@ class Watcher:
         args = procs.launch_args(t, tree)
         pieces, meta, gkit = pre[2] if pre else self.kits()
         header = gkit.get("header")
+        if "ach_words" in gkit:                  # this game's own Achievements line (kit.prepare: the version RA supports)
+            pieces = {**pieces, "ach_words": gkit["ach_words"]}
         info = kit.game_info(self.data)
         t1 = time.time()
         phases.append(("gates+kit" + (" (prefetched)" if pre else ""), 1000 * (t1 - t0)))

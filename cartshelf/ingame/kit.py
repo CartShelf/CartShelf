@@ -78,6 +78,24 @@ ACH_WORDS = {                       # the Achievements tab without its grid: ach
     "memory": "Not enough free memory to load the list now: try again in a moment.",
     "failed": "RetroAchievements didn't answer: the list loads next time you open this.",
 }
+ACH_LINES = 4                       # a paragraph's lines at most (look.paragraph)
+WHY_WORDS = {                       # no RA game for this file (extras._why_none, owner 2026-12-18): why, instead of a flat "No
+    # achievements". Drawn per game into game.kit as "ach_words" (ach["words"]), not into base.kit (its size, test_ingame_watcher)
+    "wrong_version": "Your copy of this game isn't a version RetroAchievements supports, so it has no achievements.",
+    "cant_check": "CartShelf can't read this kind of file to look up its achievements.",
+    "not_checked": "CartShelf hasn't checked this game for achievements yet. It does that on the shelf.",
+    "no_list": "CartShelf hasn't loaded RetroAchievements' game list yet. It does that on the shelf with Wi-Fi.",
+}
+
+
+def wrong_version_words(versions) -> str:
+    """The line when RA names the files it supports: "...Achievements work with: Mario vs. Donkey Kong (Europe) (En,Fr,De,Es,It)"."""
+    names = [str(v) for v in versions if str(v).strip()][:2]
+    if not names:
+        return WHY_WORDS["wrong_version"]
+    more = len([v for v in versions if str(v).strip()]) - len(names)
+    tail = " or ".join(names) + (f" (and {more} more)" if more > 0 else "")
+    return "Your copy of this game isn't a version RetroAchievements supports. Achievements work with: " + tail
 
 
 def folder(data_dir) -> Path:
@@ -487,7 +505,12 @@ def prepare(data_dir, title: str, info: str, extra: dict | None = None, panel=No
             cp, cmeta = draw_ctl_pieces()
             cmeta.update(look=look, words=ctl_words())
             write(d / CTL_KIT, cp, cmeta)
-        write(d / GAME_KIT, {"header": draw_header(title, "")})
+        game_pieces = {"header": draw_header(title, "")}
+        words = ((extra or {}).get("ach") or {}).get("words")
+        if words:                      # this game's own line on the Achievements tab (the version RA supports): game.kit
+            from . import look as _look
+            game_pieces["ach_words"] = _see(_look.paragraph(str(words), ACH_LINES))
+        write(d / GAME_KIT, game_pieces)
         settings = (extra or {}).get("settings")
         if isinstance(settings, dict):              # Settings / Shortcuts tabs: drawn once per system's rows and look
             name = set_name(settings, look)
@@ -1049,7 +1072,7 @@ def _ach_tab(buf, stride, view, ach, ap, pieces, meta) -> bytearray:
     from . import geom, screen
     items = (ach or {}).get("items") or []
     if not items:
-        name = f"ach_{ach_status(ach)}"
+        name = "ach_words" if (ach or {}).get("words") and "ach_words" in pieces else f"ach_{ach_status(ach)}"
         _paste(buf, stride, name, geom.PARA_XY[0], geom.PARA_XY[1] + 20, pieces)
         return buf
     earned = sum(1 for a in items if a.get("earned"))

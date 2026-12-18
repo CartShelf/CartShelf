@@ -99,6 +99,7 @@ LEFT_OUT = {
     "labels-size.json": "cache",
     "missing.json": "cache of covers that were not found",
     "progress.json": "RetroAchievements progress, fetched again after signing in",
+    "hashnames.json": "RetroAchievements' supported file names per game (ra_progress), fetched again on the shelf",
     "hashes.json": "cache of game file hashes",
     "storage.json": "cache/storage.json: the last count of what fills this card (storage_view.py); counted again",
     "storage-games.json": "cache/storage-games.json: the biggest game files of that count (Free up space); counted again",
