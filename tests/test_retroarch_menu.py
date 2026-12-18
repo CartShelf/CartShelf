@@ -17,12 +17,14 @@ from cartshelf.config import load_config  # noqa: E402
 
 
 class CommandTests(unittest.TestCase):
-    def test_menu_with_knullis_config(self):
+    def test_menu_with_knullis_config_saving_on_quit(self):
         with tempfile.TemporaryDirectory() as d:
-            cfg = Path(d) / "retroarchcustom.cfg"
+            cfg, add = Path(d) / "retroarchcustom.cfg", Path(d) / "append.cfg"
             cfg.write_text("video_driver = \"gl\"\n")
-            self.assertEqual(retroarch_menu.command("/usr/bin/retroarch", cfg),
-                             ["/usr/bin/retroarch", "--config", str(cfg), "--menu"])
+            self.assertEqual(retroarch_menu.command("/usr/bin/retroarch", cfg, add),
+                             ["/usr/bin/retroarch", "--config", str(cfg), "--appendconfig", str(add), "--menu"])
+            self.assertEqual(add.read_text(), 'config_save_on_exit = "true"\n')
+            self.assertEqual(retroarch_menu.command("retroarch", cfg, None), ["retroarch", "--config", str(cfg), "--menu"])
 
     def test_menu_without_a_config_file(self):
         self.assertEqual(retroarch_menu.command("retroarch", Path("/nonexistent/retroarchcustom.cfg")), ["retroarch", "--menu"])
@@ -31,6 +33,43 @@ class CommandTests(unittest.TestCase):
         cmd = retroarch_menu.command()
         self.assertNotIn("-L", cmd)
         self.assertEqual(cmd[-1], "--menu")
+
+
+class RestoreTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg = Path(self.tmp.name) / "retroarchcustom.cfg"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_knullis_false_comes_back_and_the_users_change_stays(self):
+        self.cfg.write_text('a = "1"\nconfig_save_on_exit = "false"\nmenu_scale_factor = "1.000000"\n')
+        before = retroarch_menu.saved_line(self.cfg)
+        self.assertEqual(before, 'config_save_on_exit = "false"')
+        # RetroArch saved on quit: its own order, the user's change, and save-on-exit on
+        self.cfg.write_text('menu_scale_factor = "1.200000"\nconfig_save_on_exit = "true"\na = "1"\n')
+        retroarch_menu.restore(before, self.cfg)
+        self.assertEqual(self.cfg.read_text(), 'menu_scale_factor = "1.200000"\nconfig_save_on_exit = "false"\na = "1"\n')
+        self.assertFalse(self.cfg.with_name(self.cfg.name + ".cartshelf-tmp").exists())
+
+    def test_no_line_before_no_line_after(self):
+        self.cfg.write_text('a = "1"\n')
+        before = retroarch_menu.saved_line(self.cfg)
+        self.assertIsNone(before)
+        self.cfg.write_text('a = "2"\nconfig_save_on_exit = "true"\n')
+        retroarch_menu.restore(before, self.cfg)
+        self.assertEqual(self.cfg.read_text(), 'a = "2"\n')
+
+    def test_nothing_saved_nothing_written(self):
+        self.cfg.write_text('config_save_on_exit = "false"\n')
+        stamp = self.cfg.stat().st_mtime_ns
+        retroarch_menu.restore(retroarch_menu.saved_line(self.cfg), self.cfg)
+        self.assertEqual(self.cfg.stat().st_mtime_ns, stamp)
+
+    def test_no_file_is_fine(self):
+        retroarch_menu.restore('config_save_on_exit = "false"', self.cfg)
+        self.assertFalse(self.cfg.exists())
 
 
 class RowTests(unittest.TestCase):
@@ -53,8 +92,8 @@ class RowTests(unittest.TestCase):
         page = menus.system_menu(app)
         self.assertEqual([i.label for i in page.items], ["Advanced", "Checks", "Backup & restore", retroarch_menu.LABEL])
         row = page.items[-1]
-        self.assertTrue(row.close)
-        self.assertIn("Quit RetroArch", row.help)
+        self.assertFalse(row.close)          # the menu stays: back on System after RetroArch (SP 4, 2026-12-18)
+        self.assertIn("Quitting RetroArch saves", row.help)
 
     def test_not_on_the_pc(self):
         app = self.app("pc")
@@ -65,6 +104,7 @@ class RowTests(unittest.TestCase):
         with mock.patch("cartshelf.launcher.run") as run:
             app.open_retroarch()
         run.assert_not_called()
+        self.assertNotIn("--appendconfig", str(app.toast))
         self.assertIn("--menu", str(app.toast))
 
 

@@ -2072,7 +2072,7 @@ def system_menu(app) -> Menu:
 def _retroarch_row(app) -> Item:
     """System > RetroArch menu (owner 2026-12-18, mock-up B): RetroArch's own settings, no game (retroarch_menu.py)."""
     from . import retroarch_menu
-    return Item(retroarch_menu.LABEL, action=app.open_retroarch, close=True, help=retroarch_menu.HELP)
+    return Item(retroarch_menu.LABEL, action=app.open_retroarch, help=retroarch_menu.HELP)   # (menu kept: back on System after)
 
 
 def _system_rows(app) -> Menu:

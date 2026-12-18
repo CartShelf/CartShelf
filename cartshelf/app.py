@@ -3323,12 +3323,12 @@ class App:
 
     def open_retroarch(self):
         """START > System > RetroArch menu (retroarch_menu.py): RetroArch on its own menu, no game; CartShelf lets go of the screen
-        as for a game ("Stay open") and comes back when RetroArch quits."""
+        as for a game ("Stay open") and comes back when RetroArch quits, on the System page it was opened from (the row keeps the
+        menu open: SP 4 2026-12-18 landed on the shelf)."""
         from . import retroarch_menu
         exe = retroarch_menu.program()
-        cmd = retroarch_menu.command(exe or "retroarch")
         if self.cfg.dry_run or not self.device.live:
-            self.notify("Dry run: " + " ".join(cmd), 3.5)
+            self.notify("Dry run: " + " ".join(retroarch_menu.command(exe or "retroarch", append=None)), 3.5)
             return
         if exe is None:
             self.notify("RetroArch isn't installed on this device", 4)
@@ -3336,7 +3336,7 @@ class App:
         self.state.save()
         self.canvas.fill((16, 16, 22))
         self.renderer._centered(self.canvas, "Opening RetroArch...", 30, 200, (240, 240, 240))
-        self.renderer._centered(self.canvas, "Main Menu > Quit RetroArch brings you back.", 20, 246, (190, 190, 196))
+        self.renderer._centered(self.canvas, "Quit RetroArch saves your changes and brings you back.", 20, 246, (190, 190, 196))
         self.present()
         self.cpu_boost.drop()
         pygame.display.quit()
@@ -3345,9 +3345,11 @@ class App:
         self.sounds.suspend()
         self.renderer.art.paused = True
         self.game_running = True              # remote commands, update checks and drops wait, as for a game
+        before = retroarch_menu.saved_line()   # Knulli's config_save_on_exit line, put back after the save on quit
         try:
-            ok, message = launcher.run(cmd)
+            ok, message = launcher.run(retroarch_menu.command(exe))
         finally:
+            retroarch_menu.restore(before)
             self.game_running = False
             self.renderer.art.paused = False
             self.sounds.resume()
