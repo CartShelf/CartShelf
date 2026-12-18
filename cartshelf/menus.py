@@ -238,9 +238,10 @@ def main_menu(app) -> Menu:
         items.append(submenu(add_system.THIS, lambda: add_system.this_system(app, added),
                              f"{added.name}: take it off the Systems page."))
     elif game is None and (shown := system_in_view(app)) is not None:
-        items.append(submenu(add_system.THIS, lambda: add_system.this_hideable(app, shown), f"{shown.name}: hide it from the Systems page."))
+        items.append(submenu(add_system.THIS, lambda: _system_panel(app, shown.id, True),
+                             f"{shown.name}: its settings, controls and shortcuts, or hide it."))
     elif game and not getattr(game, "store", None):      # (the store shelf's ports aren't here yet: port_store_ui)
-        items.append(submenu("This game", lambda: this_game(app, game),
+        items.append(submenu("This game", lambda: _game_panel(app, game),
                              f"{game.title}: favourite, cart colour, emulator and folders."))
     knulli = knulli_build(app)
     if knulli:                      # the handheld: 12 tiles, 4 x 3, nothing scrolls (owner, 2026-12-18)
@@ -704,8 +705,25 @@ def game_settings(app) -> Menu:
     ])
 
 
+def _game_panel(app, game) -> Menu:
+    """This game as the in-game menu's look with tabs (game_panel.py; owner 2026-12-18); the plain page on a PC build and for the PC's
+    made-up and own games."""
+    from . import game_panel
+    if game_panel.offered(app, game):
+        return game_panel.open_game(app, game)
+    return this_game(app, game)
+
+
+def _system_panel(app, sid: str, home: bool = False) -> Menu:
+    from . import add_system, game_panel
+    if game_panel.offered(app):
+        return game_panel.open_system(app, sid, home=home)
+    from .systems import BY_ID
+    return add_system.this_hideable(app, BY_ID[sid]) if home else system_settings(app, sid)
+
+
 def pick_system(app) -> Menu:
-    return system_pages(app, "Per-system settings", lambda sid: system_settings(app, sid))
+    return system_pages(app, "Per-system settings", lambda sid: _system_panel(app, sid))
 
 
 def system_settings(app, sid: str) -> Menu:

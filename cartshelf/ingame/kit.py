@@ -36,7 +36,8 @@ class _Log:
 
 log = _Log()
 
-KIT_VERSION = 11                    # 11: the Controls tab (button mapper, 2026-12-17)
+KIT_VERSION = 14                    # 11: the Controls tab (button mapper, 2026-12-17); 14: Rewind / RetroArch menu rows,
+#                                     31 px rows, see-through help, "Change for" (2026-12-18; above other branches' 12 / 13)
 MAGIC = b"CSK1"
 FOLDER = "ingame"
 BASE = "base.kit"
@@ -60,6 +61,7 @@ TOKENS = tuple("0123456789%-") + (" seconds", "Off", "Just now", " min ago", " h
                                    "  ·  ", " / ", "Earned ", "Locked", "Updated", "Updated ")
 SPIN_FRAMES = 8
 SPIN = 60                           # the spinner's square, px
+CTL_ROW_PITCH = 38                 # the Controls tab's rows (menu_look.ROW_PITCH; no pygame here)
 ROW_TOP, ROW_PITCH = 120, 31        # mock-ups 2a / 3 had 38 (menu_look.ROW_PITCH); 31 since Rewind and RetroArch menu (owner's pick A,
                                     # 2026-12-18: "every row kept, rows sit a little closer"): 9 rows and a 2-line help above the hints
 RIGHT = {"quit": "Back to CartShelf", "ra_menu": "Settings"}   # rows whose words on the right are part of the row's picture
@@ -348,7 +350,7 @@ def draw_ctl_pieces() -> tuple:
             out[f"ctl_c_{j}_{state}"] = _bytes(look.ctl_chip(label, state), panel)
     for scope, words in look.SCOPE_WORDS.items():
         for on in (0, 1):
-            out[f"ctl_scope_{scope}_{on}"] = _see(look.ctl_row("Applies to", words, 0, bool(on)))
+            out[f"ctl_scope_{scope}_{on}"] = _see(look.ctl_row("Change for", words, 0, bool(on)))
     for on in (0, 1):
         out[f"ctl_reset_{on}"] = _see(look.ctl_row("Reset to default", "All buttons", 2, bool(on), kind="action"))
     for key in look.ctl_help_keys():
@@ -978,7 +980,7 @@ def _ctl_extra(buf, stride, v, pieces, cm) -> None:
     if rows:
         _paste(buf, stride, "ctl_xhead", ROW_X, geom.CTL_EXTRA_HEAD_Y, pieces)
     y = geom.CTL_EXTRA_TOP
-    mid_off = ROW_PITCH // 2 - 2
+    mid_off = CTL_ROW_PITCH // 2 - 2               # the Controls tab keeps 38 px rows (look.ctl_extra)
     labels = cm.get("labels", [])
     for key, *_ in rows:
         _paste(buf, stride, f"ctl_hb_{key}_{int(sel == 'hold:' + key)}", ROW_X, y, pieces)

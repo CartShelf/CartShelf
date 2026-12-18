@@ -178,6 +178,15 @@ def _mixer_open() -> bool:
         return False
 
 
+def _night_light_free(app) -> bool:
+    """MENU + Left / Right is the night light, except while a Shortcuts row waits for MENU + its new button (game_panel.py)."""
+    m = app.menu
+    if m is None or not getattr(m, "panel", False):
+        return True
+    from . import game_panel
+    return game_panel.night_light_free(app)
+
+
 class App:
     def __init__(self, cfg: Config, headless: bool = False):
         from . import start_steps
@@ -1443,7 +1452,7 @@ class App:
         if self.loading:
             self.loading_action(a)
             return
-        if a in ("left", "right") and self.input.is_down("menu") and not self.entry:
+        if a in ("left", "right") and self.input.is_down("menu") and not self.entry and _night_light_free(self):
             self.adjust_warmth(10 if a == "right" else -10)   # MENU + Left / Right: night light
             return
         if self.studio:

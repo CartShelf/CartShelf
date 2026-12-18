@@ -20,14 +20,15 @@ def _ml():
     return ml
 
 
-def tab_bar(active: int) -> pygame.Surface:
-    """The tabs with the active one as a cream pill, and "L1 / R1" at the right end."""
+def tab_bar(active: int, names=None) -> pygame.Surface:
+    """The tabs with the active one as a cream pill, and "L1 / R1" at the right end. `names`: other tabs than the in-game menu's
+    (CartShelf's This game / system panel, game_panel.py)."""
     from ..art import text
     ml = _ml()
     w, h = geom.TABBAR_SIZE
     s = pygame.Surface((w, h), pygame.SRCALPHA)
     x = 0
-    for i, name in enumerate(geom.TABS):
+    for i, name in enumerate(geom.TABS if names is None else names):
         on = i == active
         t = text(16, name, ml.INK if on else ml.GREY)
         r = pygame.Rect(x, 1, t.get_width() + 20, 24)
@@ -36,7 +37,8 @@ def tab_bar(active: int) -> pygame.Surface:
         s.blit(t, (r.x + 10, r.centery - t.get_height() // 2))
         x = r.right + 6
     lk = text(13, "L1 / R1", ml.DIM)
-    s.blit(lk, (w - lk.get_width(), h // 2 - lk.get_height() // 2))
+    if x + 6 <= w - lk.get_width():          # only where it fits (four tabs fill the bar; the hints say L1 R1 Tabs too)
+        s.blit(lk, (w - lk.get_width(), h // 2 - lk.get_height() // 2))
     return s
 
 
@@ -320,7 +322,7 @@ def ctl_row(label: str, words: str, i: int, chosen: bool, kind: str = "choice") 
     return ml._row(item, i, chosen, screen.PANEL_W - 48)
 
 
-SCOPE_WORDS = {"game": "This game", "system": "Every game on this system"}
+SCOPE_WORDS = {"game": "This game", "system": "Every game on this system"}   # "Change for" row (owner 12-18: one name everywhere)
 
 
 def ctl_help_words(key: str) -> str:
@@ -427,7 +429,7 @@ def ctl_page(c, view: dict) -> None:
         c.blit(ctl_help(v.get("help") or "pick"), (44, geom.CTL_HELP_Y))
         c.blit(ctl_row("Reset to default", "All buttons", 2, sel == "reset", kind="action"), (24, geom.CTL_RESET_Y))
         return
-    c.blit(ctl_row("Applies to", SCOPE_WORDS.get(v.get("scope", "game"), ""), 0, sel == "scope"), (24, geom.CTL_SCOPE_Y))
+    c.blit(ctl_row("Change for", SCOPE_WORDS.get(v.get("scope", "game"), ""), 0, sel == "scope"), (24, geom.CTL_SCOPE_Y))
     dev, at, anchors = ctl_device()
     c.blit(dev, at)
     for n, (x, y, side) in anchors.items():
