@@ -559,7 +559,8 @@ def set_page(c, view: dict) -> None:
         _value(c, r["words"], i, i == sel, y)
     shown = min(len(rows) - top, geom.SET_ROWS)
     if v.get("help_words"):
-        c.blit(set_help(v["help_words"]), (44, kit.ROW_TOP + shown * kit.ROW_PITCH - 4))
+        h = set_help(v["help_words"])
+        c.blit(h, (44, kit.help_y(kit.ROW_TOP + shown * kit.ROW_PITCH - 4, max(1, (h.get_height() - 4) // 18))))
 
 
 def sc_page(c, view: dict) -> None:
@@ -585,4 +586,5 @@ def sc_page(c, view: dict) -> None:
             _value(c, r["words"], i, i == sel, y)
     shown = min(len(rows) - top, geom.SET_ROWS)
     if v.get("help_words"):
-        c.blit(set_help(v["help_words"]), (44, kit.ROW_TOP + shown * kit.ROW_PITCH - 4))
+        h = set_help(v["help_words"])
+        c.blit(h, (44, kit.help_y(kit.ROW_TOP + shown * kit.ROW_PITCH - 4, max(1, (h.get_height() - 4) // 18))))

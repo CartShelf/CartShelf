@@ -78,7 +78,10 @@ def _help(c, words: str, y: int) -> None:
     from .. import menu_look as ml
     from ..art import font, text
     from . import screen
-    for j, ln in enumerate(ml.wrap(words, font(15), screen.PANEL_W - 70)):
+    from . import kit
+    lines = ml.wrap(words, font(15), screen.PANEL_W - 70)
+    y = kit.help_y(y, len(lines))
+    for j, ln in enumerate(lines):
         c.blit(text(15, ln, ml.GREY), (44, y + j * 18))
 
 

@@ -36,8 +36,8 @@ class _Log:
 
 log = _Log()
 
-KIT_VERSION = 14                    # 11: the Controls tab (button mapper, 2026-12-17); 14: Rewind / RetroArch menu rows,
-#                                     31 px rows, see-through help, "Change for" (2026-12-18; above other branches' 12 / 13)
+KIT_VERSION = 15                    # 11: the Controls tab (button mapper, 2026-12-17); 14: Rewind / RetroArch menu rows,
+#                                     31 px rows, see-through help, "Change for" (2026-12-18; above other branches' 12 / 13) 15: rows 116 / 30 (SP 4)
 MAGIC = b"CSK1"
 FOLDER = "ingame"
 BASE = "base.kit"
@@ -63,8 +63,10 @@ TOKENS = tuple("0123456789%-") + (" seconds", "Off", "Just now", " min ago", " h
 SPIN_FRAMES = 8
 SPIN = 60                           # the spinner's square, px
 CTL_ROW_PITCH = 38                 # the Controls tab's rows (menu_look.ROW_PITCH; no pygame here)
-ROW_TOP, ROW_PITCH = 120, 31        # mock-ups 2a / 3 had 38 (menu_look.ROW_PITCH); 31 since Rewind and RetroArch menu (owner's pick A,
-                                    # 2026-12-18: "every row kept, rows sit a little closer"): 9 rows and a 2-line help above the hints
+ROW_TOP, ROW_PITCH = 116, 30        # mock-ups 2a / 3 had 120, 38 (menu_look.ROW_PITCH); 30 since Rewind and RetroArch menu (owner's pick A,
+                                    # 2026-12-18: "every row kept, rows sit a little closer"); 116 / 30 (SP 4, 12-18: a 2-line help
+                                    # under 9 rows ran past the themed strip's foot): 9 rows and a 2-line help inside it
+HELP_FOOT = 420                     # a help line's last line ends by here (themed.STRIP's foot 422); longer ones move up
 RIGHT = {"quit": "Back to CartShelf", "ra_menu": "Settings"}   # rows whose words on the right are part of the row's picture
 SEE = [False]                       # drawing the themed look's see-through pieces (prepare / the achievements' child)
 ACH_WORDS = {                       # the Achievements tab without its grid: ach["status"] (watcher.AchState), one line each
@@ -535,6 +537,17 @@ def put(buf, stride, x, y, piece) -> None:
         blend.paste(buf, stride, x, y, data)
     else:
         screen.paste(buf, stride, x, y, w, h, data)
+
+
+def help_y(y: int, lines: int) -> int:
+    """Where a help paragraph of `lines` lines starts: under the rows, moved up so its last line ends by HELP_FOOT."""
+    return min(y, HELP_FOOT - 18 * lines)
+
+
+def _paste_help(buf, stride, name, y, pieces) -> None:
+    if name in pieces:
+        h = pieces[name][1]
+        put(buf, stride, HELP_X, help_y(y, max(1, (h - 4) // 18)), pieces[name])
 
 
 def _paste(buf, stride, name, x, y, pieces) -> None:
@@ -1193,7 +1206,7 @@ def _set_tab(buf, stride, v, pieces, meta) -> bytearray:
             screen.fill(buf, stride, right - w + 14, cy - 14, w - 28, 28, tuple(colour))
         _paste(buf, stride, f"cap_r_{i}", right - 14, cy - 14, pieces)
         put(buf, stride, right - w + 14, cy - th // 2, pieces[f"w_ink_{n}"])
-    _paste(buf, stride, f"h_{v.get('help')}", HELP_X, ROW_TOP + shown * ROW_PITCH - 4, pieces)
+    _paste_help(buf, stride, f"h_{v.get('help')}", ROW_TOP + shown * ROW_PITCH - 4, pieces)
     return buf
 
 
@@ -1232,6 +1245,6 @@ def _menu_tab(buf, stride, view, kind, pieces, meta) -> bytearray:
                 _words_right(buf, stride, r["words"], x + ROW_W, y + cy, state, pieces, meta)
     if 0 <= sel < len(rows):
         key = rows[sel].get("help_key") or rows[sel]["key"]
-        _paste(buf, stride, f"help_{'quit_ra' if key == 'quit' and kind == 'retroarch' else key}", HELP_X,
-               top + len(rows) * pitch - 4, pieces)
+        _paste_help(buf, stride, f"help_{'quit_ra' if key == 'quit' and kind == 'retroarch' else key}",
+                    top + len(rows) * pitch - 4, pieces)
     return buf
