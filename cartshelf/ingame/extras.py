@@ -97,11 +97,29 @@ def game_data(app, game) -> dict:
         controls.write_port_file(out["controls"])      # (a port with hold rows: its file as the store says, before it starts)
     except Exception as exc:       # noqa: BLE001 - no layer, the game's own buttons
         log.warning("in-game menu: controls not prepared: %s", exc)
+    try:                           # Settings / Shortcuts tabs (owner 2026-12-18): what runs it, its rows (emu_rows) and level names
+        out["settings"] = settings_data(app, game)
+    except Exception as exc:       # noqa: BLE001 - the menu without those two tabs
+        log.warning("in-game menu: settings not prepared: %s", exc)
     try:
         out["ach"] = achievements(app, game)
     except Exception as exc:       # noqa: BLE001
         log.warning("in-game menu: This game / achievements not prepared: %s", exc)
     return out
+
+
+def settings_data(app, game) -> dict | None:
+    """{"sid", "short", "file", "ra", "rows"}: None for ports (owner 2026-12-18: Controls only) and games CartShelf doesn't run
+    through Knulli (a PC's own, demo games)."""
+    from .. import emu_rows
+    sysm = getattr(game, "system", None)
+    sid = getattr(sysm, "id", "")
+    if not sid or sid == "ports" or getattr(game, "demo", False) or getattr(game, "path", None) is None:
+        return None
+    conf, cores, file = app.device.conf, app.device.cores(), game.path.name
+    return {"sid": sid, "short": getattr(sysm, "short", sid), "file": file,
+            "ra": emu_rows.is_retroarch(conf, cores, sid, file), "rows": emu_rows.spec(conf, cores, sid, file),
+            "sys_rows": emu_rows.spec(conf, cores, sid, "")}
 
 
 # -- back in CartShelf ------------------------------------------------------------------------------------------------------------

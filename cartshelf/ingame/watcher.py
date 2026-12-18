@@ -945,6 +945,7 @@ class Watcher:
         ctl = info.get("controls")
         if isinstance(ctl, dict):
             m.ctl = {**ctl, "map": dict(ctl.get("map") or {})}
+        self.more_tabs(m, info, kind, args)
         state = AchState(self, ach)
         if state.ach is not None and "theme_panel" in pieces:
             state.ach["themed"] = True          # its pieces see-through too (the themed look), in their own kit (ach_hash)
@@ -1032,7 +1033,7 @@ class Watcher:
                 def paint(frame=None):
                     if frame is None:
                         frame = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta,
-                                            ach=state.ach, apieces=state.pieces, ctl=self.ctl_pieces(m))
+                                            ach=state.ach, apieces=state.pieces, ctl=self.ctl_pieces(m), sets=self.set_pieces(m))
                     if not painted:                    # the first frame: the whole page
                         scr.write(off, frame)
                         painted.append(True)
@@ -1049,7 +1050,7 @@ class Watcher:
                             at = y * stride + cx * 4
                             scr.write(off + at, frame[at:at + cw * 4])
                 first = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
-                                    apieces=state.pieces, ctl=self.ctl_pieces(m))
+                                    apieces=state.pieces, ctl=self.ctl_pieces(m), sets=self.set_pieces(m))
                 if kit.themed(pieces, scr.info) and info.get("animate", True) is not False:
                     # R1 (owner's pick): an edge sweeps right over the still menu; CartShelf's one Animations setting Off: none
                     t4 = time.time()
@@ -1075,7 +1076,7 @@ class Watcher:
             action = self.menu(m, kind, scr, off, saved, pieces, paint, levels, tap_wall, info=info, state=state)
             if paint is not None and closes(action, pieces, scr.info, info):
                 now = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
-                                  apieces=state.pieces)
+                                  apieces=state.pieces, ctl=self.ctl_pieces(m), sets=self.set_pieces(m))
                 tc = time.time()
                 n = self.conceal(scr, off, saved, now, pieces)
                 log.info("timing: close (%d frames) %.0f ms", n, 1000 * (time.time() - tc))
@@ -1164,7 +1165,7 @@ class Watcher:
                 ta = time.time()
                 base = st["base"]
                 first = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
-                                    apieces=state.pieces, ctl=self.ctl_pieces(m))
+                                    apieces=state.pieces, ctl=self.ctl_pieces(m), sets=self.set_pieces(m))
                 tb = time.time()
                 alpha = [kit.status_alpha(st, first, geo, pieces, m.status)]
                 tc = time.time()
@@ -1200,7 +1201,7 @@ class Watcher:
                 """Only the panel changes while the menu is open (opaque: alpha 255), and the clock's corner on the minute."""
                 if frame is None:
                     frame = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
-                                        apieces=state.pieces, ctl=self.ctl_pieces(m))
+                                        apieces=state.pieces, ctl=self.ctl_pieces(m), sets=self.set_pieces(m))
                 rows = bytearray(b"".join(bytes(frame[y * stride:y * stride + x0 * 4]) for y in range(lay.h)))
                 rows[3::4] = b"\xff" * (x0 * lay.h)
                 w = x0 * 4
@@ -1221,7 +1222,7 @@ class Watcher:
             if closes(action, pieces, geo, info):
                 try:
                     frame = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
-                                        apieces=state.pieces)
+                                        apieces=state.pieces, ctl=self.ctl_pieces(m), sets=self.set_pieces(m))
                     now = kit.with_alpha(frame, kit.status_alpha(st, frame, geo, pieces, m.status))
                     tc = time.time()
                     n = self.conceal_layer(lay, now, pieces, geo, strips=st["strips"])
@@ -1395,15 +1396,20 @@ class Watcher:
                             held.pop(code, None)
                         if value != 1:
                             continue
-                        if code == pad_mod.START and menu_held:
+                        capturing = m.tab == geom.TAB_SC and bool((m.sc or {}).get("capture"))
+                        if code == pad_mod.START and menu_held and not capturing:
                             return "quit"
                         if step_key(code):
                             held[code] = time.monotonic() + REPEAT_FIRST
                             continue
-                        act = m.key(code)
+                        act = m.key(code, held=menu_held)
                         if isinstance(act, tuple) and act[0] == "tab":
                             if act[1] == geom.TAB_ACH:
                                 state.opened()          # its pieces, and RA's refresh: only now, never during play
+                            elif act[1] in (geom.TAB_SET, geom.TAB_SC):
+                                self.fill_sets(m)       # knulli.conf's values: only now
+                        elif isinstance(act, tuple) and act[0] in ("conf", "set_scope", "sc_scope", "sc_assign", "sc_reset"):
+                            self.sets_changed(m, act)
                         elif isinstance(act, tuple):
                             if act[0] == "set":         # a slider; ("slot", ...): only drawn again below
                                 self._set(act[1], act[2])
@@ -1442,6 +1448,92 @@ class Watcher:
         if got is None:
             got = kit.load_kit(kit.file(self.data, kit.CTL_KIT))
             m._ctl_kit = got
+        return got
+
+    # -- Settings / Shortcuts tabs (owner 2026-12-18) -------------------------------------------------------------------------------
+
+    def more_tabs(self, m, info: dict, kind: str, args: dict) -> None:
+        """Settings for every game CartShelf started but ports, Shortcuts for RetroArch ones (game.json "settings": extras.py)."""
+        _lazy()
+        st = info.get("settings")
+        if not isinstance(st, dict) or not st.get("sid") or not info.get("set_kit"):
+            return
+        m._settings = st
+        m.tabs = menu_mod.BASE_TABS + (geom.TAB_SET,) + ((geom.TAB_SC,) if st.get("ra") and kind == "retroarch" else ())
+
+    def knulli_conf(self):
+        from pathlib import Path
+        from ..device import DEVICE_CONFS, BatoceraConf
+        path = Path(self.conf_path) if self.conf_path is not None else next((p for p in DEVICE_CONFS if p.exists()), None)
+        return BatoceraConf(path) if path is not None else None
+
+    def fill_sets(self, m) -> None:
+        """The tab's rows from knulli.conf, at the level shown (This game first)."""
+        _lazy()
+        from types import SimpleNamespace
+        from .. import emu_rows, shortcuts
+        st = getattr(m, "_settings", None)
+        conf = self.knulli_conf()
+        if not st or conf is None:
+            return
+        sid, short, file = st["sid"], st.get("short", ""), st.get("file", "")
+        if m.tab == geom.TAB_SET:
+            s = m.sets or {"scope": "game", "sel": 0, "top": 0}
+            game = s["scope"] == "game"
+            rows = st.get("rows") if game else (st.get("sys_rows") or st.get("rows"))
+            s.update(short=short, rows=emu_rows.values(rows or [], conf, sid, short, file if game else ""))
+            m.sets = s
+        elif m.tab == geom.TAB_SC:
+            c = m.sc or {"scope": "game", "sel": 0, "top": 0, "capture": None, "note": ""}
+            g = SimpleNamespace(system=SimpleNamespace(id=sid), path=SimpleNamespace(name=file))
+            b = shortcuts.effective(conf, c["scope"], g, sid)
+            c.update(short=short, rows=[{"key": k, "label": label, "btns": shortcuts.row_buttons(b, k),
+                                         "changed": shortcuts.changed(b, k)} for k, label, _ in shortcuts.ROWS])
+            m.sc = c
+
+    def sets_changed(self, m, act) -> None:
+        """A change on Settings / Shortcuts: into knulli.conf now (Knulli reads it at the game's next start), the rows again."""
+        _lazy()
+        from types import SimpleNamespace
+        from .. import shortcuts
+        st = getattr(m, "_settings", None) or {}
+        conf = self.knulli_conf()
+        if conf is None:
+            return
+        sid, file = st.get("sid", ""), st.get("file", "")
+        g = SimpleNamespace(system=SimpleNamespace(id=sid), path=SimpleNamespace(name=file))
+        try:
+            if act[0] == "conf":
+                conf.set(act[1], act[2])
+            elif act[0] == "set_scope":
+                m.sets["scope"] = act[1]
+            elif act[0] == "sc_scope":
+                m.sc["scope"] = act[1]
+            elif act[0] == "sc_assign":
+                row, new = act[1], act[2]
+                if row != "slot":
+                    taken = shortcuts.taken_by_pair(shortcuts.effective(conf, m.sc["scope"], g, sid), row, new)
+                    if taken:
+                        m.sc["note"] = "sc_pair_taken"
+                        return
+                shortcuts.assign(conf, row, new, m.sc["scope"], g, sid)
+            elif act[0] == "sc_reset":
+                shortcuts.reset(conf, m.sc["scope"], g, sid)
+        except Exception as exc:          # noqa: BLE001 - the menu stays up; the line wasn't written
+            log.warning("in-game settings: %s not written: %s", act[0], exc)
+        log.info("in-game settings: %s", act)
+        self.fill_sets(m)
+
+    def set_pieces(self, m):
+        """Settings / Shortcuts pieces (set-<hash>.kit), read only once one of those tabs shows, then kept for this opening."""
+        _lazy()
+        if getattr(m, "tab", None) not in (geom.TAB_SET, geom.TAB_SC):
+            return None
+        got = getattr(m, "_set_kit", None)
+        if got is None:
+            name = (kit.game_info(self.data) or {}).get("set_kit") or ""
+            got = kit.load_kit(kit.file(self.data, name)) if name else ({}, {})
+            m._set_kit = got
         return got
 
     def ctl_changed(self, ctl: dict) -> None:

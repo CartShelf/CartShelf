@@ -49,11 +49,19 @@ def compose(base, view: dict):
     t = text(geom.TITLE_SIZE, title, ml.CREAM)
     c.blit(t, (TITLE_X, geom.TITLE_CY - t.get_height() // 2))
     tab = view.get("tab", geom.TAB_MENU)
-    c.blit(look.tab_bar(tab), geom.TABBAR)
+    tabs = list(view.get("tabs") or range(len(geom.TABS)))
+    if tabs == list(range(len(geom.TABS))):
+        c.blit(look.tab_bar(tab), geom.TABBAR)
+    else:                                       # Settings / Shortcuts too (2026-12-18)
+        c.blit(look.tab_bar(tabs.index(tab) if tab in tabs else 0, [geom.ALL_TABS[t] for t in tabs]), geom.TABBAR)
     if tab == geom.TAB_ACH:
         _ach_tab(c, view)
     elif tab == geom.TAB_CTL:
         look.ctl_page(c, view)
+    elif tab == geom.TAB_SET:
+        look.set_page(c, view)
+    elif tab == geom.TAB_SC:
+        look.sc_page(c, view)
     else:
         _menu_tab(c, view)
     hs = look.hints(look.HINTS.get(tab, look.HINTS[geom.TAB_MENU]))

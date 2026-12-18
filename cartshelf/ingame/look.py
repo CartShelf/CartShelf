@@ -21,20 +21,26 @@ def _ml():
 
 
 def tab_bar(active: int, names=None) -> pygame.Surface:
-    """The tabs with the active one as a cream pill, and "L1 / R1" at the right end. `names`: other tabs than the in-game menu's
-    (CartShelf's This game / system panel, game_panel.py)."""
+    """The tabs with the active one as a cream pill, and "L1 / R1" at the right end where it fits. `names`: other tabs than the
+    in-game menu's first three (the 4- / 5-tab bars, CartShelf's This game / system panel); `active` = the index in them. Five
+    names are a little smaller so they fit the bar."""
     from ..art import text
     ml = _ml()
     w, h = geom.TABBAR_SIZE
+    names = list(geom.TABS if names is None else names)
+    size, pad = 16, 10
+    for size, pad in ((16, 10), (15, 8), (14, 7), (13, 6)):
+        if sum(text(size, n, ml.GREY).get_width() + 2 * pad + 6 for n in names) - 6 <= w:
+            break
     s = pygame.Surface((w, h), pygame.SRCALPHA)
     x = 0
-    for i, name in enumerate(geom.TABS if names is None else names):
+    for i, name in enumerate(names):
         on = i == active
-        t = text(16, name, ml.INK if on else ml.GREY)
-        r = pygame.Rect(x, 1, t.get_width() + 20, 24)
+        t = text(size, name, ml.INK if on else ml.GREY)
+        r = pygame.Rect(x, 1, t.get_width() + 2 * pad, 24)
         if on:
             pygame.draw.rect(s, ml.CREAM, r, border_radius=12)
-        s.blit(t, (r.x + 10, r.centery - t.get_height() // 2))
+        s.blit(t, (r.x + pad, r.centery - t.get_height() // 2))
         x = r.right + 6
     lk = text(13, "L1 / R1", ml.DIM)
     if x + 6 <= w - lk.get_width():          # only where it fits (four tabs fill the bar; the hints say L1 R1 Tabs too)
@@ -133,7 +139,9 @@ def hints(pairs) -> pygame.Surface:
 
 HINTS = {geom.TAB_MENU: (("A", "Select"), ("B", "Resume"), ("< >", "Change")),
          geom.TAB_ACH: (("B", "Resume"), ("R1", "Menu")),
-         geom.TAB_CTL: (("A", "Change"), ("B", "Resume"))}
+         geom.TAB_CTL: (("A", "Change"), ("B", "Resume")),
+         geom.TAB_SET: (("< >", "Change"), ("B", "Resume")),
+         geom.TAB_SC: (("A", "Change"), ("B", "Resume"))}
 
 
 # -- achievements ----------------------------------------------------------------------------------------------------------------
@@ -439,3 +447,142 @@ def ctl_page(c, view: dict) -> None:
         c.blit(p, (x if side == "l" else x - p.get_width(), y - p.get_height() // 2))
     c.blit(ctl_help(v.get("help") or "pick"), (44, geom.CTL_HELP_Y))
     c.blit(ctl_row("Reset to default", "All buttons", 2, sel == "reset", kind="action"), (24, geom.CTL_RESET_Y))
+
+
+# -- Settings and Shortcuts (owner 2026-12-18: the This game panel's tabs in the game too) ------------------------------------------
+# Every part is one surface (the pieces kit.draw_set_pieces keeps); set_page / sc_page put them where kit._set_tab / _sc_tab do.
+
+SET_ROW_X, SET_ROW_W = geom.SET_ROW_X, geom.SET_ROW_W
+
+
+def set_row(label: str, i: int, chosen: bool) -> pygame.Surface:
+    """A row without its value (label, the chosen row's bar or the line under it), at the in-game menu's pitch."""
+    from ..menus import Item
+    from . import kit
+    item = Item(label, "choice", options=[(0, "")], value=0)
+    return _ml()._row(item, i, chosen, SET_ROW_W, words="", h=kit.ROW_PITCH)
+
+
+def set_words(words: str, state: str) -> pygame.Surface:
+    """A row's value: "off" grey words; "ink" the chosen row's words for its pill (see set_pill)."""
+    from ..art import font
+    ml = _ml()
+    return font(18).render(words, True, ml.INK if state == "ink" else ml.DIM)
+
+
+def set_cap(i: int, side: str) -> pygame.Surface:
+    """A pill's round end (14 x 28) in row i's colour."""
+    ml = _ml()
+    s = pygame.Surface((28, 28), pygame.SRCALPHA)
+    pygame.draw.rect(s, ml.colour(i), s.get_rect(), border_radius=14)
+    return s.subsurface((0 if side == "l" else 14, 0, 14, 28)).copy()
+
+
+def set_dot() -> pygame.Surface:
+    """Set at this level (not taken from the level above): an orange dot before the label."""
+    s = pygame.Surface((8, 8), pygame.SRCALPHA)
+    pygame.draw.circle(s, geom.CTL_RING, (4, 4), 4)
+    return s
+
+
+def sc_chip(words: str, state: str = "n") -> pygame.Surface:
+    """A shortcut's button on its plate: "n" plain, "r" changed (orange ring), "w" waiting for the new button (cream ring, "?")."""
+    from .. import menu_held as mh
+    from ..art import text
+    ml = _ml()
+    t = text(13, "?" if state == "w" else words, mh.CHIP_INK)
+    h = 24
+    s = pygame.Surface((max(h, t.get_width() + 16), h), pygame.SRCALPHA)
+    r = s.get_rect()
+    pygame.draw.rect(s, mh.CHIP, r, border_radius=h // 2)
+    if state == "r":
+        pygame.draw.rect(s, geom.CTL_RING, r, 2, border_radius=h // 2)
+    elif state == "w":
+        pygame.draw.rect(s, ml.CREAM, r, 2, border_radius=h // 2)
+    s.blit(t, ((s.get_width() - t.get_width()) // 2, (h - t.get_height()) // 2))
+    return s
+
+
+def sc_plus() -> pygame.Surface:
+    from ..art import text
+    return text(14, "+", _ml().DIM)
+
+
+def set_help(words: str) -> pygame.Surface:
+    from ..art import font, text
+    from . import screen
+    ml = _ml()
+    lines = ml.wrap(words, font(15), screen.PANEL_W - 70)
+    s = pygame.Surface((screen.PANEL_W - 48, 18 * len(lines) + 4), pygame.SRCALPHA)
+    for j, ln in enumerate(lines):
+        s.blit(text(15, ln, ml.GREY), (0, j * 18))
+    return s
+
+
+def sc_button_words(btns) -> str:
+    from .menu import sc_button_words as w
+    return w(btns)
+
+
+def _row_y(pos: int) -> int:
+    from . import kit
+    return kit.ROW_TOP + pos * kit.ROW_PITCH - kit.ROW_PITCH // 2 + 2
+
+
+def _value(c, words: str, i: int, chosen: bool, y: int) -> None:
+    """The value at the row's right: grey words, or (chosen) "< words >" on a pill of the row's colour."""
+    from . import kit
+    cy = y + kit.ROW_PITCH // 2 - 2
+    right = SET_ROW_X + SET_ROW_W
+    if not chosen:
+        t = set_words(words, "off")
+        c.blit(t, (right - t.get_width(), cy - t.get_height() // 2))
+        return
+    t = set_words(f"< {words} >", "ink")
+    w = t.get_width() + 28
+    c.blit(set_cap(i, "l"), (right - w, cy - 14))
+    pygame.draw.rect(c, _ml().colour(i), (right - w + 14, cy - 14, w - 28, 28))
+    c.blit(set_cap(i, "r"), (right - 14, cy - 14))
+    c.blit(t, (right - w + 14, cy - t.get_height() // 2))
+
+
+def set_page(c, view: dict) -> None:
+    """The Settings tab: Change for, then this emulator's rows (emu_rows.model), scrolled; the chosen row's help under them."""
+    from . import kit
+    v = view.get("set") or {}
+    rows, sel, top = v.get("rows", []), v.get("sel", 0), v.get("top", 0)
+    for pos, i in enumerate(range(top, min(len(rows), top + geom.SET_ROWS))):
+        r, y = rows[i], _row_y(pos)
+        c.blit(set_row(r["label"], i, i == sel), (SET_ROW_X, y))
+        if r.get("dot"):
+            c.blit(set_dot(), (SET_ROW_X + 6, y + kit.ROW_PITCH // 2 - 6))
+        _value(c, r["words"], i, i == sel, y)
+    shown = min(len(rows) - top, geom.SET_ROWS)
+    if v.get("help_words"):
+        c.blit(set_help(v["help_words"]), (44, kit.ROW_TOP + shown * kit.ROW_PITCH - 4))
+
+
+def sc_page(c, view: dict) -> None:
+    """The Shortcuts tab: Change for, a row per shortcut (MENU + its button, orange ring = changed here), Reset to default."""
+    from . import kit
+    v = view.get("sc") or {}
+    rows, sel, top = v.get("rows", []), v.get("sel", 0), v.get("top", 0)
+    right = SET_ROW_X + SET_ROW_W
+    for pos, i in enumerate(range(top, min(len(rows), top + geom.SET_ROWS))):
+        r, y = rows[i], _row_y(pos)
+        c.blit(set_row(r["label"], i, i == sel), (SET_ROW_X, y))
+        cy = y + kit.ROW_PITCH // 2 - 2
+        if "btns" in r:
+            b = sc_chip(sc_button_words(r["btns"]), "w" if r.get("wait") else "r" if r.get("changed") else "n")
+            plus, menu = sc_plus(), sc_chip("MENU")
+            x = right - b.get_width()
+            c.blit(b, (x, cy - b.get_height() // 2))
+            x -= plus.get_width() + 6
+            c.blit(plus, (x, cy - plus.get_height() // 2))
+            x -= menu.get_width() + 6
+            c.blit(menu, (x, cy - menu.get_height() // 2))
+        else:
+            _value(c, r["words"], i, i == sel, y)
+    shown = min(len(rows) - top, geom.SET_ROWS)
+    if v.get("help_words"):
+        c.blit(set_help(v["help_words"]), (44, kit.ROW_TOP + shown * kit.ROW_PITCH - 4))

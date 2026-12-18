@@ -124,11 +124,9 @@ def words_of(options, value) -> str:
     return next((w for v, w in options if v == value), str(value))
 
 
-def model(conf, cores, sid: str, short: str, file: str = "", scope: str = "game") -> list:
-    """The Settings rows at a level (scope "game" with `file`, else the system): each {"key", "label", "options", "here" (the
-    knulli.conf key at this level), "value" (set here, "" = not), "inherit" (the first choice's words: "<short>: <value above>"
-    / "Every game: <value>"), "help"}. Only rows this emulator really reads (owner 2026-12-18)."""
-    file = file if scope == "game" else ""
+def spec(conf, cores, sid: str, file: str = "") -> list:
+    """The Settings rows for what runs this game (`file`) or the system: [(label, key, options, help)]. Only rows this emulator really
+    reads (owner 2026-12-18). Plain lists, so game.json can carry them to the in-game menu."""
     ra = is_retroarch(conf, cores, sid, file)
     shared = None if ra else SHARED.get(emulator(conf, cores, sid, file), ())
     rows = []
@@ -139,14 +137,44 @@ def model(conf, cores, sid: str, short: str, file: str = "", scope: str = "game"
             continue                   # (owner: no rows that do nothing; this emulator doesn't read it)
         rows.append((label, key, options, help_text))
     rows += ROWS.get(name_of(conf, cores, sid, file), [])
+    return [[label, key, [list(o) for o in options], help_text] for label, key, options, help_text in rows]
+
+
+def values(rows: list, conf, sid: str, short: str, file: str = "") -> list:
+    """The rows' values at a level (`file`: this game, else the system): each {"key", "label", "options", "here" (the knulli.conf
+    key at this level), "value" (set here, "" = not), "inherit" (the first choice's words: "<short>: <value above>" / "Every
+    game: <value>"), "help"}."""
     out = []
     for label, key, options, help_text in rows:
+        options = [tuple(o) for o in options]
         here = game_key(sid, file, key) if file else f"{sid}.{key}"
         above = (conf.get(f"{sid}.{key}") or conf.get(f"global.{key}")) if file else conf.get(f"global.{key}")
-        words = words_of(options, above) if above else "Default"
-        out.append({"key": key, "label": label, "options": list(options), "here": here, "value": conf.get(here) or "",
-                    "inherit": f"{short}: {words}" if file else f"Every game: {words}", "help": help_text})
+        out.append({"key": key, "label": label, "options": options, "here": here, "value": conf.get(here) or "",
+                    "inherit": inherit_words(short, options, above, bool(file)), "help": help_text})
     return out
+
+
+def inherit_words(short: str, options, above, game_level: bool) -> str:
+    words = words_of(options, above) if above else "Default"
+    return f"{short}: {words}" if game_level else f"Every game: {words}"
+
+
+def all_words(rows: list, short: str) -> list:
+    """Every value words the rows can show, at both levels (the in-game menu's pieces: kit.draw_set_pieces)."""
+    out = [scope_words("game", short), scope_words("system", short), "All shortcuts"]
+    for _, _, options, _ in rows:
+        options = [tuple(o) for o in options]
+        for game_level in (True, False):
+            for above in [""] + [v for v, _ in options]:
+                out.append(inherit_words(short, options, above, game_level))
+        out += [w for _, w in options]
+    return list(dict.fromkeys(out))
+
+
+def model(conf, cores, sid: str, short: str, file: str = "", scope: str = "game") -> list:
+    """spec + values at a level (scope "game" with `file`, else the system)."""
+    file = file if scope == "game" else ""
+    return values(spec(conf, cores, sid, file), conf, sid, short, file)
 
 
 def scope_words(scope: str, short: str) -> str:
