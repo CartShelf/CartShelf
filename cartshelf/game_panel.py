@@ -62,7 +62,13 @@ def tabs_for(ctx) -> list:
     port = sid == "ports"
     ra = is_retroarch(ctx.app, sid, ctx.game if ctx.scope == "game" else None)
     first = [TAB_GAME] if ctx.game is not None else ([TAB_SYS] if ctx.home else [])
-    return first + ([] if port else [TAB_SET]) + [TAB_CTL] + ([TAB_SC] if ra else [])
+    return first + ([] if port else [TAB_SET]) + [TAB_CTL] + ([TAB_SC] if ra or is_ds(ctx) else [])
+
+
+def is_ds(ctx) -> bool:
+    """DraStic runs it: its MENU-combos live in drastic.cfg (drastic_keys.py), one set for every DS game."""
+    from . import drastic_keys
+    return drastic_keys.is_drastic(emulator_of(ctx.app, ctx.system.id, ctx.game if ctx.scope == "game" else None))
 
 
 # -- opening ----------------------------------------------------------------------------------------------------------------------
@@ -163,7 +169,20 @@ def _settings_rows(ctx):
 
 def _shortcut_rows(ctx):
     from . import shortcuts
-    from .menus import Item
+    from .menus import Item, info
+    if is_ds(ctx):
+        from . import drastic_keys
+        head = info("Every DS game", lambda: "")
+        head.help = "DraStic keeps one set of shortcuts for all DS games. Changes made while a game runs are saved when it closes."
+        out = [head]
+        for key, label, _ in drastic_keys.ROWS:
+            it = Item(label, "action", action=(lambda key=key: _start_capture(ctx, key)),
+                      help="A: change it (then hold MENU and press the new button). Orange ring = changed.")
+            it.shortcut = key
+            out.append(it)
+        out.append(Item("Reset to default", "action", right="All shortcuts", action=lambda: _reset_shortcuts(ctx),
+                        help="Every DS shortcut back to Knulli's."))
+        return out
     out = _change_for(ctx)
     for key, label, _ in shortcuts.ROWS:
         it = Item(label, "action", action=(lambda key=key: _start_capture(ctx, key)),
@@ -184,6 +203,9 @@ def _scope_args(ctx) -> tuple:
 
 def buttons(ctx) -> dict:
     from . import shortcuts
+    if is_ds(ctx):
+        from . import drastic_keys
+        return drastic_keys.now(ctx.app.cfg.data_dir)
     scope, game, sid = _scope_args(ctx)
     return shortcuts.effective(ctx.app.device.conf, scope, game, sid)
 
@@ -194,6 +216,11 @@ def _start_capture(ctx, key: str) -> None:
 
 def _reset_shortcuts(ctx) -> None:
     from . import shortcuts
+    if is_ds(ctx):
+        from . import drastic_keys
+        drastic_keys.reset_all(ctx.app.cfg.data_dir)
+        ctx.app.notify("DS shortcuts back to default")
+        return
     scope, game, sid = _scope_args(ctx)
     shortcuts.reset(ctx.app.device.conf, scope, game, sid)
     ctx.app.notify("Shortcuts back to default")
@@ -299,6 +326,14 @@ def _capture_key(menu, a: str):
     btn = ACTION_BUTTON.get(a)
     if btn is None:
         return ""
+    if is_ds(ctx):
+        from . import drastic_keys
+        taken = drastic_keys.set_row(app.cfg.data_dir, ctx.capture, btn)
+        if taken:
+            app.notify(f"MENU + {shortcuts.BUTTONS[btn]} is {taken}'s: change that one first")
+            return ""
+        ctx.capture = None
+        return "change"
     scope, game, sid = _scope_args(ctx)
     now = shortcuts.effective(app.device.conf, scope, game, sid)
     row = ctx.capture
@@ -418,8 +453,13 @@ def _rows(c, menu, ctx, tab) -> None:
                 pygame.draw.rect(c, ml.colour(i), pill, border_radius=13)
                 c.blit(t, (pill.x + 14, cy - t.get_height() // 2))
             else:
-                keys = ("MENU", shortcuts.words(btns, sc))
-                _combo(c, keys, x + width, cy, shortcuts.changed(btns, sc))
+                if is_ds(ctx):
+                    from . import drastic_keys
+                    b = btns.get(sc)
+                    keys, ring = ("MENU", shortcuts.BUTTONS.get(b, "None") if b else "None"), drastic_keys.changed(btns, sc)
+                else:
+                    keys, ring = ("MENU", shortcuts.words(btns, sc)), shortcuts.changed(btns, sc)
+                _combo(c, keys, x + width, cy, ring)
             continue
         c.blit(ml._row(it, i, chosen, width, h=pitch), (x, y))
         if getattr(it, "dot", False) and it.value not in ("", None):

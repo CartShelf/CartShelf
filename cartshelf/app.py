@@ -2170,6 +2170,11 @@ class App:
             ingame_controls.apply_changes(self.cfg.data_dir)
         except Exception as exc:       # noqa: BLE001
             log.warning("in-game controls not saved: %s", exc)
+        try:
+            from . import drastic_keys          # DS shortcuts changed while DraStic ran: written now that it has saved its file
+            drastic_keys.apply(self.cfg.data_dir)
+        except Exception as exc:       # noqa: BLE001
+            log.warning("DS shortcuts not saved: %s", exc)
         if ok:       # time played: until CartShelf had the screen back (state.MIN_PLAY_S / MAX_PLAY_S)
             before = self.state.play_secs(game.key)
             self.state.played(game.key, self.last_game[1] - self.last_game[0] if secs is None else secs)

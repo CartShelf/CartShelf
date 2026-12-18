@@ -40,8 +40,9 @@ ALL_HOT = NAMES + ("CONTROL_INDEX_HOT_CHANGE_THEME", "CONTROL_INDEX_HOT_CUSTOM_S
 _LINE = re.compile(r"^\s*controls_b\[(CONTROL_INDEX_[A-Z0-9_]+)\]\s*=\s*(\d+)\s*$")
 
 
-def read(path: Path = CFG) -> dict:
+def read(path=None) -> dict:
     """{control name: code} of drastic.cfg's controls_b lines ({} when there's no file)."""
+    path = Path(path or CFG)
     out = {}
     try:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
@@ -97,9 +98,10 @@ def move(controls: dict, row: str, btn: str | None) -> dict:
     return out
 
 
-def write(controls: dict, path: Path = CFG) -> bool:
+def write(controls: dict, path=None) -> bool:
     """Put `controls` into drastic.cfg, changing only controls_b lines whose value differs (every other line kept byte for byte);
     written to a temp file and renamed."""
+    path = Path(path or CFG)
     path = Path(path)
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
@@ -130,13 +132,15 @@ def pending(data_dir) -> dict:
         return {}
 
 
-def current(data_dir, path: Path = CFG) -> dict:
+def current(data_dir, path=None) -> dict:
     """What the rows will be at DraStic's next start: the file plus the changes still waiting."""
+    path = Path(path or CFG)
     return {**read(path), **{k: int(v) for k, v in pending(data_dir).items()}}
 
 
-def queue(data_dir, controls: dict, path: Path = CFG) -> None:
+def queue(data_dir, controls: dict, path=None) -> None:
     """Keep the lines that differ from the file, for apply()."""
+    path = Path(path or CFG)
     have = read(path)
     diff = {k: v for k, v in controls.items() if have.get(k) != v}
     p = Path(data_dir) / PENDING
@@ -164,14 +168,61 @@ def drastic_running() -> bool:
     return False
 
 
-def apply(data_dir, path: Path = CFG, running=drastic_running) -> bool:
+def apply(data_dir, path=None, running=None) -> bool:
     """Write the waiting changes if DraStic isn't running; True when nothing is left waiting."""
+    path = Path(path or CFG)
     want = pending(data_dir)
     if not want:
         return True
-    if running():
+    if (running or drastic_running)():
         return False
     if write({k: int(v) for k, v in want.items()}, path):
         queue(data_dir, read(path), path)
         return True
     return False
+
+
+# the SP's own file's buttons (Knulli's devices/rg34xx-sp copy, SP 4 2026-12-18): the orange ring and Reset go by these
+DEFAULTS = {"save": "y", "load": "x", "ff": "right", "layout_next": "up", "layout_prev": "down", "cursor": None, "pixels": "a",
+            "menu": "b", "quit": "start"}
+
+
+def changed(btns: dict, row: str) -> bool:
+    return btns.get(row) != DEFAULTS.get(row)
+
+
+def reset(controls: dict) -> dict:
+    """Every row back on its default button (rows only: the file's other lines stay)."""
+    out = dict(controls)
+    for key, _, names in ROWS:
+        code = CODES[DEFAULTS[key]] if DEFAULTS[key] else UNSET
+        for n in names:
+            out[n] = code
+    return out
+
+
+# -- what CartShelf calls (the This game panel and the in-game menu) ---------------------------------------------------------------
+
+def is_drastic(emulator: str) -> bool:
+    return emulator == "advanced_drastic"
+
+
+def now(data_dir) -> dict:
+    """{row: button or None} as DraStic will have them at its next start."""
+    return buttons(current(data_dir))
+
+
+def set_row(data_dir, row: str, btn: str | None) -> str:
+    """Move `row` to MENU + `btn`; '' when done, else the words of the shown row already there (Kenny: never two on one combo)."""
+    c = current(data_dir)
+    other = owner_of(c, btn, but=row) if btn else ""
+    if other in {k for k, _, _ in ROWS}:
+        return next(w for k, w, _ in ROWS if k == other)
+    queue(data_dir, move(c, row, btn))
+    apply(data_dir)
+    return ""
+
+
+def reset_all(data_dir) -> None:
+    queue(data_dir, reset(current(data_dir)))
+    apply(data_dir)

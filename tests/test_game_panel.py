@@ -50,7 +50,7 @@ class PanelTests(unittest.TestCase):
     def test_tabs_per_system(self):
         want = {"nes": ["This game", "Settings", "Controls", "Shortcuts"],
                 "psx": ["This game", "Settings", "Controls", "Shortcuts"],
-                "nds": ["This game", "Settings", "Controls"],          # DraStic: no RetroArch shortcuts
+                "nds": ["This game", "Settings", "Controls", "Shortcuts"],  # DraStic's own MENU-combos (drastic_keys)
                 "ports": ["This game", "Controls"]}                     # owner: ports show Controls only
         for sid, tabs in want.items():
             self.open(sid)
@@ -123,6 +123,30 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(shortcuts.effective(self.conf(), "game", game, "nes")["rewind"], "l2")
         self.assertEqual(self.conf().get(f'nes["{Path(game.path).name}"].hotkey_left'), "l2")
         self.assertFalse(self.conf().get("nes.hotkey_left"))             # the game only
+
+    def test_ds_shortcuts_in_drastic_cfg(self):
+        import shutil
+        from unittest import mock
+        from cartshelf import drastic_keys as dk
+        cfg = Path(self.tmp.name) / "drastic.cfg"
+        shutil.copy(Path(__file__).resolve().parent / "data" / "drastic-sp4.cfg", cfg)
+        with mock.patch.object(dk, "CFG", cfg), mock.patch.object(dk, "drastic_running", lambda: False):
+            self.open("nds", gp.TAB_SC)
+            self.assertEqual(self.labels(), ["Every DS game"] + [w for _, w, _ in dk.ROWS] + ["Reset to default"])
+            self.app.menu.sel = self.labels().index("Touch cursor on D-pad")
+            self.app.on_action("a")
+            self.app.input.down.add("menu")
+            self.app.on_action("select")
+            self.app.input.down.discard("menu")
+            self.assertIsNone(self.app.menu.ctx.capture)
+            self.assertEqual(dk.buttons(dk.read(cfg))["cursor"], "select")
+            self.app.menu.sel = self.labels().index("Save state")
+            self.app.on_action("a")
+            self.app.input.down.add("menu")
+            self.app.on_action("x")                                      # Load state's: refused
+            self.app.input.down.discard("menu")
+            self.assertEqual(dk.buttons(dk.read(cfg))["save"], "y")
+            self.app.render()
 
     def test_b_alone_gives_up_and_menu_is_never_a_button(self):
         game = self.shortcuts_on()

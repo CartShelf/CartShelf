@@ -54,6 +54,17 @@ class DrasticKeys(unittest.TestCase):
         self.assertEqual(dk.buttons(dk.read(self.cfg))["save"], "l2")
         self.assertEqual(dk.pending(self.dir), {})
 
+    def test_set_row_blocks_a_shown_row_and_reset(self):
+        from unittest import mock
+        with mock.patch.object(dk, "CFG", self.cfg), mock.patch.object(dk, "drastic_running", lambda: False):
+            self.assertEqual(dk.set_row(self.dir, "save", "x"), "Load state")
+            self.assertEqual(dk.set_row(self.dir, "cursor", "select"), "")
+            self.assertEqual(dk.now(self.dir)["cursor"], "select")
+            self.assertEqual(dk.buttons(dk.read(self.cfg))["cursor"], "select")   # written: DraStic isn't running
+            self.assertTrue(dk.changed(dk.now(self.dir), "cursor"))
+            dk.reset_all(self.dir)
+            self.assertEqual(dk.now(self.dir), dk.DEFAULTS)
+
     def test_no_file(self):
         self.assertEqual(dk.read(self.dir / "none.cfg"), {})
         self.assertFalse(dk.usable({}))
