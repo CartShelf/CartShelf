@@ -315,8 +315,12 @@ class LiveTests(Base):
                 self.rest()
                 drawn, pushed, whys = self.counted(20)
                 self.assertEqual((drawn, pushed), (0, 0), whys)
-                clock[0] += 0.5                     # the caret blinks
-                self.assertTrue(self.step().startswith("state:"))
+                clock[0] += 0.5                     # the caret blinks: one frame, no settle frames, no probe after it
+                self.assertEqual(self.step(), "state:caret")
+                whys = [self.step() for _ in range(6)]
+                self.assertEqual(set(whys), {"skip"}, whys)
+                clock[0] += 0.5
+                self.assertEqual(self.step(), "state:caret")
         finally:
             self.app.entry = None
 

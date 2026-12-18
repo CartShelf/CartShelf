@@ -1981,7 +1981,8 @@ class Renderer:
             typed = typed[1:]
         img = f.render(typed, True, (255, 255, 255))
         c.blit(img, (field.x + P(12), field.y + P(11)))
-        if int(time.monotonic() * 2) % 2 == 0:
+        from .redraw import caret_on
+        if caret_on(app) == 0:                     # (the frame's one clock reading, redraw.caret_on)
             cx = field.x + P(14) + img.get_width()
             pygame.draw.line(c, (255, 255, 255), (cx, field.y + P(10)), (cx, field.bottom - P(10)), P(2))
 

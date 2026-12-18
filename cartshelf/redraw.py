@@ -164,7 +164,11 @@ def caret_on(app):
     keyboard is drawn when it blinks or a button is pressed, not every frame (2026-12-18: SP 5 measured 112 % CPU on it)."""
     if getattr(app, "entry", None) is None:
         return None
-    return int(time.monotonic() * 2) % 2
+    r = getattr(app, "redraw", None)
+    now = getattr(r, "frame_now", None)
+    # one clock reading per frame (Redraw.plan's), so the plan, the drawing and the ref after it all see the same phase
+    # (SP 5 2026-12-18: a phase read twice let a probe see the blink first and draw at full rate for a second)
+    return int((time.monotonic() if now is None else now) * 2) % 2
 
 
 def _extras(app, names, values) -> None:
@@ -254,6 +258,7 @@ def _touch_search(app) -> bool:
 class Redraw:
     def __init__(self, enabled: bool = True):
         self.enabled = enabled
+        self.frame_now = None        # plan's clock reading for this frame (caret_on)
         self.ref = None              # values(app) right after the last drawn frame that ended its settle frames (or a probe's)
         self.forced = "start"
         self.shown = None            # the screen's picture (bytes) while it rests, for the probe
@@ -280,6 +285,7 @@ class Redraw:
     def plan(self, app, events, acted: bool, now: float | None = None, wall: float | None = None):
         """Why this frame is drawn (a short word: "probe" means draw, compare, push only if it changed), or None."""
         now = time.monotonic() if now is None else now
+        self.frame_now = now             # this frame's clock for caret_on (drawing and the ref after it read the same)
         wall = time.time() if wall is None else wall
         late = REST_GAP_S if getattr(app, "at_rest", False) else GAP_S     # (resting: frames 0.5 s apart are normal, rest.py)
         gap = self.last[0] is not None and (now - self.last[0] > late or abs(wall - self.last[1]) > late)
@@ -342,6 +348,16 @@ class Redraw:
         self.drawn += 1
         self.forced = None
         self.art_due = standins > 0
+        if why == "state:caret":             # only the keyboard's caret blinked: no settle frames, the probes' pace kept
+            self.settle = 0              # (SP 5 2026-12-18: each blink cost a draw, 2 settles and a probe)
+            if pushed:
+                self.shown = None
+                self.wide = None
+            self.seen = None
+            self.cause = why
+            if self.enabled:
+                self.ref = values(app)
+            return
         if why == "probe":
             if pushed:                       # something changed that nothing else caught
                 self.awake_until = now + AWAKE_S
