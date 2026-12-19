@@ -385,6 +385,21 @@ class Wiring(unittest.TestCase):
     def game(self, ctl):
         (kit.folder(self.data) / kit.GAME).write_text(json.dumps({"controls": ctl}), encoding="utf-8")
 
+    def test_menu_cancels_a_button_pick(self):
+        """Owner 12-19: B and the D-pad are real choices while a pick waits (how A became Up and Y became B on SP 1), so MENU
+        (never remapped) cancels it, and the help line says so."""
+        m = ctl_menu(map={}, key="ports:HK.sh", system="ports")
+        m.csel = "A"
+        m.key(pad.A)
+        self.assertTrue(m.capture)
+        self.assertIn("MENU cancels", m.view()["ctl"]["help"] and __import__("cartshelf.ingame.look", fromlist=["x"]).ctl_help_words(m.view()["ctl"]["help"]))
+        self.assertTrue(m.ctl_cancel())
+        self.assertFalse(m.capture)
+        self.assertEqual(m.ctl["map"], {})
+        self.assertFalse(m.ctl_cancel())                     # nothing waiting: MENU does nothing here
+        m.key(pad.A)
+        self.assertEqual(m.key(pad.B)[1]["map"], {"A": "B"})  # B is still a normal pick
+
     def test_reopening_the_menu_shows_the_change_and_keeps_it(self):
         """Owner 12-18/12-19 (Hollow Knight, SP 1): Reset / a new button worked, but the next opening showed the start-of-game
         orange rings again, closing it put them back on the layer, and the next change saved them again with it."""

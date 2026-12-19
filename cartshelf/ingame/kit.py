@@ -374,9 +374,10 @@ def draw_menu_pieces() -> tuple:
 
 def ctl_words() -> dict:
     """What ctl.kit was drawn for: drawn again when the tab's words or chips change."""
-    from . import controls, menu
+    from . import controls, look, menu
     return {"help": dict(menu.CTL_HELP), "labels": ctl_labels(), "holds": {g: [list(r) for r in rows] for g, rows in
-            controls.HOLD_ROWS.items()}, "speed": {k: list(v) for k, v in controls.SPEEDS.items()}, "page": 4}   # 4: meta "hold_x"
+            controls.HOLD_ROWS.items()}, "speed": {k: list(v) for k, v in controls.SPEEDS.items()}, "page": 4,   # 4: meta "hold_x"
+            "press": look.ctl_help_words("press_A")}      # (the "press_<button>" line is made in look.py: its change redraws too)
 
 
 def ctl_labels() -> list:

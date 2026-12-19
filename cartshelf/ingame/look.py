@@ -354,7 +354,7 @@ def ctl_help_words(key: str) -> str:
     if key in menu.CTL_HELP:                      # (first: "press_hold" & co. are their own sentences)
         return menu.CTL_HELP[key]
     if key.startswith("press_"):
-        return f"Press the button that {key[6:]} should act as. The same button again: back to normal."
+        return f"Press the button {key[6:]} should act as ({key[6:]} again: back to normal). MENU cancels."
     if key.startswith("none_"):
         return f"Nothing does {key[5:]} in this game now. {menu.CTL_HELP['pick']}"
     return menu.CTL_HELP.get(key, "")
