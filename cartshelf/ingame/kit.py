@@ -388,7 +388,7 @@ def draw_ctl_pieces() -> tuple:
         for i, (key, label, verb, pointer) in enumerate(rows):
             for on in (0, 1):
                 out[f"ctl_hb_{key}_{on}"] = _see(look.ctl_hold_base(label, 1, bool(on)))
-            out[f"ctl_hw_{key}"] = _see(look.ctl_hold_words(verb, pointer))
+            out[f"ctl_hw_{key}"] = _see(look.ctl_hold_words(verb, pointer, game))
     for kind, (lo, hi, step, _unit, _d) in controls.SPEEDS.items():
         for v in range(lo, hi + 1, step):
             for on in (0, 1):
@@ -1040,13 +1040,14 @@ def _ctl_extra(buf, stride, v, pieces, cm) -> None:
     y = geom.CTL_EXTRA_TOP
     mid_off = CTL_ROW_PITCH // 2 - 2               # the Controls tab keeps 38 px rows (look.ctl_extra)
     labels = cm.get("labels", [])
+    chip_x = geom.ctl_hold_at(v.get("hold_game"))[0]
     for key, *_ in rows:
         _paste(buf, stride, f"ctl_hb_{key}_{int(sel == 'hold:' + key)}", ROW_X, y, pieces)
         _paste(buf, stride, f"ctl_hw_{key}", ROW_X, y + mid_off - 12, pieces)
         label, state = controls.hold_state(v, key)
         name = "ctl_c_0_q" if state == "q" else (f"ctl_c_{labels.index(label)}_{state}" if label in labels else "")
         if name in pieces:
-            _paste(buf, stride, name, ROW_X + geom.CTL_HOLD_CHIP_X, y + mid_off - pieces[name][1] // 2, pieces)
+            _paste(buf, stride, name, ROW_X + chip_x, y + mid_off - pieces[name][1] // 2, pieces)
         y += geom.CTL_EXTRA_PITCH
     if v.get("speed") is not None:
         _paste(buf, stride, f"ctl_sp_{v.get('speed_kind', 'gptk')}_{int(v['speed'])}_{int(sel == 'speed')}", ROW_X, y, pieces)

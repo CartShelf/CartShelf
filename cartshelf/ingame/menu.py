@@ -153,6 +153,8 @@ CTL_HELP = {
     "hold": "Press A, then the button to hold: L1, R1, L2 or R2. Only when the game starts from CartShelf.",
     "press_hold": "Press L1, R1, L2 or R2. A button another row holds: the two swap.",
     "press_hold_none": "Press R1 or R2. Its button again: none.",
+    "hold_loses": "Press A, then the button to hold. In Pikmin that button stops doing its own job (L2 takes it over if it can).",
+    "press_hold_pikmin": "Press L1, R1, L2, R2 or SELECT. Its button again: none. Another row's button: the two swap.",
     "speed_live": "How fast the pointer moves. Left / Right changes it; the game takes it at once.",
     "speed": "How fast the pointer moves. Left / Right changes it.",
     "speed_port": "How fast the pointer moves. Left / Right changes it; the game takes it at its next start.",
@@ -521,8 +523,11 @@ class Menu(_Plain):
         c = self.csel
         if c.startswith("hold:"):
             from .controls import choices
+            pikmin = self.ctl.get("hold_game") == "pikmin"
             if not self.capture:
-                return "hold"
+                return "hold_loses" if pikmin else "hold"
+            if pikmin:
+                return "press_hold_pikmin"
             return "press_hold_none" if "NONE" in choices(c[5:]) else "press_hold"
         if c == "speed":
             return "speed_live" if self.ctl.get("speed_kind") == "galaxy" else "speed_port"
@@ -559,7 +564,7 @@ class Menu(_Plain):
                         else "main",
                         "holds": dict(self.ctl.get("holds") or {}), "hold_rows": list(self.ctl.get("hold_rows") or []),
                         "speed": self.ctl.get("speed"), "speed_default": self.ctl.get("speed_default"),
-                        "speed_kind": self.ctl.get("speed_kind", "gptk")},
+                        "speed_kind": self.ctl.get("speed_kind", "gptk"), "hold_game": self.ctl.get("hold_game")},
                 "rows": [{"key": r.key, "label": r.label, "kind": r.kind, "value": r.value, "right": r.right, "help": r.help,
                           **({"help_key": r.help_key} if r.help_key else {}),
                           "off": r.off, "words": (f"< {words_of(r)} >" if i == self.sel and r.kind == "choice" else words_of(r))}

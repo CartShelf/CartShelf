@@ -335,6 +335,8 @@ SCOPE_WORDS = {"game": "This game", "system": "Every game on this system"}   # "
 
 def ctl_help_words(key: str) -> str:
     from . import menu
+    if key in menu.CTL_HELP:                      # (first: "press_hold" & co. are their own sentences)
+        return menu.CTL_HELP[key]
     if key.startswith("press_"):
         return f"Press the button that {key[6:]} should act as. The same button again: back to normal."
     if key.startswith("none_"):
@@ -379,16 +381,16 @@ def ctl_hold_base(label: str, i: int, chosen: bool) -> pygame.Surface:
     return _ml()._row(Item(label, "action", right=" "), i, chosen, screen.PANEL_W - 48)
 
 
-def ctl_hold_words(verb: str, pointer: str) -> pygame.Surface:
+def ctl_hold_words(verb: str, pointer: str, game: str | None = None) -> pygame.Surface:
     """A hold row's words around its chip: "hold [chip] aim with Face buttons"."""
     from ..art import text
     from . import screen
     ml = _ml()
     w = screen.PANEL_W - 48
     s = pygame.Surface((w, 24), pygame.SRCALPHA)
+    chip_x, x = geom.ctl_hold_at(game)
     hold = text(13, "hold", ml.DIM)
-    s.blit(hold, (geom.CTL_HOLD_CHIP_X - 6 - hold.get_width(), 12 - hold.get_height() // 2))
-    x = geom.CTL_HOLD_CHIP_X + 46
+    s.blit(hold, (chip_x - 6 - hold.get_width(), 12 - hold.get_height() // 2))
     for words, col in ((verb, ml.DIM), (pointer, ml.GREY)):
         for word in words.split():            # (one word at a time: the small font's spaces are narrow)
             t = text(13, word, col)
@@ -413,13 +415,14 @@ def ctl_extra(c, v: dict) -> None:
     if rows:
         c.blit(ctl_extra_head(), (24, geom.CTL_EXTRA_HEAD_Y))
     y = geom.CTL_EXTRA_TOP
+    chip_x = geom.ctl_hold_at(v.get("hold_game"))[0]
     for i, (key, label, verb, pointer) in enumerate(rows):
         c.blit(ctl_hold_base(label, 1, sel == "hold:" + key), (24, y))
         mid = y + _ml().ROW_PITCH // 2 - 2
-        c.blit(ctl_hold_words(verb, pointer), (24, mid - 12))
+        c.blit(ctl_hold_words(verb, pointer, v.get("hold_game")), (24, mid - 12))
         label_now, state = controls.hold_state(v, key)
         p = ctl_chip(label_now, state)
-        c.blit(p, (24 + geom.CTL_HOLD_CHIP_X, mid - p.get_height() // 2))
+        c.blit(p, (24 + chip_x, mid - p.get_height() // 2))
         y += geom.CTL_EXTRA_PITCH
     if v.get("speed") is not None:
         c.blit(ctl_speed_row(int(v["speed"]), sel == "speed", v.get("speed_kind", "gptk")), (24, y))

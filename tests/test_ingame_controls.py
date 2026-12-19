@@ -144,12 +144,13 @@ class Pages(unittest.TestCase):
         for case in ({}, {"map": {"A": "B", "START": "LEFT"}}, {"own": True}, {"capture": True}, {"sel": "scope"},
                      {"sel": "reset", "scope": "system"}, {"galaxy": True, "sel": "hold:aim_dpad"},
                      {"galaxy": True, "sel": "speed", "speed": 9}, {"speed": 4, "sel": "speed"},
-                     {"galaxy": True, "sel": "hold:aim_face", "capture": True}):
+                     {"galaxy": True, "sel": "hold:aim_face", "capture": True},
+                     {"pikmin": True, "sel": "hold:dpad_dpad"}):
             with self.subTest(case=case):
                 more = {k: v for k, v in case.items() if k in ("map", "own", "scope")}
                 if "speed" in case:
                     more.update(speed=case["speed"], speed_default=6)
-                m = galaxy_menu(**more) if case.get("galaxy") else ctl_menu(**more)
+                m = galaxy_menu(**more) if case.get("galaxy") else pikmin_menu() if case.get("pikmin") else ctl_menu(**more)
                 m.capture = case.get("capture", False)
                 m.csel = case.get("sel", "A")
                 view = {**m.view(), "title": "Kirby & The Amazing Mirror"}
@@ -163,6 +164,20 @@ class Pages(unittest.TestCase):
 def galaxy_menu(**more):
     return ctl_menu(hold_game="galaxy", holds=dict(controls.HOLD_DEFAULTS["galaxy"]), port_file="",
                     hold_rows=[list(r) for r in controls.HOLD_ROWS["galaxy"]], **more)
+
+
+def _private_mode(data_dir, accepted=True):
+    """A saved store key (and the store's answer when accepted): private mode on (private_mode.enabled)."""
+    from cartshelf import port_store
+    assert port_store.save_key(data_dir, "someone/private-ports:" + "a" * 40)
+    if accepted:
+        (port_store.folder(data_dir) / "ok").write_text("1\n")
+        port_store._changed()
+
+
+def pikmin_menu(**more):
+    return ctl_menu(hold_game="pikmin", holds=dict(controls.HOLD_DEFAULTS["pikmin"]), port_file="",
+                    hold_rows=[list(r) for r in controls.HOLD_ROWS["pikmin"]], **more)
 
 
 class Extras(unittest.TestCase):
@@ -259,6 +274,61 @@ class Extras(unittest.TestCase):
         os.replace(d / controls.CHANGES, k.folder(d) / controls.CHANGES)
         self.assertTrue(controls.apply_changes(d))
         self.assertEqual(controls.for_game(d, "ports:g", "ports", "Ports", str(script))["speed"], 150)
+
+    def test_pikmin_rows_only_in_private_mode(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        (d / "pikmin2").mkdir()
+        (d / "pikmin2" / controls.SUPPORT_FILE).write_text(json.dumps({"version": 1, "holds": ["cstick_face", "dpad_dpad"]}))
+        got = controls.for_game(d, "ports:Pikmin2.sh", "ports", "Ports", str(d / "Pikmin2.sh"))
+        self.assertNotIn("hold_game", got)                    # no store key: a port like any other
+        _private_mode(d, accepted=False)
+        self.assertNotIn("hold_game", controls.for_game(d, "ports:Pikmin2.sh", "ports", "Ports", str(d / "Pikmin2.sh")))
+        _private_mode(d)
+        got = controls.for_game(d, "ports:Pikmin2.sh", "ports", "Ports", str(d / "Pikmin2.sh"))
+        self.assertEqual(got["hold_game"], "pikmin")
+
+    def test_galaxy_rows_need_no_private_mode(self):
+        from cartshelf import private_mode
+        self.assertTrue(private_mode.hold_rows_allowed("galaxy", None))
+        self.assertFalse(private_mode.hold_rows_allowed("pikmin", None))
+
+    def test_pikmin_rows_only_with_the_marker_and_no_slider(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        _private_mode(d)
+        for script, folder in (("Pikmin.sh", "pikmin1"), ("Pikmin2.sh", "pikmin2")):
+            with self.subTest(script=script):
+                (d / folder).mkdir()
+                self.assertIsNone(controls.hold_game("ports", str(d / script)))          # 17i / v9k: no marker, no rows
+                (d / folder / controls.SUPPORT_FILE).write_text(json.dumps(
+                    {"version": 1, "file": "cartshelf-controls.json", "holds": ["cstick_face", "dpad_dpad"]}))
+                got = controls.for_game(d, "ports:" + script, "ports", "Ports", str(d / script))
+                self.assertEqual(got["hold_game"], "pikmin")
+                self.assertEqual(got["holds"], {"cstick_face": "L2", "dpad_dpad": "SELECT"})
+                self.assertNotIn("speed", got)
+                self.assertEqual(got["port_file"], str(d / folder / controls.PORT_FILE))
+                self.assertTrue(controls.write_port_file({**got, "map": {"SELECT": "START"},
+                                                          "holds": {"cstick_face": "SELECT", "dpad_dpad": "NONE"}}))
+                self.assertEqual(json.loads((d / folder / controls.PORT_FILE).read_text()),
+                                 {"version": 1, "map": {"cstick_face": "start", "dpad_dpad": "none"}})
+        self.assertIsNone(controls.hold_port("ports", "/r/Pikmin Tools.sh"))
+
+    def test_pikmin_hold_takes_select_and_says_the_button_loses_its_job(self):
+        m = ctl_menu(hold_game="pikmin", holds={"cstick_face": "L2", "dpad_dpad": "SELECT"}, port_file="",
+                     hold_rows=[list(r) for r in controls.HOLD_ROWS["pikmin"]])
+        m.csel = "START"
+        m.key(pad.DOWN)
+        self.assertEqual(m.csel, "hold:cstick_face")
+        self.assertEqual(m.view()["ctl"]["help"], "hold_loses")
+        m.key(pad.A)
+        self.assertEqual(m.view()["ctl"]["help"], "press_hold_pikmin")
+        holds = m.key(pad.SELECT)[1]["holds"]
+        self.assertEqual(holds, {"cstick_face": "SELECT", "dpad_dpad": "L2"})       # taken: the two swap
+        m.key(pad.A)
+        self.assertEqual(m.key(pad.SELECT)[1]["holds"]["cstick_face"], "NONE")     # its button again: none
+        from cartshelf.ingame import look
+        self.assertTrue(look.ctl_help_words("press_hold_pikmin").startswith("Press L1, R1, L2, R2 or SELECT"))
 
     def test_gptk_pointer_speed_found_changed_and_put_back(self):
         d = Path(tempfile.mkdtemp())

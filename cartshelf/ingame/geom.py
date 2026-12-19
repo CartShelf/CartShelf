@@ -61,4 +61,12 @@ CTL_RESET_Y = 392
 CTL_EXTRA_HEAD_Y = 104             # the page under the drawing (G3 / G4): "Hold buttons", then its rows
 CTL_EXTRA_TOP, CTL_EXTRA_PITCH = 128, 42
 CTL_HOLD_CHIP_X = 236              # a hold row's chip: its left, in the row (the words "hold" before it, "aim with ..." after)
+CTL_HOLD_AT = {"pikmin": (186, 68)}  # per game: (chip x, words start this far after it); Pikmin's chips go up to SELECT (62 px)
+CTL_HOLD_WORDS_GAP = 46            # the words' start after the chip (R1/R2/L1/L2 chips are 36 px)
+
+
+def ctl_hold_at(game) -> tuple[int, int]:
+    """(chip x, words x) of a hold row, in the row."""
+    x, gap = CTL_HOLD_AT.get(game, (CTL_HOLD_CHIP_X, CTL_HOLD_WORDS_GAP))
+    return x, x + gap
 CTL_RING = (255, 166, 38)          # a changed button's ring (owner: orange, "just a ring around the button")
