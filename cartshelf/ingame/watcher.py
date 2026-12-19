@@ -407,9 +407,17 @@ def _write_json(path, data) -> None:
         log.warning("%s not written: %s", path.name, exc)
 
 
+def _wireless(net: str, name: str) -> bool:
+    """A Wi-Fi interface whatever its name (SP 1 2026-12-19: "rename_wlan0" read as no Wi-Fi): the kernel's wireless/ or
+    phy80211 entry, else a name with "wlan" in it or starting "wlp"."""
+    if os.path.exists(os.path.join(net, name, "wireless")) or os.path.exists(os.path.join(net, name, "phy80211")):
+        return True
+    return "wlan" in name or name.startswith("wlp")
+
+
 def wifi_up(net: str = "/sys/class/net") -> bool:
     try:
-        names = [n for n in os.listdir(net) if n.startswith(("wlan", "wlp"))]
+        names = [n for n in os.listdir(net) if _wireless(net, n)]
     except OSError:
         return False
     for n in names:
