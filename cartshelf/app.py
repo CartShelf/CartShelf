@@ -1199,14 +1199,16 @@ class App:
         if self._foreign_watch is not None:
             self._foreign_watch.hold()
 
+    REST_SOUND_WAIT_S = 0.5    # the rest's sound close is waited for this long at most (normally ~0.23 s on the SP)
+
     def _rest_sound(self, resting: bool) -> None:
         """Resting (rest.py, handheld): the sound device is let go, opened again by the press that ends the rest. An open SDL audio
         device keeps its threads busy with silence (SP 1 2026-12-10, r4 at rest: pipewire data-loop 103 ticks, SDLHotplugALSA 41,
         SDLAudioP2 18 in 20 s, ~8 % of a core beside the main loop's)."""
         if resting:
-            if not self._sound_rested and rest.applies(self) and (self.sounds.ok or _mixer_open()):
+            if not self._sound_rested and rest.applies(self) and not self.sounds.closing() and (self.sounds.ok or _mixer_open()):
                 # (2026-12-17: also a mixer the sounds never used: SP 1's still menu still showed pipewire's data-loop.0 at ~5 %)
-                self.sounds.suspend()
+                self.sounds.suspend(self.REST_SOUND_WAIT_S)   # (never for good: a stuck audio thread froze rc3, SP 4)
                 self._sound_rested = True
         elif self._sound_rested:
             self._sound_rested = False
@@ -3954,7 +3956,12 @@ class App:
             report_zip.wait(3.0)                   # a scan's report and zip finish: no half-made RetroShelf-report.zip.part left behind  # RENAME-STEP2
         self.renderer.art.stop(3.0)     # the label threads and the preparation end: no half-written label file stays
         shell_store.BACKGROUND[0] = False       # (the kept shells written by now: art.stop waited for them)
-        pygame.quit()
+        if self.sounds.closing():
+            self.sounds.suspend()               # (waits CLOSE_WAIT_S for the mixer's close thread)
+        if self.sounds.closing():
+            log.warning("quitting without pygame.quit(): the sound device is stuck closing")   # (pygame.quit would wait for it for good)
+        else:
+            pygame.quit()
         return self.exit_code           # handoff.EXIT: the start loop runs the game and starts CartShelf again
 
     PC_IDLE_FPS = 5        # PC only (speed fix 2): frames a second once nothing at all has happened for 2 s

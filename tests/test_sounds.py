@@ -111,5 +111,52 @@ class KeptSounds(unittest.TestCase):
             sounds.save(self.fmt, {"move": b"xx"})
 
 
+class StuckClose(unittest.TestCase):
+    """SP 4 2026-12-19 (0.9.15 rc3): a game started outside CartShelf as it went to rest left SDL's audio thread stuck writing to
+    ALSA; pygame.mixer.quit() on the main thread waited for it for good. The close now runs on a thread, waited for a while."""
+
+    def _sounds(self):
+        s = sounds.Sounds("off")
+        s.mode, s.ok = "all", True
+        return s
+
+    def test_a_stuck_close_never_holds_the_caller(self):
+        import threading
+        import time
+        release = threading.Event()
+        self.addCleanup(release.set)
+        s = self._sounds()
+        with mock.patch.object(sounds.pygame.mixer, "get_init", return_value=(44100, -16, 2)), \
+                mock.patch.object(sounds.pygame.mixer, "quit", side_effect=lambda: release.wait(5)) as quit_:
+            t0 = time.monotonic()
+            s.suspend(0.2)
+            self.assertLess(time.monotonic() - t0, 1.0)
+            self.assertTrue(s.closing())
+            self.assertFalse(s.ok)
+            s.suspend(0.1)                       # a second suspend waits on the same close, no second quit
+            self.assertEqual(quit_.call_count, 1)
+            with mock.patch.object(sounds.pygame.mixer, "init") as init:
+                s.resume()                       # nothing opened while it still closes
+                s.play("move")
+                init.assert_not_called()
+            self.assertFalse(s.ok)
+            release.set()
+            s._closer.join(2)
+        self.assertFalse(s.closing())
+        with mock.patch.object(sounds.pygame.mixer, "get_init", return_value=False), \
+                mock.patch.object(sounds.pygame.mixer, "init") as init:
+            s._open = mock.Mock(wraps=s._open)
+            s.play("move")                       # the skipped open is tried again at the next sound
+            s._open.assert_called_once()
+
+    def test_a_normal_close_is_done_when_suspend_returns(self):
+        s = self._sounds()
+        with mock.patch.object(sounds.pygame.mixer, "get_init", return_value=(44100, -16, 2)), \
+                mock.patch.object(sounds.pygame.mixer, "quit") as quit_:
+            s.suspend()
+            quit_.assert_called_once()
+        self.assertFalse(s.closing())
+
+
 if __name__ == "__main__":
     unittest.main()

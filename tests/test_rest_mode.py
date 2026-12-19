@@ -574,7 +574,7 @@ class R5(RestMode):
         app = self.app
         calls = []
         app.sounds.ok = True
-        app.sounds.suspend = lambda: (calls.append("suspend"), setattr(app.sounds, "ok", False))
+        app.sounds.suspend = lambda *a: (calls.append("suspend"), setattr(app.sounds, "ok", False))
         app.sounds.resume = lambda: (calls.append("resume"), setattr(app.sounds, "ok", True))
         with mock.patch.object(rest, "applies", return_value=True):
             app._rest_sound(True)
@@ -591,7 +591,7 @@ class R5(RestMode):
         app = self.app
         app.sounds.ok = True
         calls = []
-        app.sounds.suspend = lambda: calls.append("suspend")
+        app.sounds.suspend = lambda *a: calls.append("suspend")
         with mock.patch.object(rest, "applies", return_value=False):
             app._rest_sound(True)
         self.assertEqual(calls, [])
