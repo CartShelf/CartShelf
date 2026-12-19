@@ -1406,7 +1406,8 @@ class Watcher:
                         rule.feed(mono, code, value)
                         if code == taps.MENU:
                             menu_held = value != 0
-                            if value == 1 and m.ctl_cancel():     # a button pick waiting: MENU cancels it (owner 12-19)
+                            if value == 1 and m.ctl_cancel():     # a button pick waiting: MENU cancels it (owner 12-19),
+                                rule.other = True                 # and this press is no tap: the menu stays open
                                 redraw()
                             continue
                         if value == 0:

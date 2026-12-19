@@ -397,6 +397,13 @@ class Wiring(unittest.TestCase):
         self.assertFalse(m.capture)
         self.assertEqual(m.ctl["map"], {})
         self.assertFalse(m.ctl_cancel())                     # nothing waiting: MENU does nothing here
+        from cartshelf.ingame import taps, watcher
+        r = taps.TapRule()                                   # the watcher marks the cancelling press: no tap, the menu stays open
+        r.feed(0.0, taps.MENU, 1)
+        r.other = True
+        r.feed(0.1, taps.MENU, 0)
+        self.assertFalse(r.due(1.0))
+        self.assertIn("rule.other = True", Path(watcher.__file__).read_text(encoding="utf-8"))
         m.key(pad.A)
         self.assertEqual(m.key(pad.B)[1]["map"], {"A": "B"})  # B is still a normal pick
 
