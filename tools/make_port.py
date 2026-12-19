@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -38,6 +39,27 @@ APP_ITEMS = ["main.py", "cartshelf", "assets", "device", "LICENSE", "CREDITS.md"
 SKIP_DIRS = {"__pycache__", "backup-own-carts-2026-11-19"}
 # PC build only (Steam / Epic / Minecraft scanners): never on the handheld (PC/Lite split, 2026-11-22)
 SKIP_PATHS = ("cartshelf/pc/", "cartshelf/android/", "cartshelf/app_icon.py", "assets/demo_labels/")   # PC-only and Android-only packages, the PC's demo games' labels
+
+# Never in a zip (owner 2026-12-19: no saved key may ever ship): a saved key and its
+# Never in a zip (owner 2026-12-19: "no saved key may ever ship): a saved key and its
+# folder (<data>/port_store/, store-key.txt), accounts, and anything shaped like a GitHub token. The zip is built from the repo's
+# working folder, so a stray copy there would otherwise go in; key_problems() checks the finished zip and main() refuses it.
+SECRET_DIRS = {"port_store", "dev_data", "dev_roms"}
+SECRET_NAMES = {"store-key.txt", "accounts.json", "screenscraper-dev.json", ".sgdb_key", ".env"}
+TOKEN_RE = re.compile(rb"\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}")
+
+
+def key_problems(zip_path) -> list:
+    """What in the zip could hold a key (file names only; a value is never printed). [] = clean."""
+    bad = []
+    with zipfile.ZipFile(zip_path) as z:
+        for info in z.infolist():
+            parts = info.filename.lower().split("/")
+            if parts[-1] in SECRET_NAMES or set(parts[:-1]) & SECRET_DIRS:
+                bad.append(f"key / account file: {info.filename}")
+            elif TOKEN_RE.search(z.read(info)):
+                bad.append(f"a GitHub token's shape in {info.filename} (not shown)")
+    return bad
 
 
 TEST_BUILD = "cartshelf/app/cartshelf/test_build.txt"     # cartshelf/self_update.py, TEST_BUILD: only in a test build's zip
@@ -205,6 +227,13 @@ def main(argv=None) -> int:
                 count += 1
         if not args.release:
             z.writestr(TEST_BUILD, args.test + "\n")
+    bad = key_problems(out)
+    if bad:
+        out.unlink()
+        for line in bad:
+            print("  PROBLEM:", line)
+        print(f"NO ZIP: {out.name} would carry a key or account file (removed)")
+        return 1
     print(f"wrote {out}: CartShelf {__version__}{'' if args.release else ' ' + args.test + ' (a test build)'}, {count} app files, {out.stat().st_size / 1e6:.1f} MB")
     if args.release:
         print(f"release: {release(out)}")

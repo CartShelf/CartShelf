@@ -77,3 +77,33 @@ class ReleaseCopyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeyGuardTests(unittest.TestCase):
+    """No saved key, its folder, accounts or a token-shaped value in the handheld zip (owner 2026-12-19)."""
+
+    def _zip(self, files: dict) -> Path:
+        import tempfile
+        import zipfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        p = Path(d) / "cartshelf.zip"
+        with zipfile.ZipFile(p, "w") as z:
+            for name, data in files.items():
+                z.writestr(name, data)
+        return p
+
+    def test_clean_zip(self):
+        self.assertEqual(make_port.key_problems(self._zip({"cartshelf/app/cartshelf/port_store.py": b"KEY_DROP = 'store-key.txt'"})), [])
+
+    def test_key_files_and_folders_refused(self):
+        for name in ("cartshelf/app/store-key.txt", "cartshelf/app/dev_data/port_store/key", "cartshelf/app/x/port_store/ok",
+                     "cartshelf/app/accounts.json"):
+            with self.subTest(name=name):
+                self.assertEqual(len(make_port.key_problems(self._zip({name: b"x"}))), 1)
+
+    def test_token_shape_refused_and_not_shown(self):
+        token = b"github_pat_" + b"A1" * 20
+        got = make_port.key_problems(self._zip({"cartshelf/app/cartshelf/x.py": b"k = '" + token + b"'"}))
+        self.assertEqual(len(got), 1)
+        self.assertNotIn(token.decode(), got[0])

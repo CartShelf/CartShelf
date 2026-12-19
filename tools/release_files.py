@@ -75,6 +75,9 @@ def check(zip_path: Path, setup: Path, handheld: Path | None = None) -> None:
             raise Refused(f"{handheld.name} holds CartShelf {handheld_version(handheld)}, not {version()}: run tools/make_port.py --release again")
         if is_test_build(handheld):
             raise Refused(f"{handheld.name} is a test build: run tools/make_port.py --release")
+        import make_port
+        if make_port.key_problems(handheld):
+            raise Refused(f"{handheld.name} carries a key or account file: python tools/make_port.py --release says which")
     if not zip_path.is_file():
         raise Refused(f"no zip: {zip_path} (python tools/make_pc.py)")
     if not setup.is_file():
