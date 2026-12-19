@@ -93,6 +93,10 @@ class KeyMigrateTests(unittest.TestCase):
                 break
             time.sleep(0.02)
         app._finish_quiet_scan()
+        for _ in range(20):            # the swap's other pieces, one per update
+            if not app._quiet_steps:
+                break
+            app._finish_quiet_scan()
         self.assertEqual(app.state.favorites, [NEW, "nes:A.nes"])
 
     def test_a_game_on_the_new_key_keeps_its_own_look(self):

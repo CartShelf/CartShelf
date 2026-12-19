@@ -1,0 +1,250 @@
+"""Start-up frames split into small pieces (SP 4 sampled stacks, 2026-12-19). The same pictures and the same result, only spread:
+- a pad reopen closes the old event devices on a thread (an evdev close was 50-110 ms of the first moving frame);
+- one console's bottom bar is warmed in pieces, one per still frame (bars.warm_steps; it was 145-270 ms in one frame);
+- the shelves without a system (Recently Played, New Games, All Games...) have their drawings made before the Systems page shows
+  them (190-230 ms in the first Systems-page frame);
+- the background rescan's result is swapped in a piece per update (160-190 ms in one update)."""
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import pygame  # noqa: E402
+
+from cartshelf import bars  # noqa: E402
+from cartshelf import real_buttons as rb  # noqa: E402
+from test_stuck_buttons import FakeEvdev, FakeJoy  # noqa: E402
+
+
+def pixels(s):
+    return pygame.image.tobytes(s, "RGBA")
+
+
+class PadReopen(unittest.TestCase):
+    def setUp(self):
+        with tempfile.NamedTemporaryFile("w", delete=False, suffix=".txt") as f:
+            f.write('N: Name="Anbernic RG34XX-SP Controller"\nH: Handlers=event1 js0\n\n')
+        self.devices = f.name
+        self.addCleanup(os.unlink, self.devices)
+
+    def test_a_reopen_hands_the_old_devices_to_a_closer_and_opens_new_ones(self):
+        later = []
+        r = rb.RealPads(devices=self.devices, opener=lambda p, f: -1, ioctl=FakeEvdev(), close_later=later.append)
+        joy = FakeJoy()
+        r.open([joy])
+        first = r.pads[0][1]
+        self.assertEqual(later, [])                       # nothing open before: nothing to close
+        with mock.patch.object(rb.Device, "close", side_effect=AssertionError("closed on the main thread")):
+            r.open([joy])
+        self.assertEqual(later, [first])                  # the old ones, for the thread
+        self.assertIsNot(r.pads[0][1], first)
+        self.assertEqual(r.pads[0][2], "bah")             # the new ones read as before
+        self.assertEqual(r.down(), set())
+
+    def test_the_thread_closes_them(self):
+        closed, done = [], threading.Event()
+
+        class Dev:
+            def __init__(self, n):
+                self.n = n
+
+            def close(self):
+                closed.append(self.n)
+                if len(closed) == 2:
+                    done.set()
+        rb.close_on_thread([Dev(1), Dev(2)])
+        self.assertTrue(done.wait(5))
+        self.assertEqual(closed, [1, 2])
+
+    def test_close_itself_still_closes_at_once(self):
+        r = rb.RealPads(devices=self.devices, opener=lambda p, f: -1, ioctl=FakeEvdev(),
+                        close_later=lambda d: self.fail("close() must not wait"))
+        r.open([FakeJoy()])
+        r.close()
+        self.assertEqual(r.pads, [])
+
+
+def theme(**systems):
+    return SimpleNamespace(bar_style="system", console_systems=systems)
+
+
+class BarPieces(unittest.TestCase):
+    def setUp(self):
+        pygame.init()
+        self.clear()
+
+    def tearDown(self):
+        self.clear()
+
+    def clear(self):
+        bars._console_bars.clear()
+        bars._bases.clear()
+        bars._inks.clear()
+
+    def check(self, th, sid):
+        whole = bars.bar_layers(th, sid)
+        want = {k: pixels(whole[k]) for k in ("back", "front", "plugged")}
+        text = (whole["text"], whole.get("battery"))
+        self.clear()
+        steps = bars.warm_steps(None, th, 720, sid)
+        self.assertGreater(len(steps), 2)
+        steps[0]()
+        self.assertEqual(bars._bases, {})                 # piece 1: only which bar and its opening
+        steps[1]()
+        self.assertEqual(len(bars._bases), 1)             # piece 2: the plastic
+        self.assertEqual(bars._console_bars, {})
+        for step in steps[2:]:
+            step()
+        got = bars.bar_layers(th, sid)
+        self.assertEqual({k: pixels(got[k]) for k in want}, want)
+        self.assertEqual((got["text"], got.get("battery")), text)
+        return steps
+
+    def test_the_pieces_make_the_same_bar(self):
+        for sid in ("gba", "n64", "psx", "snes"):
+            with self.subTest(sid=sid):
+                self.clear()
+                self.check(theme(), sid)
+
+    def test_a_chosen_colour_its_ink_on_its_own_piece(self):
+        th = theme(gba={"colour": "#b92a30", "finish": "solid"})
+        self.clear()
+        steps = bars.warm_steps(None, th, 720, "gba")
+        steps[0]()
+        steps[1]()
+        self.assertEqual(bars._inks, {})
+        steps[2]()
+        self.assertEqual(len(bars._inks), 1)
+        self.clear()
+        self.check(th, "gba")
+
+    def test_a_drawn_bar_style_has_nothing_to_build_but_the_last_piece(self):
+        th = SimpleNamespace(bar_style="charcoal", console_systems={})
+        steps = bars.warm_steps(None, th, 720, "gba")
+        for step in steps[:-1]:
+            step()
+        self.assertEqual(bars._bases, {})
+        with mock.patch.object(bars, "warm_up") as warm:
+            steps[-1]()
+        warm.assert_called_once_with(None, th, 720, ["gba"])
+
+
+class AppPieces(unittest.TestCase):
+    """The app's side: special shelves' drawings and the quiet rescan's swap."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.roms = Path(self.tmp.name) / "roms"
+        self.data = Path(self.tmp.name) / "data"
+        (self.roms / "gb").mkdir(parents=True)
+        for n in ("Bravo", "Delta"):
+            (self.roms / "gb" / f"{n}.gb").write_bytes(b"x")
+        (self.roms / "nes").mkdir()
+        (self.roms / "nes" / "Echo.nes").write_bytes(b"x")
+
+    def tearDown(self):
+        pygame.quit()
+
+    def app(self, quick=True, **more):
+        from cartshelf.app import App
+        from cartshelf.config import load_config
+        cfg = load_config(str(self.roms), str(self.data), dry_run=True, windowed=True)
+        cfg.animations = False
+        cfg.quick_start = quick
+        cfg.all_games_shelf = True
+        for k, v in more.items():
+            setattr(cfg, k, v)
+        return App(cfg, headless=True)
+
+    def done(self, app):
+        end = time.monotonic() + 5
+        while app._quiet is not None and not app._quiet["done"] and time.monotonic() < end:
+            time.sleep(0.01)
+
+    def test_the_systems_page_warm_up_makes_every_shelfs_picture(self):
+        app = self.app(quick=False)
+        app.mode = "home"
+        app.renderer.consoles.base.clear()
+        app.renderer.warm_up(app)
+        ids = {s.id for s in app.shelves}
+        self.assertIn("all", ids)
+        self.assertLessEqual(ids, set(app.renderer.consoles.base))      # "all" too (no system)
+
+    def test_on_a_shelf_one_picture_a_piece(self):
+        app = self.app(quick=False)
+        app.enter_shelf([s.id for s in app.shelves].index("gb"))
+        app.renderer.consoles.base.clear()
+        later = []
+        app.renderer.warm_up(app, later=later)
+        self.assertNotIn("all", app.renderer.consoles.base)
+        n = len(later)
+        for job in later:
+            job()
+        self.assertGreaterEqual(n, len(app.shelves))
+        self.assertLessEqual({s.id for s in app.shelves}, set(app.renderer.consoles.base))
+
+    def test_the_rescan_result_comes_in_pieces_with_the_same_end(self):
+        self.app()
+        pygame.quit()
+        (self.roms / "gb" / "Alpha.gb").write_bytes(b"x")
+        app = self.app()
+        self.assertEqual(len(app.library["gb"]), 2)
+        self.done(app)
+        app.renderer.consoles.base.clear()
+        with mock.patch.object(app, "build_shelves", wraps=app.build_shelves) as build:
+            app._finish_quiet_scan()
+            self.assertEqual(len(app.library["gb"]), 3)        # the library at once
+            build.assert_not_called()                          # the shelves later
+            n = 0
+            while app._quiet_steps and n < 20:
+                app._finish_quiet_scan()
+                n += 1
+            build.assert_called_once()
+        self.assertGreaterEqual(n, 3)
+        self.assertIn("all", app.renderer.consoles.base)        # its drawing made on a piece of its own, before the shelves
+        gb = next(s for s in app.shelves if s.id == "gb")
+        self.assertEqual([g.title for g in gb.games], ["Alpha", "Bravo", "Delta"])
+
+    def test_a_menu_pauses_the_pieces(self):
+        self.app()
+        pygame.quit()
+        (self.roms / "gb" / "Alpha.gb").write_bytes(b"x")
+        app = self.app()
+        self.done(app)
+        app._finish_quiet_scan()
+        left = len(app._quiet_steps)
+        self.assertGreater(left, 0)
+        app.open_menu()
+        app._finish_quiet_scan()
+        self.assertEqual(len(app._quiet_steps), left)
+        app.menu = None
+        app._finish_quiet_scan()
+        self.assertEqual(len(app._quiet_steps), left - 1)
+
+    def test_a_library_replaced_meanwhile_drops_the_rest(self):
+        self.app()
+        pygame.quit()
+        (self.roms / "gb" / "Alpha.gb").write_bytes(b"x")
+        app = self.app()
+        self.done(app)
+        app._finish_quiet_scan()
+        app.library = dict(app.library)                        # a full rescan's own library
+        with mock.patch.object(app, "build_shelves") as build:
+            app._finish_quiet_scan()
+        build.assert_not_called()
+        self.assertEqual(app._quiet_steps, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

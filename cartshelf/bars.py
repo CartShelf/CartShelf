@@ -520,6 +520,42 @@ def spec_of(sid):
     return spec if got is None else dict(spec, body=got[0], finish=got[1], own=got)
 
 
+def _sized_spec(spec, width):
+    """The console's numbers with its opening `width` (real px) wide; `spec` itself when no width is given."""
+    if width and spec["entry"][0] == "rect":   # (the entry's numbers are handheld units: width back from real px)
+        spec = dict(spec, entry=("rect", width if scale.S == 1 else width / scale.S, spec["entry"][2]))
+    elif width and spec["entry"][0] == "bowl":  # a smaller well (bowl_width): width and depth together, round as before
+        k = (width if scale.S == 1 else width / scale.S) / spec["entry"][1]
+        w_, d_ = spec["entry"][1] * k, spec["entry"][2] * k
+        if scale.S == 1:                        # px() hands handheld units through as they are: whole pixels there
+            w_, d_ = int(round(w_)), int(round(d_))
+        spec = dict(spec, entry=("bowl", w_, d_))
+    return spec
+
+
+def _base_key(sid, own, W):
+    bkey = sid if W == 720 and scale.S == 1 else (sid, W, scale.S)
+    return (bkey, own) if own else bkey
+
+
+def _make_base(sid, spec, bkey, W):
+    """The plastic with its moulded details (grain + details: the slow part, once per system), kept in _bases."""
+    if bkey not in _bases:
+        rect = _entry_rect(spec, W)
+        b = _body_layer(spec, W)
+        _ops(b, spec["body"], rect, [op for op in DESIGNS.get(sid, ()) if op[0] != "collar"],
+             W if scale.S == 1 else W / scale.S)
+        _bases[bkey] = b
+    return _bases[bkey]
+
+
+def _ink_of(bkey):
+    if bkey not in _inks:
+        from . import console_colours
+        _inks[bkey] = console_colours.ink(_bases[bkey])
+    return _inks[bkey]
+
+
 def _console_layers(sid: str, width: int | None = None, W: int = 720):
     """`width`: the opening's width; `W`: the whole bar's (the canvas width); both real pixels."""
     spec = _bay_spec(sid) if sid in BAY_STYLES else spec_of(sid)
@@ -531,25 +567,13 @@ def _console_layers(sid: str, width: int | None = None, W: int = 720):
         return _console_bars[key]
     if spec is None:
         return None
-    if width and spec["entry"][0] == "rect":   # (the entry's numbers are handheld units: width back from real px)
-        spec = dict(spec, entry=("rect", width if scale.S == 1 else width / scale.S, spec["entry"][2]))
-    elif width and spec["entry"][0] == "bowl":  # a smaller well (bowl_width): width and depth together, round as before
-        k = (width if scale.S == 1 else width / scale.S) / spec["entry"][1]
-        w_, d_ = spec["entry"][1] * k, spec["entry"][2] * k
-        if scale.S == 1:                        # px() hands handheld units through as they are: whole pixels there
-            w_, d_ = int(round(w_)), int(round(d_))
-        spec = dict(spec, entry=("bowl", w_, d_))
+    spec = _sized_spec(spec, width)
     body = spec["body"]
     rect = _entry_rect(spec, W)
     mask = _entry_mask(spec)
-    bkey = sid if W == 720 and scale.S == 1 else (sid, W, scale.S)
-    if own:
-        bkey = (bkey, own)
+    bkey = _base_key(sid, own, W)
     W_units = W if scale.S == 1 else W / scale.S                    # the bar's width in handheld units
-    if bkey not in _bases:   # grain + moulded details: the slow part, once per system
-        b = _body_layer(spec, W)
-        _ops(b, body, rect, [op for op in DESIGNS.get(sid, ()) if op[0] != "collar"], W_units)
-        _bases[bkey] = b
+    _make_base(sid, spec, bkey, W)
     base = _bases[bkey].copy()
     _ops(base, body, rect, [op for op in DESIGNS.get(sid, ()) if op[0] == "collar"], W_units)  # fits the opening
 
@@ -588,10 +612,7 @@ def _console_layers(sid: str, width: int | None = None, W: int = 720):
     layers = {"back": back, "front": front, "plugged": plugged, "notch": rect.w,
               "text": spec.get("text", LIGHT_TEXT if sum(body) < 380 else DARK_TEXT)}
     if own:
-        from . import console_colours
-        if bkey not in _inks:
-            _inks[bkey] = console_colours.ink(_bases[bkey])
-        layers["text"], layers["battery"] = _inks[bkey]
+        layers["text"], layers["battery"] = _ink_of(bkey)
     if "text_mid" in spec:
         layers["text_mid"] = P(spec["text_mid"])
     if pygame.display.get_surface():
@@ -620,24 +641,30 @@ def bar_layers(theme, system_id=None, cart_w=None, slot_w=None, W: int = 720):
     single drawn bar (charcoal, navy...). `cart_w`: the width of the cart picture about to
     go in, so the opening fits it (see fitted_width). `slot_w`: the opening's width right now,
     while it slides from one cart's size to the next (Renderer.slot_width)."""
+    got = _which_layers(theme, system_id, cart_w, slot_w)
+    return None if got is None else _console_layers(got[0], got[1], W)
+
+
+def _which_layers(theme, system_id=None, cart_w=None, slot_w=None):
+    """(the bar's system or bay style, the opening's width or None) that bar_layers draws; None = the single drawn bar."""
     CHOSEN[0] = theme
     style = OLD_STYLES.get(theme.bar_style, theme.bar_style)
     if slot_w and style in ("system",) + tuple(BAY_STYLES):
         sid = style if style in BAY_STYLES else (system_id if system_id in CONSOLE_BARS else "bay_dark")
         spec = _bay_spec(sid) if sid in BAY_STYLES else CONSOLE_BARS[sid]
         if spec["entry"][0] == "rect":
-            return _console_layers(sid, int(round(slot_w / 2) * 2), W)
+            return sid, int(round(slot_w / 2) * 2)
     if style in BAY_STYLES:
-        return _console_layers(style, slot_for(cart_w) if cart_w else None, W)
+        return style, slot_for(cart_w) if cart_w else None
     if style == "system":
         sid = system_id if system_id in CONSOLE_BARS else "bay_dark"
         if sid in CONSOLE_BARS and CONSOLE_BARS[sid]["entry"][0] == "rect":
-            return _console_layers(sid, fitted_width(sid, cart_w), W)
+            return sid, fitted_width(sid, cart_w)
         if sid in BAY_STYLES and cart_w:
-            return _console_layers(sid, slot_for(cart_w), W)
+            return sid, slot_for(cart_w)
         if sid in CONSOLE_BARS and CONSOLE_BARS[sid]["entry"][0] == "bowl" and ZOOM[0] < 1.0:
-            return _console_layers(sid, bowl_width(sid), W)
-        return _console_layers(sid, None, W)
+            return sid, bowl_width(sid)
+        return sid, None
     return None
 
 
@@ -668,6 +695,34 @@ def drawn_bar(renderer, theme, w: int):
         surf = bar_surface(w, colour)
         renderer._bar_cache = {"key": key, "surf": surf.convert_alpha() if pygame.display.get_surface() else surf}
     return renderer._bar_cache["surf"]
+
+
+def warm_steps(renderer, theme, w: int, sid) -> list:
+    """warm_up(renderer, theme, w, [sid]) as small pieces, one per still frame (App._warm_tick): the opening's size, the
+    plastic (grain + details), its text colour (a chosen colour's ink), then the rest of the bar. SP 4, 2026-12-19: one
+    console's whole bar was 145-270 ms in one frame. The same pictures as warm_up: each piece only fills a cache sooner."""
+    state = {}
+
+    def size():
+        state["which"] = _which_layers(theme, sid)
+
+    def base():
+        which = state.get("which")
+        if which is None:
+            return
+        CHOSEN[0] = theme
+        spec = _bay_spec(which[0]) if which[0] in BAY_STYLES else spec_of(which[0])
+        if spec is None:
+            return
+        own = spec.get("own")
+        state["bkey"] = (_base_key(which[0], own, w), own)
+        _make_base(which[0], _sized_spec(spec, which[1]), state["bkey"][0], w)
+
+    def ink():
+        if state.get("bkey") and state["bkey"][1]:
+            _ink_of(state["bkey"][0])
+
+    return [size, base, ink, lambda: warm_up(renderer, theme, w, [sid])]
 
 
 def warm_up(renderer, theme, w: int, system_ids) -> None:

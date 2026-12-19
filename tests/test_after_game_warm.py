@@ -102,7 +102,10 @@ class AfterGame(unittest.TestCase):
         self.assertEqual(every, full_all)                                 # the same pieces, only later: the same pictures
         self.assertLess(first, every)
         self.assertEqual(every - first, {("background", None), ("menu",), ("stickers",), ("loading",), ("bar", "snes"),
-                                         ("aspect", "gba"), ("aspect", "snes")})   # what waits for still frames
+                                         ("aspect", "gba"), ("aspect", "snes"),
+                                         # (shelves without a system too: their drawings were made in the first Systems-page frame,
+                                         # 190-230 ms on SP 4, 2026-12-19)
+                                         ("aspect", "recents"), ("aspect", "all"), ("aspect", "add")})   # what waits for still frames
 
     def test_only_this_consoles_bar_is_made_first(self):
         made, on = [], [False]

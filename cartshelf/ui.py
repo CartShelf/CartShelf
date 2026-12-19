@@ -531,14 +531,14 @@ class Renderer:
         self.plank()
         self.warm_board(app.shelf if shelf_mode else None)
 
-        def aspects():
-            for s in app.shelves:      # console photos: read once for their shapes
-                if s.system:
-                    self.consoles.aspect(s.id)
+        # console photos: read once for their shapes (the Systems page sizes every console by them). Every shelf, also those
+        # without a system (Favorites, Recently Played, New Games, All Games, folders): their drawings were made in the first
+        # Systems-page frame, 190-230 ms on SP 4 (2026-12-19). On the shelf: one console a still frame.
         if shelf_mode:
-            jobs.append(aspects)
+            jobs += [lambda sid=s.id: self.consoles.aspect(sid) for s in app.shelves]
         else:
-            aspects()                  # (the Systems page sizes every console by them)
+            for s in app.shelves:
+                self.consoles.aspect(s.id)
         if "console_store" in self.__dict__:       # recoloured ones: kept for the next start / return
             jobs.append(lambda: self.console_store.write({s.id for s in app.shelves}))
         here = (app.shelf.system.id if shelf_mode and app.shelf.system else
@@ -547,7 +547,10 @@ class Renderer:
             warm_up(self, self.theme, self.w, ids)
         else:
             warm_up(self, self.theme, self.w, [here] if here else [])
-            jobs += [lambda sid=sid: warm_up(self, self.theme, self.w, [sid]) for sid in ids if sid != here]
+            from .bars import warm_steps     # one console's bar in pieces: one piece per still frame (SP 4 2026-12-19)
+            for sid in ids:
+                if sid != here:
+                    jobs += warm_steps(self, self.theme, self.w, sid)
         desk_look.warm(getattr(app, "desk", None), every=later is None)   # (the placed ones now: the desk shows them)
         jobs += [lambda: self.warm_menu(app), lambda: desk_look.warm(), lambda: loading_look.warm(app)]
         sticker_place.warm()              # where the seals go: 10-130 ms at the first one on the SP (bench 2, 2026-11-23)

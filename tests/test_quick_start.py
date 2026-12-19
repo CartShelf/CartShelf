@@ -42,7 +42,7 @@ class QuickStartTests(unittest.TestCase):
 
     def settle(self, app, seconds=5.0):
         end = time.monotonic() + seconds
-        while app._quiet is not None and time.monotonic() < end:
+        while (app._quiet is not None or app._quiet_steps) and time.monotonic() < end:
             app.update(1 / 60, time.monotonic())
             time.sleep(0.01)
 

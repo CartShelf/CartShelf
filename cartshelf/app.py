@@ -307,6 +307,7 @@ class App:
         self.job = None                                              # Download art's job (scraper.ScrapeJob)
         self.scanning: ScanProgress | None = None   # START > Rescan games in progress
         self._quiet = None   # the background rescan after starting from the saved library
+        self._quiet_steps, self._quiet_lib = [], None   # its result swapped in a piece per update (_finish_quiet_scan)
         self.video = None          # the video snap playing (video.Player), see _update_video
         self._clip_done = None     # the game whose preview had its minute (CLIP_MAX_S): label art until another is picked
         self.last_press = time.monotonic()   # the last real press: idle heat (long_idle) and rest mode (rest.py) count from it
@@ -1234,6 +1235,20 @@ class App:
                     or self.home_cam != float(self.home_i) or self.shelf_t < 1.0)
 
     def _finish_quiet_scan(self):
+        """The background rescan's result swapped in, a piece per update (SP 4 2026-12-19: all of it in one update was
+        160-190 ms): the library and the changed games' pictures, then saved keys that follow a renamed game, then the New
+        Games list, then each new shelf's console picture, then the shelves. Each piece waits for a moment when new shelves
+        wouldn't interrupt anything (_quiet_ok), as the whole swap did; a library replaced meanwhile drops the rest."""
+        steps = getattr(self, "_quiet_steps", None)
+        if steps:
+            if not self._quiet_ok():
+                return
+            step = steps.pop(0)
+            if self.library is not self._quiet_lib:
+                steps.clear()               # a full rescan replaced the library: it rebuilt the shelves itself
+                return
+            step()
+            return
         quiet = self._quiet
         if quiet is None or not quiet["done"] or not self._quiet_ok():
             return
@@ -1244,16 +1259,35 @@ class App:
         log.info("background rescan: %d games changed", len(changed))
         for key in changed:
             self.renderer.art.forget(key)
-        self.library = new
-        from . import key_migrate
-        key_migrate.migrate(self)   # saved keys follow games whose file changed extension (.7z -> .chd)
-        self._note_new_games()
-        self.build_shelves()   # keeps each shelf's selected game and the page you're on
-        self.cam = float(self.index)            # same game, maybe a new position: no scrolling
-        self.home_cam = float(self.home_i)
-        self.renderer._warmed.clear()
-        if getattr(self.renderer.art, "_prep_thread", None) is not None:
-            self.renderer.art.start_prep(self._prep_order())
+        self.library = self._quiet_lib = new
+
+        def migrate():
+            from . import key_migrate
+            key_migrate.migrate(self)   # saved keys follow games whose file changed extension (.7z -> .chd)
+
+        def pictures():
+            self._quiet_steps[:0] = [lambda sid=sid: self.renderer.consoles.aspect(sid)
+                                     for sid in self._new_page_shelves() if sid not in self.renderer.consoles.base]
+
+        def shelves():
+            self.build_shelves()   # keeps each shelf's selected game and the page you're on
+            self.cam = float(self.index)            # same game, maybe a new position: no scrolling
+            self.home_cam = float(self.home_i)
+            self.renderer._warmed.clear()
+            if getattr(self.renderer.art, "_prep_thread", None) is not None:
+                self.renderer.art.start_prep(self._prep_order())
+        self._quiet_steps = [migrate, self._note_new_games, pictures, shelves]
+
+    def _new_page_shelves(self) -> list:
+        """The shelves without a system that build_shelves will show (their pictures are drawings, made when first shown)."""
+        out = ["favorites"] if self.state.favorites else []
+        if self.state.recents:
+            out.append("recents")
+        if self.cfg.new_games_shelf and self.state.new_games:
+            out.append("new")
+        if self.cfg.all_games_shelf:
+            out.append("all")
+        return out
 
     def _library_changed(self, initial: bool = False):
         from . import key_migrate
