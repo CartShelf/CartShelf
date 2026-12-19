@@ -165,9 +165,6 @@ class LampTests(Base):
         self.assertEqual(self.frame(), got)
 
     def test_other_screens_calm_and_off_have_the_plain_dim(self):
-        def menu():
-            self.app.on_action("start")
-
         def studio():
             self.app.open_studio()
 
@@ -176,7 +173,7 @@ class LampTests(Base):
 
         def off():
             self.app.cfg.animations = False
-        for what in (menu, studio, calm, off):
+        for what in (studio, calm, off):
             what()
             self.frame()
             self.idle()
@@ -187,6 +184,59 @@ class LampTests(Base):
             self.app.close_studio()
             self.app.cfg.motion, self.app.cfg.animations = "full", True
             self.frame()
+
+    def test_a_menu_page_idles_round_its_chosen_tile_and_a_press_leaves_it_as_it_was(self):
+        """Owner 2026-12-19: idle on any page, after the same time; the START menu's chosen tile stays lit, the rest goes dark."""
+        a = self.app
+        a.on_action("start")
+        a.menu.sel = 5
+        self.frame()
+        lit = a.menu.lit.copy()
+        before = self.bright(lit.centerx, lit.centery)
+        self.out()
+        for _ in range(8):
+            self.clock += 0.1
+            self.frame()
+        self.assertIsNotNone(a.lamp)
+        self.assertEqual(a.lamp.pool[:2], lit.center)
+        self.assertGreater(self.bright(lit.centerx, lit.centery), before * 0.6)
+        w, h = a.canvas.get_size()
+        far = [self.bright(x, y) for x, y in ((40, h - 40), (w - 40, h - 40), (w - 40, 120))]
+        self.assertLess(max(far), 60)
+        title, sel = a.menu.title, a.menu.sel
+        self.assertTrue(a.saver.note_input())              # the waking press does nothing else
+        for _ in range(6):
+            self.clock += 0.1
+            self.frame()
+        self.assertIsNone(a.lamp)
+        self.assertEqual((a.menu.title, a.menu.sel), (title, sel))
+
+    def test_a_row_page_idles_round_its_chosen_row(self):
+        a = self.app
+        a.on_action("start")
+        a.menu.sel = 2
+        self.frame()
+        a.menu_action("a")                                 # Display & Sound: rows
+        self.frame()
+        lit = a.menu.lit
+        self.assertFalse(getattr(a.menu, "tiles", False))
+        self.assertGreater(lit.w, lit.h * 4)
+        self.out()
+        for _ in range(8):
+            self.clock += 0.1
+            self.frame()
+        self.assertEqual(len(a.lamp.pool), 4)              # an oval as wide as the row
+        self.assertGreater(self.bright(lit.x + 40, lit.centery), self.bright(lit.x + 40, lit.bottom + 120) * 3)
+
+    def test_a_menu_page_without_a_chosen_thing_has_the_plain_dim(self):
+        a = self.app
+        a.on_action("start")
+        self.frame()
+        with mock.patch.object(lamp, "_menu_spot", lambda app: None):
+            self.idle()
+            self.frame()
+            self.assertIsNone(a.lamp)
+        self.assertEqual(a.saver.state, "dim")
 
     def test_a_menu_that_opens_itself_ends_it(self):
         self.out()
@@ -261,15 +311,12 @@ class SpTests(LampTests):
 
     def test_other_screens_calm_and_off_have_the_plain_dim(self):
         """SP: other screens and Idle look = Dim have the plain dim; Motion Calm / Off keep the spotlight (Off: at once)."""
-        def menu():
-            self.app.on_action("start")
-
         def studio():
             self.app.open_studio()
 
         def dim():
             self.app.cfg.screensaver_style = "dim"
-        for what in (menu, studio, dim):
+        for what in (studio, dim):
             what()
             self.frame()
             self.idle()

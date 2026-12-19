@@ -1,8 +1,9 @@
 """The lamp goes out (owner's #24, 2026-11-23; every build, simpler on the SP): when the idle dim starts over a shelf or the Systems page,
 the light closes to a soft pool round the chosen cart or console, the rest 92% dark: 800 ms, then a still picture. The first press (which
 only wakes, as always) brings the light back in 150 ms. PC (owner, 2026-11-25): it is the screensaver itself, softer: the rest as dim as the plain dim,
-the pool 75 % (or it closes and the slideshow starts: Display & Sound > Screensaver). Any other screen, Calm and Off:
-today's plain dim. "Never blank": today's plain dim again after five minutes. SP: six steps, made ahead one by one in
+the pool 75 % (or it closes and the slideshow starts: Display & Sound > Screensaver). A START menu page (owner 2026-12-19:
+idle on any page, after the same time): the pool is an oval round its chosen tile / row / button, and the press that wakes it
+leaves the page as it was. Any other screen, Calm and Off: today's plain dim. "Never blank": today's plain dim again after five minutes. SP: six steps, made ahead one by one in
 the last seconds before the dim (the first frame took 31-55 ms in the bench of e5f0056); at the press the light opens back up
 through the same steps in WAKE_SP (owner 2026-12-19), with the backlight (idle_light.py).
 Timing and state are screensaver.py's; this only draws instead of its veil. Which builds have it: motion.MOVES, "lamp".
@@ -23,6 +24,7 @@ DARK = 0.92                            # the rest, at the end
 DIVIDE = 8                             # the light is made this much smaller, and enlarged
 INNER, OUTER = 0.50, 1.45              # full light / none, in half diagonals of the cart
 PC_INNER, PC_OUTER, PC_POOL = 0.62, 1.55, 0.75     # the PC's: the pool's light, the rest = screensaver_look's plain dim (owner's pick of 75 / 60 / 45 %)
+MENU_ROOM = 1.35                       # a menu's pool round its chosen tile / row (_pool)
 STEPS = 6                              # SP
 AHEAD = 4.0                            # s before the dim: SP, its steps are made, one a frame
 COVERS = ("menu", "entry", "wizard", "page", "studio", "search", "scanning", "switcher", "desk_editor", "pending", "resume_prompt",
@@ -43,7 +45,19 @@ class Lamp:
     soft: bool = False                 # the PC's values
 
 
+def _menu_spot(app):
+    """A START menu page that is the only thing up (owner 2026-12-19: idle on any page, the same time as the shelf's): the
+    chosen tile / row / button, as menu_look last drew it; None = not a menu, or one without a chosen thing (plain dim)."""
+    menu = getattr(app, "menu", None)
+    if menu is None or getattr(menu, "preview", False) or any(getattr(app, k, None) for k in COVERS if k != "menu"):
+        return None
+    lit = getattr(menu, "lit", None)
+    return lit if lit is not None and lit.w > 0 and lit.h > 0 else None
+
+
 def _here(app) -> bool:
+    if getattr(app, "menu", None) is not None:
+        return _menu_spot(app) is not None
     if any(getattr(app, k, None) for k in COVERS):
         return False
     if app.mode == "home":
@@ -132,6 +146,10 @@ def _pool(app) -> tuple:
     from .art import media_size
     from .config import zoom_factor
     from .ui import FLOOR, box_height, console_height
+    lit = _menu_spot(app)
+    if lit is not None:                    # an oval round the chosen tile / row, a little roomier than it: it reads, the rest goes dark
+        half = lit.h / 2 * 2 ** 0.5 * MENU_ROOM
+        return lit.centerx, lit.centery, half, lit.w / max(1, lit.h)
     r = app.renderer
     w, h = app.canvas.get_size()
     home = app.mode == "home"
@@ -185,19 +203,20 @@ def picture(m: Lamp, q: float) -> pygame.Surface:
     w, h = m.size
     sw, sh = max(8, w // DIVIDE), max(8, h // DIVIDE)
     floor = round(255 * (1 - (1 - plain() if m.soft else DARK) * clamp(q * 1.5)))
-    x, y, half = m.pool
+    x, y, half, *rest = m.pool                       # (a menu's: a 4th, how many times wider than tall the oval is)
+    wide = rest[0] if rest else 1.0
     far = (w * w + h * h) ** 0.5
     rim = half * (PC_OUTER if m.soft else OUTER)
     r = (rim + (far * 1.7 - rim) * (1 - q)) / DIVIDE
+    rx = (rim * wide + (far * 1.7 - rim * wide) * (1 - q)) / DIVIDE if wide > 1 else r
     small = pygame.Surface((sw, sh))
-    side = max(4, round(2 * r))
     cx, cy = x / DIVIDE, y / DIVIDE
     # only the part of the pool that is on the screen is enlarged (it starts far larger than the screen)
     lit = light(m.soft)
     n = lit.get_width()
-    k = n / side
-    src = pygame.Rect(0, 0, max(1, round(sw * k)), max(1, round(sh * k)))
-    src.topleft = (round((r - cx) * k), round((r - cy) * k))
+    k, kx = n / max(4, round(2 * r)), n / max(4, round(2 * rx))
+    src = pygame.Rect(0, 0, max(1, round(sw * kx)), max(1, round(sh * k)))
+    src.topleft = (round((rx - cx) * kx), round((r - cy) * k))
     part = pygame.Surface(src.size)
     part.blit(lit, (-src.x, -src.y))
     small.blit(pygame.transform.smoothscale(part, (sw, sh)), (0, 0))

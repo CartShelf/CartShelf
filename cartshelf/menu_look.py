@@ -441,6 +441,7 @@ def draw_tiles(c, menu) -> None:
     menu.top = max(0, min(menu.top, max(0, rows - TILE_ROWS)))
     header(c, menu.title)
     shown = []
+    menu.lit = tile_rect(menu.sel, menu.top, c.get_width()) if menu.items else None   # the idle spotlight's pool (lamp.py)
     m = motion.gliding(menu, motion.now())
     step = motion.stepping(menu, motion.now())
     for i, item in enumerate(menu.items):
@@ -641,6 +642,8 @@ def draw_rows(c, menu) -> None:
         pointer.hit((x, row_top - pitch // 2 + Px(2), width, shown * pitch), "panel")
     g = motion.gliding(menu, motion.now()) if menu.sel in can else None
     step = motion.stepping(menu, motion.now())
+    menu.lit = pygame.Rect(x, row_top + (menu.sel - menu.top) * pitch - pitch // 2 + Px(2), width, pitch) \
+        if menu.sel in can and menu.top <= menu.sel < menu.top + shown else None
     for k in range(shown):
         i = menu.top + k
         y = row_top + k * pitch
@@ -739,12 +742,15 @@ def draw_form(c, menu) -> None:
     header(c, menu.title)
     x, width, y = Px(40), c.get_width() - Px(80), Px(ROW_TOP - 22)
     last = len(menu.items) - 1
+    menu.lit = None
     for i, item in enumerate(menu.items):
         on, chosen = choosable(item), i == menu.sel
         chosen = chosen and on
         if item.card is not None:
             cy = y + Px(CARD_H) // 2
             _card(c, item, i, chosen, x, cy, width)
+            if chosen:
+                menu.lit = pygame.Rect(x, y, width, Px(CARD_H))
             if on:
                 pointer.hit((x, y, width, Px(CARD_H)), "row", i)
             y += Px(CARD_H) + Px(8)
@@ -757,6 +763,8 @@ def draw_form(c, menu) -> None:
             r = pygame.Rect(0, 0, Px(ASK_W), Px(ASK_H))
             r.center = (c.get_width() // 2, y + Px(38))
             col = colour(3)
+            if chosen:
+                menu.lit = r.copy()
             pygame.draw.rect(c, col if chosen else TILE if on else (0, 0, 0), r, 0 if on else Px(2), border_radius=Px(12))
             pygame.draw.rect(c, CREAM if chosen else col if on else LINE, r, Px(3 if chosen else 2), border_radius=Px(12))
             t = text(Px(20), ellipsize(item.says() if item.says is not None else item.label, font(Px(20)), r.w - Px(24)), INK if chosen else CREAM if on else DIM)
@@ -769,6 +777,8 @@ def draw_form(c, menu) -> None:
                 s = s.copy()
                 s.set_alpha(95)
             c.blit(s, (x, y))
+            if chosen:
+                menu.lit = pygame.Rect(x, y, width, Px(ROW_PITCH))
             if on:
                 _row_hits(item, i, x, y, width, Px(ROW_PITCH))
             y += Px(ROW_PITCH)
@@ -797,6 +807,8 @@ def draw_question(c, menu) -> None:
         r.center = (c.get_width() // 2, y + i * Px(ASK_PITCH))
         words = f"{item.label}:  <  {item.shown()}  >" if item.kind == "choice" else item.label   # a choice on the question (File sharing's time)
         ask_button(c, r, words, i == menu.sel, i == len(menu.items) - 1)
+        if i == menu.sel:
+            menu.lit = r.copy()
         pointer.hit(r, "row", i)
     item = menu.items[menu.sel]
     help_line(c, item.help)
@@ -817,6 +829,7 @@ def _row_hits(item, i, x, y, width, h) -> None:
 def draw(c, menu) -> None:
     first = menu.step if getattr(menu, "step", None) is not None and menu.step.start is None else None
     began = time.perf_counter()
+    menu.lit = None                     # the chosen tile / row / button, set by the looks below: the idle spotlight's pool (lamp.py)
     if getattr(menu, "tiles", False):
         draw_tiles(c, menu)
     elif getattr(menu, "question", 0.0):
