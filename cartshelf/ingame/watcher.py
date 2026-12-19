@@ -666,6 +666,8 @@ class Watcher:
                  swaps: str = SWAPS, self_status: str = SELF_STATUS, clear_refs: str = CLEAR_REFS, layer=None, conf_path=None):
         self.data = data_dir
         self.layer = layer                     # the button layer (remap.Runner) when this game has a mapping, else None                   # (a str from main: pathlib isn't imported while waiting)
+        self.ctl_live = None                   # the Controls tab as last changed in this game (owner 12-18/12-19, Hollow Knight: reopening
+                                               # the menu showed the start-of-game mapping again and closing it put that back on the layer)
         self.conf_path = conf_path             # knulli.conf (tests: a temporary one); None = device.DEVICE_CONFS
         self.rewinding = None
         self.swaps, self.self_status, self.clear_refs = swaps, self_status, clear_refs
@@ -954,7 +956,7 @@ class Watcher:
         m.ach = list((ach or {}).get("items") or [])
         ctl = info.get("controls")
         if isinstance(ctl, dict):
-            m.ctl = {**ctl, "map": dict(ctl.get("map") or {})}
+            m.ctl = self.ctl_for_menu(ctl)
         self.more_tabs(m, info, kind, args)
         state = AchState(self, ach)
         if state.ach is not None and "theme_panel" in pieces:
@@ -1565,10 +1567,20 @@ class Watcher:
             m._set_kit = got
         return got
 
+    def ctl_for_menu(self, ctl: dict) -> dict:
+        """The Controls tab for this opening: the game's start-up mapping, or what the tab last changed in this game."""
+        live = self.ctl_live
+        if isinstance(live, dict) and live.get("key", "") == ctl.get("key", ""):
+            ctl = {**ctl, **{k: live[k] for k in ("map", "scope", "holds", "speed") if k in live}}
+        return {**ctl, "map": dict(ctl.get("map") or {}),
+                **({"holds": dict(ctl["holds"])} if isinstance(ctl.get("holds"), dict) else {})}
+
     def ctl_changed(self, ctl: dict) -> None:
         """The Controls tab's latest mapping -> controls-changes.json (CartShelf saves it when it is back: the watcher never writes
         CartShelf's own files). The layer takes it when the menu closes (layer_after)."""
         from . import controls
+        self.ctl_live = {**ctl, "map": dict(ctl.get("map") or {}),
+                         **({"holds": dict(ctl["holds"])} if isinstance(ctl.get("holds"), dict) else {})}
         try:
             controls.write_changes(str(kit.folder(self.data)), ctl)
         except OSError as exc:

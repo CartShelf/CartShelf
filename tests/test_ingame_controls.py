@@ -385,6 +385,31 @@ class Wiring(unittest.TestCase):
     def game(self, ctl):
         (kit.folder(self.data) / kit.GAME).write_text(json.dumps({"controls": ctl}), encoding="utf-8")
 
+    def test_reopening_the_menu_shows_the_change_and_keeps_it(self):
+        """Owner 12-18/12-19 (Hollow Knight, SP 1): Reset / a new button worked, but the next opening showed the start-of-game
+        orange rings again, closing it put them back on the layer, and the next change saved them again with it."""
+        from cartshelf.ingame import watcher
+        watcher._lazy()
+
+        class FakeLayer:
+            got = None
+
+            def set_mapping(self, mp):
+                self.got = mp
+        w = watcher.Watcher(str(self.data), pad=object(), layer=FakeLayer())
+        start = {"own": False, "map": {"A": "UP", "Y": "B"}, "scope": "game", "key": "ports:HK.sh", "system": "ports"}
+        w.ctl_changed({**start, "map": {}})                  # Reset to default
+        m = ctl_menu(**start)
+        m.ctl = w.ctl_for_menu(start)                        # the next opening
+        self.assertEqual(m.ctl["map"], {})
+        w.layer_after(m)                                     # closed without a change: still the defaults on the layer
+        self.assertEqual(w.layer.got, {})
+        w.ctl_changed({**m.ctl, "map": {"R1": "A"}})         # then one new button
+        self.assertEqual(w.ctl_for_menu(start)["map"], {"R1": "A"})
+        self.assertTrue(controls.apply_changes(self.data))   # saved without the old rings
+        self.assertEqual(controls.resolve(controls.load(self.data), "ports:HK.sh", "ports")[0], {"R1": "A"})
+        self.assertEqual(w.ctl_for_menu({**start, "key": "ports:Other.sh"})["map"], {"A": "UP", "Y": "B"})   # another game: its own
+
     def test_no_layer_without_a_mapping_or_for_own_controls(self):
         from cartshelf.ingame import watcher
         for ctl in (None, {"own": False, "map": {}}, {"own": True, "map": {"A": "B"}}):
