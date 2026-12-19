@@ -138,10 +138,22 @@ def quick_exit(code) -> None:
     elif not isinstance(code, int):
         code = 1
     try:
-        import atexit
-        atexit._run_exitfuncs()
-    except BaseException:  # noqa: BLE001 - the exit code is what the start script needs
-        pass
+        from cartshelf import sounds
+        stuck = sounds.stuck()
+    except BaseException:  # noqa: BLE001
+        stuck = False
+    if stuck:   # (SP 4 2026-12-19, rc4: pygame's exit handler waited for good on SDL's audio thread stuck in ALSA)
+        logging.warning("exit %s without the exit handlers: the sound device is stuck closing", code)
+    else:
+        try:
+            import atexit
+            atexit._run_exitfuncs()
+        except BaseException:  # noqa: BLE001 - the exit code is what the start script needs
+            pass
+    _flush_and_exit(code)
+
+
+def _flush_and_exit(code) -> None:
     try:
         logging.shutdown()
         sys.stdout.flush()
@@ -159,6 +171,9 @@ def _term_handler() -> None:
     import signal
 
     def on_term(signum, frame):
+        if _TERM[0]:                  # a second TERM: the first didn't end it (SP 4 rc4: stuck in SDL's clean-up), end now
+            logging.warning("second SIGTERM: exit 143 now")
+            _flush_and_exit(143)
         _TERM[0] = True
         try:
             import pygame

@@ -28,6 +28,15 @@ import pygame
 log = logging.getLogger(__name__)
 
 VOLUME = 0.5          # on top of each sound's own (already low) level
+_CLOSERS: list = []   # every "sound-close" thread started (main.quick_exit asks stuck() before running the exit handlers)
+
+
+def stuck() -> bool:
+    """A mixer close still running: SDL's audio thread is stuck, and anything that ends SDL (pygame.quit, pygame's own exit
+    handler) would wait for it for good (SP 4 2026-12-19, rc4: TERM logged exit 143, then the process never ended)."""
+    return any(t.is_alive() for t in _CLOSERS)
+
+
 MENU_SOUNDS = {"move", "change", "select", "back", "open", "close", "toggle"}
 
 
@@ -285,6 +294,7 @@ class Sounds:
             import threading
             self._closer = threading.Thread(target=self._close, name="sound-close", daemon=True)
             self._closer.start()
+            _CLOSERS[:] = [t for t in _CLOSERS if t.is_alive()] + [self._closer]
         self._closer.join(wait)
         if self._closer.is_alive():
             log.warning("sound device still closing after %.1f s (its audio thread is stuck): going on without sound", wait)

@@ -34,5 +34,42 @@ class QuickExit(unittest.TestCase):
         self.assertIn("_QUICK_EXIT[0] = True", src.split("_fault_log(cfg.data_dir)\n", 1)[1].split("start()", 1)[0])
 
 
+    def test_a_stuck_sound_close_skips_the_exit_handlers(self):
+        """SP 4 2026-12-19 (rc4): pygame's exit handler waited for good on SDL's audio thread stuck in ALSA."""
+        from cartshelf import sounds
+        with mock.patch.object(sounds, "stuck", return_value=True), mock.patch.object(main.os, "_exit") as ex, \
+                mock.patch("atexit._run_exitfuncs") as funcs, mock.patch.object(main.logging, "shutdown"):
+            main.quick_exit(143)
+        funcs.assert_not_called()
+        ex.assert_called_once_with(143)
+
+    def test_a_second_term_ends_at_once(self):
+        import signal
+        handlers = {}
+        with mock.patch.object(signal, "signal", side_effect=lambda sig, fn: handlers.__setitem__(sig, fn)):
+            main._term_handler()
+        on_term = handlers[signal.SIGTERM]
+        self.addCleanup(main._TERM.__setitem__, 0, main._TERM[0])
+        main._TERM[0] = True                         # the first TERM was seen and didn't end it
+        class Ended(Exception):
+            pass
+        with mock.patch.object(main.os, "_exit", side_effect=Ended) as ex, mock.patch.object(main.logging, "shutdown"), \
+                self.assertRaises(Ended):
+            on_term(signal.SIGTERM, None)
+        ex.assert_called_once_with(143)
+
+    def test_stuck_follows_the_close_threads(self):
+        import threading
+        from cartshelf import sounds
+        hold = threading.Event()
+        t = threading.Thread(target=hold.wait, args=(5,), daemon=True)
+        t.start()
+        self.addCleanup(sounds._CLOSERS.clear)
+        sounds._CLOSERS[:] = [t]
+        self.assertTrue(sounds.stuck())
+        hold.set()
+        t.join(2)
+        self.assertFalse(sounds.stuck())
+
 if __name__ == "__main__":
     unittest.main()
