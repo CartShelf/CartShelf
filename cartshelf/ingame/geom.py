@@ -66,7 +66,8 @@ CTL_HOLD_WORDS_GAP = 46            # the words' start after the chip (R1/R2/L1/L
 
 
 def ctl_hold_at(game) -> tuple[int, int]:
-    """(chip x, words x) of a hold row, in the row."""
+    """(chip x, words x) of a hold row, in the row, at Medium (the table). Pygame-free: the watcher runs without pygame, so the
+    Text size's place (look.hold_layout) reaches it in ctl.kit's meta ("hold_x"), never by importing look here."""
     x, gap = CTL_HOLD_AT.get(game, (CTL_HOLD_CHIP_X, CTL_HOLD_WORDS_GAP))
     return x, x + gap
 CTL_RING = (255, 166, 38)          # a changed button's ring (owner: orange, "just a ring around the button")

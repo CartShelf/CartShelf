@@ -177,6 +177,7 @@ def ach_kit(game_json: str, out: str, stdout=None) -> int:
     menu_look.clear()
     with open(game_json, encoding="utf-8") as f:
         ach = (json.load(f) or {}).get("ach") or {}
+    kit.use_text(ach.get("text"))                       # CartShelf's Text size (2026-12-18)
     kit.SEE[0] = bool(ach.get("themed"))                # the themed look: see-through pieces (blend.py)
     kit.write(out, kit.draw_ach_pieces(ach), {"hash": kit.ach_hash(ach)})
     print("kit-ready", file=stdout or sys.stdout, flush=True)
@@ -219,7 +220,10 @@ def main(argv=None, stdin=None, stdout=None) -> int:
             if not line:
                 continue
             t1 = time.monotonic()
-            data = bgrx(compose(base, json.loads(line)))
+            view = json.loads(line)
+            from . import kit
+            kit.use_text(view.get("text"))       # CartShelf's Text size (2026-12-18)
+            data = bgrx(compose(base, view))
             if a.stride == a.width * 4:
                 fb.write(a.offset, data)
             else:

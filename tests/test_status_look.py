@@ -73,8 +73,25 @@ class StatusLookTests(unittest.TestCase):
         self.assertIsNotNone(app.studio)
         app.remote = SimpleNamespace(latest={"ssh": 0, "busy": True, "why": "writing"})
         r.draw(app.canvas, app)
-        pill = r._status_pill()
+        pill = r._status_pill(True)                          # bottom right: the short pill (2026-12-18, beside the hints)
         self.assertTrue(self.amber_at(720 - 16 - pill.get_width() + 6, 480 - 18 - 13))
+
+    def test_left_of_a_systems_picture(self):
+        """SP 4 2026-12-19: on This system / Shelves the long pill covered the system's picture card; now the short pill sits
+        left of the card."""
+        from cartshelf import add_system
+        app, r = self.app, self.app.renderer
+        system = next(s for s in app.systems if s.id == "gba")
+        app.menu = add_system.this_hideable(app, system)
+        app.remote = SimpleNamespace(latest={"ssh": 0, "busy": True, "why": "writing"})
+        left = add_system.extra_left(r, app.canvas.get_width(), app.menu)
+        self.assertIsNotNone(left)
+        c = app.canvas
+        c.fill((0, 0, 0))
+        r._remote_status(c, app)
+        pill = r._status_pill(True)
+        self.assertTrue(self.amber_at(left - 8 - pill.get_width() + 6, 16 + 13))     # its left end
+        self.assertFalse(self.amber_at(left + 4, 16 + 13))                            # nothing over the card
 
 
 if __name__ == "__main__":

@@ -959,6 +959,8 @@ class Watcher:
         state = AchState(self, ach)
         if state.ach is not None and "theme_panel" in pieces:
             state.ach["themed"] = True          # its pieces see-through too (the themed look), in their own kit (ach_hash)
+        if state.ach is not None and info.get("text") not in (None, 100):
+            state.ach["text"] = info["text"]    # drawn at CartShelf's Text size (2026-12-18), in their own kit (ach_hash)
         m.h24 = info.get("clock_24h", True) is not False
         m.status, m.status_dirty, m.minute = kit.status_now(m.h24), False, _minute()   # the clock and battery: now, once
         action = None
@@ -1319,7 +1321,8 @@ class Watcher:
 
         def view():
             return {**m.view(), "title": info.get("title", ""), "info": info.get("info", ""),
-                    "ach": state.ach, "status": getattr(m, "status", None)}
+                    "ach": state.ach, "status": getattr(m, "status", None),
+                    **({"text": info["text"]} if info.get("text") not in (None, 100) else {})}   # Text size (draw.py)
 
         def redraw():
             if paint is not None:

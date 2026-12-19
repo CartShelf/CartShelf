@@ -983,6 +983,18 @@ def redraw_items(app) -> list:
 
 
 TEXT_SIZES = (80, 140)     # Text size (owner via the manager, 2026-11-25): 80 to 140 % where nothing overlaps
+# The handheld's Text size (owner 2026-12-18, "like phones have"): four steps on Look, Medium = the letters as drawn before
+HANDHELD_TEXT_SIZES = [(90, "Small"), (100, "Medium"), (110, "Large"), (120, "Largest")]
+
+
+def handheld_text_size(percent) -> int:
+    """The nearest of HANDHELD_TEXT_SIZES to `percent` (a value saved by the PC build or by hand snaps onto a step)."""
+    steps = [p for p, _ in HANDHELD_TEXT_SIZES]
+    try:
+        percent = int(percent or 100)
+    except (TypeError, ValueError):
+        percent = 100
+    return min(steps, key=lambda p: (abs(p - percent), p))
 
 
 def window_items(app) -> list:
@@ -1306,6 +1318,10 @@ def look(app) -> Menu:
              get=lambda: app.video_mode() if android else cfg.video_snaps, set=pref("video_snaps"),
              help="Four pictures from a game's clip, on its label, after resting on it for a second." if android else
              "A game's video plays after resting on it for a second: on its label, or behind the shelf."),
+        *([Item("Text size", "choice", options=HANDHELD_TEXT_SIZES,
+                get=lambda: handheld_text_size(cfg.text_size), set=app.set_text_size,
+                help="How big the words are on every page, the shelf and the in-game menu. "
+                     "Labels and box art stay as they are.")] if knulli_build(app) else []),
     ])
 
 

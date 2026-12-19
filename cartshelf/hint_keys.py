@@ -46,11 +46,16 @@ def name(label: str) -> str:
 
 
 def key(c, x: int, mid: int, label: str, size: int, ink, fill, height: int, pad: int,
-        min_w: int) -> int:
+        min_w: int, printed: bool = False, k: float | None = None) -> int:
     """Draw one key (left edge x, centred on `mid`); returns its width. Sizes come from the caller in real
-    pixels (project B: the caller scales them)."""
-    from .art import text
-    words = text(size, name(label), ink)
+    pixels (project B: the caller scales them). `printed`: every size is final (the caller applied the Text size itself).
+    Otherwise the key grows with its letters (owner 2026-12-18: the buttons follow the Text size too): times `k`, or the
+    Text size when None (a caller that fits a row passes the k it can afford; see fit_k)."""
+    from .art import TEXT_SCALE, text
+    if not printed:
+        k = TEXT_SCALE[0] if k is None else k
+        size, height, pad, min_w = (round(v * k) for v in (size, height, pad, min_w))
+    words = text(size, name(label), ink, True)
     w = max(min_w, words.get_width() + pad)
     top = mid - height // 2
     if keyboard():   # a square keycap with a darker bottom edge
@@ -62,3 +67,16 @@ def key(c, x: int, mid: int, label: str, size: int, ink, fill, height: int, pad:
         pygame.draw.rect(c, fill, (x, top, w, height), border_radius=height // 2)
         c.blit(words, (x + (w - words.get_width()) // 2, mid - words.get_height() // 2))
     return w
+
+
+def fit_k(width_at, room: int) -> float:
+    """The biggest step of the Text size (down by 0.05, never under Medium) at which a row of hints, `width_at(k)` wide, fits
+    in `room` px: Large / Largest grow only as far as fits (owner 2026-12-18, the shelf's hint row rule)."""
+    from .art import TEXT_SCALE
+    top = TEXT_SCALE[0]
+    if top <= 1.0:
+        return top
+    k = top
+    while k > 1.0 and width_at(k) > room:
+        k = max(1.0, round(k - 0.05, 2))
+    return k

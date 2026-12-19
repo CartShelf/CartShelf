@@ -377,7 +377,7 @@ class App:
             from .pc.ffmpeg_line import Line
             self.ffmpeg_line = Line()
         from . import art as _art
-        _art.set_text_scale(cfg.text_size if build == "pc" else 100)   # Text size: the PC only; elsewhere the letters as drawn
+        _art.set_text_scale(self.text_percent())   # Text size: the PC's slider, the handheld's four steps (Android: as drawn)
         from . import shapes as _shapes
         _shapes.use_disk_cache(cfg.data_dir / "cache" / "picture_sizes.json")   # shape pictures' sizes known from the last start
         from . import wall_scene as _wall_scene
@@ -3265,11 +3265,23 @@ class App:
 
     # -- Text size (PC, owner's pick b, 2026-11-25) --------------------------------------
 
+    def text_percent(self) -> int:
+        """The Text size in use: the PC's saved 80-140 %, the handheld's nearest step (Look > Text size, 90-120 %; owner
+        2026-12-18), Android 100 (the letters as drawn)."""
+        from .menus import TEXT_SIZES, handheld_text_size
+        if self.build == "pc":
+            return max(TEXT_SIZES[0], min(TEXT_SIZES[1], int(round((self.cfg.text_size or 100) / 10) * 10)))
+        if self.build == "lite":
+            return handheld_text_size(self.cfg.text_size)
+        return 100
+
     def set_text_size(self, percent) -> None:
-        """Display & Sound > Text size: the letters of every page, saved; what was drawn with the old size is let go."""
+        """Text size (PC: Display & Sound; handheld: Look): the letters of every page, saved; what was drawn with the old
+        size is let go."""
         from . import art, menu_look
-        from .menus import TEXT_SIZES
-        percent = max(TEXT_SIZES[0], min(TEXT_SIZES[1], int(round((percent or 100) / 10) * 10)))
+        from .menus import TEXT_SIZES, handheld_text_size
+        percent = (handheld_text_size(percent) if self.build == "lite"
+                   else max(TEXT_SIZES[0], min(TEXT_SIZES[1], int(round((percent or 100) / 10) * 10))))
         save_setting(self.cfg, "text_size", percent)
         art.set_text_scale(percent)
         menu_look._cache.clear()

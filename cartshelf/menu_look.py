@@ -35,6 +35,7 @@ TILE_ROWS = 3                           # rows shown at once
 TILE_TOP = 84
 ROW_TOP, ROW_PITCH, ROWS = 96, 38, 8
 HELP_Y, HINT_Y = 418, 452
+HINT_RESERVE = [0]                      # px at the hint row's right end that something else uses (ui: the bottom-right status)
 HELP_SIZE = 16                          # the help line's letters (15 until 2026-12-18: owner, "a tiny bit bigger")
 STEP_FROM = 44                          # how far a page's rows step in from
 PARA, PARA_PITCH, PARA_AIR = 18, 25, 10    # a page's sentences: their letters, lines, and the air under them
@@ -279,14 +280,26 @@ def wrap(words: str, f, max_w: int, lines: int = 2) -> list:
     return out
 
 
+def _help_lines(c, words: str) -> tuple:
+    """(lines, pitch) of a help line: up to two lines; at Large / Largest up to three, further apart (owner 2026-12-18: the
+    bigger letters must not cut a help short, SP 4 "Hide this system")."""
+    from .art import TEXT_SCALE
+    k = TEXT_SCALE[0]
+    lines = wrap(words, font(Px(HELP_SIZE)), c.get_width() - Px(100), 3 if k > 1.0 else 2)
+    return lines, (Px(18) if k <= 1.0 else round(Px(18) * k))
+
+
 def help_line(c, words: str, y: int | None = None) -> None:
-    """The chosen item's help, centred, up to two lines (the second one under y; real pixels, None = HELP_Y)."""
+    """The chosen item's help, centred, up to two lines (the second one under y; real pixels, None = HELP_Y). A third line
+    (Large / Largest) moves the block up a line, so it never reaches the B / A hints."""
     if y is None:
         y = Px(HELP_Y)
     if words:
-        for j, ln in enumerate(wrap(words, font(Px(HELP_SIZE)), c.get_width() - Px(100))):
+        lines, pitch = _help_lines(c, words)
+        y -= max(0, len(lines) - 2) * pitch
+        for j, ln in enumerate(lines):
             t = text(Px(HELP_SIZE), ln, GREY)
-            c.blit(t, ((c.get_width() - t.get_width()) // 2, y + j * Px(18) - Px(4) - t.get_height() // 2))
+            c.blit(t, ((c.get_width() - t.get_width()) // 2, y + j * pitch - Px(4) - t.get_height() // 2))
 
 
 def hints(c, pairs, y: int | None = None) -> None:
@@ -297,9 +310,14 @@ def hints(c, pairs, y: int | None = None) -> None:
     if y is None:
         y = Px(HINT_Y)
     x = Px(24)
+
+    def wide(k):
+        return sum(max(round(Px(20) * k), text(round(Px(13) * k), hint_keys.name(key), INK, True).get_width() + round(Px(12) * k))
+                   + Px(6) + text(round(Px(15) * k), word, CREAM, True).get_width() + Px(18) for key, word in pairs) - Px(18)
+    k = hint_keys.fit_k(wide, c.get_width() - 2 * Px(24) - HINT_RESERVE[0])   # (Large / Largest: as big as the row holds)
     for key, word in pairs:
-        w = hint_keys.key(c, x, y, key, Px(13), INK, CREAM, Px(20), Px(12), Px(20))
-        label = text(Px(15), word, CREAM)
+        w = hint_keys.key(c, x, y, key, Px(13), INK, CREAM, Px(20), Px(12), Px(20), k=k)
+        label = text(round(Px(15) * k), word, CREAM, True)
         c.blit(label, (x + w + Px(6), y - label.get_height() // 2))
         pointer.hit((x, y - Px(12), w + Px(6) + label.get_width(), Px(24)), "hint", key)   # mouse / touch
         x += w + Px(6) + label.get_width() + Px(18)
@@ -455,10 +473,11 @@ def _help_middle(c, words: str, grid_bottom: int):
     under the last row). Never higher than HELP_Y (a short grid keeps it where it was)."""
     if not words or not grid_bottom:
         return None
-    n = len(wrap(words, font(Px(HELP_SIZE)), c.get_width() - Px(100)))
+    lines, pitch = _help_lines(c, words)
+    n = len(lines)
     keys_top = Px(HINT_Y) - Px(10)
-    first = (grid_bottom + keys_top) // 2 - (n - 1) * Px(18) // 2 + Px(4)      # (help_line draws each line Px(4) above its y)
-    return max(Px(HELP_Y), first)
+    first = (grid_bottom + keys_top) // 2 - (n - 1) * pitch // 2 + Px(4)      # (help_line draws each line Px(4) above its y)
+    return max(Px(HELP_Y), first + max(0, n - 2) * pitch)     # (help_line moves a third line's block up again)
 
 
 def tile_move(menu, a: str) -> bool:

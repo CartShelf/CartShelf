@@ -922,6 +922,8 @@ class Renderer:
         if device != hint_keys.DEVICE[0]:
             hint_keys.DEVICE[0] = device
             self._backdrop = None       # the menu's still picture holds its hints: redraw it
+        from . import menu_look as _ml
+        _ml.HINT_RESERVE[0] = self._status_reserve(app)    # (the bottom-right status keeps its room from the hints)
         ld = getattr(app, "loading", None)
         if ld:                          # a game is starting, or couldn't (loading_look.py): whole screen
             import time as _time
@@ -1123,6 +1125,18 @@ class Renderer:
             return "top-busy"
         return ""
 
+    def _status_reserve(self, app) -> int:
+        """How much of the hint row's right end the bottom-right status takes (search, Cart Editor): ml.hints stays clear of it."""
+        info = getattr(getattr(app, "remote", None), "latest", None) or {}
+        if not self._status_low(app) or not (info.get("ssh") or info.get("busy")):
+            return 0
+        w = P(16) + P(12)
+        if info.get("ssh"):
+            w += self._status_chip().get_width() + P(8)
+        if info.get("busy"):
+            w += self._status_pill(True).get_width()
+        return w
+
     def _remote_status(self, c, app) -> None:
         remote = getattr(app, "remote", None)
         info = getattr(remote, "latest", None) or {}
@@ -1132,15 +1146,45 @@ class Renderer:
         low = self._status_low(app)
         y = (self.h - P(8) - P(26) if self._about_page(app) else self.h - P(18) - P(26)) if low else P(16)
         x = self.w - P(16)
-        if ssh:
-            chip = self._status_chip()
-            x -= chip.get_width()
-            c.blit(chip, (x, y + P(2)))
-            x -= P(8)
+        beside = None if low else add_system.extra_left(self, c.get_width(), getattr(app, "menu", None))
+        if beside is not None:                 # a page with a system's picture top right (This system, Shelves): the status
+            x, low = beside - P(8), True       # sits left of it, short (SP 4 2026-12-19: the long pill covered the picture)
+        limit = 0 if self._status_low(app) else self._status_limit(c, app)   # what the top row must stay right of
+        chip = self._status_chip() if ssh else None
+        if busy and not low and x - (chip.get_width() + P(8) if chip else 0) - self._status_pill(False).get_width() < limit:
+            low = True                         # the long words would reach the side panel / a page's title (SP 4, Largest)
+        under = False
+        if busy and chip is not None and x - chip.get_width() - P(8) - self._status_pill(low).get_width() < limit:
+            under = True                       # (640 at Largest beside the side panel: the >_ chip goes under the pill)
+        if chip is not None:
+            if under:
+                c.blit(chip, (x - chip.get_width(), y + P(30)))
+            else:
+                x -= chip.get_width()
+                c.blit(chip, (x, y + P(2)))
+                x -= P(8)
         if busy:
-            pill = self._status_pill()
+            pill = self._status_pill(low)
             x -= pill.get_width()
             c.blit(pill, (x, y))
+
+    def _status_limit(self, c, app) -> int:
+        """The left limit of the top-right status: the right edge of This game / This system's side panel, or of the keyboard
+        page's centred title (SP 4 2026-12-19, Largest: the long pill lapped over both)."""
+        menu = getattr(app, "menu", None)
+        if self._typing(app):
+            names = []
+            while menu is not None and len(names) < 2:
+                names.insert(0, menu.title)
+                menu = menu.parent
+            if names:
+                tw = min(font(P(15)).size("  >  ".join(names))[0], c.get_width() - P(40))
+                return c.get_width() // 2 + tw // 2 + P(8)
+            return 0
+        if menu is not None and getattr(menu, "panel", False):
+            from .ingame import screen
+            return screen.PANEL_W + 2 + P(8)
+        return 0
 
     def _status_chip(self) -> pygame.Surface:
         """SSH connected: a small grey terminal chip, >_ in a rounded box (quiet)."""
@@ -1156,12 +1200,17 @@ class Renderer:
             self._chip_ssh = chip
         return chip
 
-    def _status_pill(self) -> pygame.Surface:
-        """SD card busy: an amber pill with an SD-card icon, obvious at a glance."""
-        pill = getattr(self, "_pill_busy", None)
+    def _status_pill(self, low: bool = False) -> pygame.Surface:
+        """SD card busy: an amber pill with an SD-card icon, obvious at a glance. `low` (bottom right, beside a screen's hints:
+        search, Cart Editor): the short words, so the hints keep their room (2026-12-18, SP 4: the long pill covered SELECT
+        Close on search at Largest; at 640 even at Medium)."""
+        from .art import TEXT_SCALE
+        key = (low, TEXT_SCALE[0])
+        cache = self.__dict__.setdefault("_pill_busy", {})
+        pill = cache.get(key)
         if pill is None:
             ink = (40, 28, 10)
-            words = text(P(15), "Saving to SD card - don't power off", ink)
+            words = text(P(15), "Don't power off" if low else "Saving to SD card - don't power off", ink)
             pill = pygame.Surface((words.get_width() + P(44), P(26)), pygame.SRCALPHA)
             pygame.draw.rect(pill, self.STATUS_AMBER, pill.get_rect(), border_radius=P(13))
             pen = Pen(pill)
@@ -1170,7 +1219,7 @@ class Renderer:
             for k in range(3):
                 pen.rect(self.STATUS_AMBER, (x + 4 + k * 3, y + 2, 2, 4))
             pill.blit(words, (P(32), P(13) - words.get_height() // 2))
-            self._pill_busy = pill
+            cache[key] = pill
         return pill
 
     LEVEL_NAMES = {"volume": "Volume", "brightness": "Brightness", "warmth": "Night light"}
@@ -1583,40 +1632,50 @@ class Renderer:
         """The clock bottom left, the battery bottom right, on the hints' line (layout B)."""
         from .art import text
         mid = P(462)
-        clock = text(P(22), self.clock_text(), (240, 240, 244))
-        self._shadowed(c, P(22), self.clock_text(), (P(self.STATUS_X), mid - clock.get_height() // 2))
+        sk = self._status_k()
+        cs, bs = round(P(22) * sk), round(P(18) * sk)
+        clock = text(cs, self.clock_text(), (240, 240, 244), True)
+        self._shadowed(c, cs, self.clock_text(), (P(self.STATUS_X), mid - clock.get_height() // 2), printed=True)
         level = self.battery()
         if level is None:
             return
-        txt = text(P(18), f"{level}%", (230, 230, 234))
+        txt = text(bs, f"{level}%", (230, 230, 234), True)
         x = self.w - P(self.STATUS_X) - txt.get_width()
         if self._middle is not None:                   # a finger's buttons are there: beside the clock
             x = P(self.STATUS_X) + clock.get_width() + P(60)
-        self._shadowed(c, P(18), f"{level}%", (x, mid - txt.get_height() // 2), (230, 230, 234))
+        self._shadowed(c, bs, f"{level}%", (x, mid - txt.get_height() // 2), (230, 230, 234), printed=True)
         # owner 2026-11-22: four segments, the lightning bolt inside while charging (battery_icon.py)
         from .battery_icon import icon as battery_icon
         bat = battery_icon(level, self.charging())
         c.blit(bat, (x - P(8) - bat.get_width(), mid - bat.get_height() // 2))
 
-    def _status_edges(self) -> tuple:
+    def _status_k(self) -> float:
+        """The bottom clock's and battery's Text size this frame: the hints pick it (_hints: at Large / Largest the hints keep
+        at least Medium's size first, SP 5 2026-12-18; the clock and battery grow with what is left); else the Text size."""
+        from .art import TEXT_SCALE
+        m = getattr(self, "_fm", None)
+        return (m or {}).get("status_k", TEXT_SCALE[0])
+
+    def _status_edges(self, sk: float | None = None) -> tuple:
         """(left, right) of the bottom line's free part: between the clock and the battery at their widest, so the hints
-        never change as the minutes or the charge do."""
+        never change as the minutes or the charge do. `sk`: their Text size (None = this frame's)."""
         from .art import text
         from .battery_icon import icon as battery_icon
+        sk = self._status_k() if sk is None else sk
         clock = "00:00" + "".join(ch for ch in self.clock_text() if not (ch.isdigit() or ch == ":"))
-        left = P(self.STATUS_X) + text(P(22), clock, (240, 240, 244)).get_width() + P(8)
+        left = P(self.STATUS_X) + text(round(P(22) * sk), clock, (240, 240, 244), True).get_width() + P(8)
         right = self.w - P(self.STATUS_X)
         if self.battery() is not None:
-            right -= text(P(18), "100%", (230, 230, 234)).get_width() + P(8) + battery_icon(100, False).get_width() + P(8)
+            right -= text(round(P(18) * sk), "100%", (230, 230, 234), True).get_width() + P(8) + battery_icon(100, False).get_width() + P(8)
         return left, right
 
-    def _shadowed(self, c, size, words, at, colour=(240, 240, 244)) -> None:
+    def _shadowed(self, c, size, words, at, colour=(240, 240, 244), printed=False) -> None:
         """Text with a soft dark shadow, so it reads on light backgrounds too."""
         from .art import text
-        sh = text(size, words, (0, 0, 0)).copy()
+        sh = text(size, words, (0, 0, 0), printed).copy()
         sh.set_alpha(150)
         c.blit(sh, (at[0] + P(1), at[1] + P(2)))
-        c.blit(text(size, words, colour), at)
+        c.blit(text(size, words, colour, printed), at)
 
     def _dots(self, c, app):
         n = add_system.dot_count(app)
@@ -1713,33 +1772,94 @@ class Renderer:
     def _hints(self, c, items, mid=None, record=True):
         """Key hints centred on the bottom line, between the clock and the battery (layout B,
         2026-11-21); the gaps shrink if a long set would reach either of them. Keys 12 px /
-        words 15 px since 2026-11-22, so six hints fit (owner: "make the button icons smaller")."""
+        words 15 px since 2026-11-22, so six hints fit (owner: "make the button icons smaller").
+        Text size (2026-12-18): the row grows with it only as far as its line has room (`k`, down to the letters as drawn),
+        so a Large / Largest row never runs into the clock or the battery; then the shorter words as before."""
+        from . import art as _art
         items = hint_keys.shown(items)
         status = mid is None                    # the clock and the battery are on this line too
         mid = P(462) if mid is None else mid    # the bottom line, or just above the console bar (real px)
-        def made(size, words):
+        def made(size, words, k):
             parts = []
             for key, label in items:
-                kimg = text(P(size), hint_keys.name(key), (20, 20, 24))   # keyboard: the real key's name
-                parts.append((kimg, max(P(18), kimg.get_width() + P(10)), text(P(15), words.get(label, label), (215, 215, 220))))
+                kimg = text(P(round(size * k)), hint_keys.name(key), (20, 20, 24), True)   # keyboard: the real key's name
+                parts.append((kimg, max(P(round(18 * k)), kimg.get_width() + P(10)),
+                              text(P(round(15 * k)), words.get(label, label), (215, 215, 220), True)))
             return parts, sum(kw + P(5) + limg.get_width() for _, kw, limg in parts)
 
-        size = 12
-        parts, body = made(size, {})
+        top = _art.TEXT_SCALE[0]
+        left, right = self._status_edges(top) if status else (P(10), self.w - P(10))
         room = self.w - 2 * P(150)               # clear of the clock (left) and battery (right)
-        gap = P(14) if len(parts) < 2 else max(P(5), min(P(14), (room - body) // (len(parts) - 1)))
-        x = (self.w - body - gap * (len(parts) - 1)) // 2
-        if status and any(label in SHORT_HINTS for _, label in items):
-            left, right = self._status_edges()
-            if x < left or x + body + gap * (len(parts) - 1) > right:      # it would reach them: shorter words
-                size = 11
-                parts, body = made(size, SHORT_HINTS)
-                gap = max(P(3), min(P(14), (right - left - body) // (len(parts) - 1)))
+
+        def placed(size, words, k):
+            """(size, parts, body, gap, x, fits) for these words at Text size `k`."""
+            parts, body = made(size, words, k)
+            if status and words and len(parts) > 1:     # the shorter words: spread between the clock and battery, as Medium
+                gap = max(P(3), min(P(14), (right - left - body) // (len(parts) - 1)))      # has always drawn them
                 wide = body + gap * (len(parts) - 1)
                 x = max(left, min((self.w - wide) // 2, right - wide))
+                return size, parts, body, gap, x, x >= left and x + wide <= right
+            gap = P(14) if len(parts) < 2 else max(P(5), min(P(14), (room - body) // (len(parts) - 1)))
+            x = (self.w - body - gap * (len(parts) - 1)) // 2
+            if status and len(parts) > 1 and (x < left or x + body + gap * (len(parts) - 1) > right):
+                gap = max(P(3), min(P(14), (right - left - body) // (len(parts) - 1)))   # tighter, between the clock and battery
+                x = max(left, min((self.w - body - gap * (len(parts) - 1)) // 2, right - body - gap * (len(parts) - 1)))
+            fits = not status or (x >= left and x + body + gap * (max(1, len(parts)) - 1) <= right)
+            return size, parts, body, gap, x, fits
+
+        def layout(k):
+            """Today's rules at Text size `k`: the full words; where the row would reach the clock or the battery, the
+            shorter words (SHORT_HINTS, owner's pick "B" 2026-11-23)."""
+            parts, body = made(12, {}, k)
+            gap = P(14) if len(parts) < 2 else max(P(5), min(P(14), (room - body) // (len(parts) - 1)))
+            x = (self.w - body - gap * (len(parts) - 1)) // 2
+            if status and any(label in SHORT_HINTS for _, label in items):
+                if x < left or x + body + gap * (len(parts) - 1) > right:         # it would reach them: shorter words
+                    return placed(11, SHORT_HINTS, k)
+            fits = not status or (x >= left and x + body + gap * (max(1, len(parts)) - 1) <= right)
+            return 12, parts, body, gap, x, fits                                 # (the full words: never squeezed, as before)
+
+        k = top
+        sk = top                                 # the clock's and battery's size on this line (_status_k)
+        if top <= 1.0:                           # Small / Medium: exactly as drawn before
+            size, parts, body, gap, x, fits = layout(k)
+        else:                                    # Large / Largest (owner's pick A, 2026-12-18): the row grows only as far as its
+            steps = [top]                        # line has room, with the words Medium shows on this screen
+            while steps[-1] > 0.8:
+                steps.append(max(0.8, round(steps[-1] - 0.05, 2)))
+            left, right = self._status_edges(1.0) if status else (left, right)
+            short = layout(1.0)[0] == 11         # Medium already needs the shorter words here (a 640 screen's shelf)
+            fits = False
+            if status:                           # the hints at Medium's size or more come first (SP 5: at 640 they got tiny
+                for sk in [s for s in steps if s >= 1.0]:      # beside a Largest clock): the clock / battery grow with what is left
+                    left, right = self._status_edges(sk)
+                    for k in [s for s in steps if s >= 1.0]:
+                        size, parts, body, gap, x, fits = placed(11, SHORT_HINTS, k) if short else placed(12, {}, k)
+                        if fits:
+                            break
+                    if fits:
+                        break
+            if not fits and status:              # not even Medium's row fits beside a Medium clock (a 640 game shelf):
+                sk, k = 1.0, 1.0                 # the whole line exactly as Medium draws it, never smaller (SP 5 2026-12-18)
+                left, right = self._status_edges(1.0)
+                size, parts, body, gap, x, fits = layout(1.0)
+                fits = True
+            if not fits:
+                for k in steps:
+                    if k < 1.0 and not short:    # the full words fit at Medium: never smaller than that
+                        break
+                    size, parts, body, gap, x, fits = placed(11, SHORT_HINTS, k) if short else placed(12, {}, k)
+                    if fits:
+                        break
+            if not fits:
+                k = 1.0
+                size, parts, body, gap, x, fits = layout(k)
+        if status and getattr(self, "_fm", None) is not None:
+            self._fm["status_k"] = sk
         boxes = []
+        h, pad = P(round(18 * k)), P(round(10 * k))
         for (key, _), (kimg, kw, limg) in zip(items, parts):
-            hint_keys.key(c, x, mid, key, P(size), (20, 20, 24), (225, 225, 230), P(18), P(10), P(18))
+            hint_keys.key(c, x, mid, key, P(round(size * k)), (20, 20, 24), (225, 225, 230), h, pad, h, printed=True)
             c.blit(limg, (x + kw + P(5), mid - limg.get_height() // 2))
             boxes.append((pygame.Rect(x, mid - P(12), kw + P(5) + limg.get_width(), P(24)), key))
             x += kw + P(5) + limg.get_width() + gap

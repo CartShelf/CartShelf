@@ -227,6 +227,31 @@ def draw_theme_pieces(panel) -> dict:
     return out
 
 
+def text_percent() -> int:
+    """The Text size CartShelf draws with now (art.TEXT_SCALE), in percent."""
+    from .. import art
+    return int(round(art.TEXT_SCALE[0] * 100))
+
+
+def text_look() -> str:
+    """The Text size's part of a kit's look (2026-12-18): "" at 100 % (kits drawn before it stay good), else "-t110"."""
+    size = text_percent()
+    return "" if size == 100 else f"-t{size}"
+
+
+def use_text(percent) -> None:
+    """A drawing child (draw.py): letters at CartShelf's Text size (game.json / the view's "text"; 100 when missing)."""
+    from .. import art
+    try:
+        percent = int(percent or 100)
+    except (TypeError, ValueError):
+        percent = 100
+    if text_percent() != percent:
+        from .. import menu_look
+        art.set_text_scale(percent)
+        menu_look.clear()
+
+
 def look_of(panel) -> str:
     """Which look a base kit was drawn for: "plain", or a short hash of the themed panel's pixels."""
     if panel is None:
@@ -351,7 +376,7 @@ def ctl_words() -> dict:
     """What ctl.kit was drawn for: drawn again when the tab's words or chips change."""
     from . import controls, menu
     return {"help": dict(menu.CTL_HELP), "labels": ctl_labels(), "holds": {g: [list(r) for r in rows] for g, rows in
-            controls.HOLD_ROWS.items()}, "speed": {k: list(v) for k, v in controls.SPEEDS.items()}, "page": 3}
+            controls.HOLD_ROWS.items()}, "speed": {k: list(v) for k, v in controls.SPEEDS.items()}, "page": 4}   # 4: meta "hold_x"
 
 
 def ctl_labels() -> list:
@@ -393,7 +418,8 @@ def draw_ctl_pieces() -> tuple:
         for v in range(lo, hi + 1, step):
             for on in (0, 1):
                 out[f"ctl_sp_{kind}_{v}_{on}"] = _see(look.ctl_speed_row(v, bool(on), kind))
-    return out, {"at": list(at), "anchors": {n: list(a) for n, a in anchors.items()}, "labels": labels}
+    hold_x = {game: look.hold_layout(game)[0] for game in controls.HOLD_ROWS}   # (the watcher has no pygame: it reads these)
+    return out, {"at": list(at), "anchors": {n: list(a) for n, a in anchors.items()}, "labels": labels, "hold_x": hold_x}
 
 
 def battery_key(level: int, charging: bool) -> str:
@@ -438,8 +464,9 @@ def ach_hash(ach: dict) -> str:
     that earns one needs no new drawing)."""
     import hashlib
     keep = [{k: a.get(k) for k in ("id", "title", "desc", "pct", "points", "icon", "hard")} for a in ach.get("items", [])]
+    text = {"text": ach["text"]} if ach.get("text") not in (None, 100) else {}       # Text size (2026-12-18)
     raw = json.dumps({"v": KIT_VERSION, "source": ach.get("source"), "note": ach.get("note"), "items": keep,
-                      "themed": bool(ach.get("themed"))}, sort_keys=True)
+                      "themed": bool(ach.get("themed")), **text}, sort_keys=True)
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
 
 
@@ -488,11 +515,14 @@ def prepare(data_dir, title: str, info: str, extra: dict | None = None, panel=No
     plain one. Never raises."""
     from .. import safe_fs
     d = folder(data_dir)
-    look = look_of(panel)
+    look = look_of(panel) + text_look()
+    size = text_percent()
     try:
         d.mkdir(parents=True, exist_ok=True)
         tmp = d / (GAME + ".tmp")
-        tmp.write_text(json.dumps({**(extra or {}), "title": title, "info": info, "themed": panel is not None}), encoding="utf-8")
+        more = {"text": size} if size != 100 else {}         # Text size (2026-12-18): the drawing children use it too
+        tmp.write_text(json.dumps({**(extra or {}), "title": title, "info": info, "themed": panel is not None, **more}),
+                       encoding="utf-8")
         safe_fs.replace(tmp, d / GAME)
         SEE[0] = panel is not None
         pieces, meta = load_kit(d / BASE)
@@ -1040,10 +1070,12 @@ def _ctl_extra(buf, stride, v, pieces, cm) -> None:
     y = geom.CTL_EXTRA_TOP
     mid_off = CTL_ROW_PITCH // 2 - 2               # the Controls tab keeps 38 px rows (look.ctl_extra)
     labels = cm.get("labels", [])
-    chip_x = geom.ctl_hold_at(v.get("hold_game"))[0]
+    game = v.get("hold_game")
+    chip_x = (cm.get("hold_x") or {}).get(game) or geom.ctl_hold_at(game)[0]   # (Text size's place, drawn by CartShelf)
     for key, *_ in rows:
         _paste(buf, stride, f"ctl_hb_{key}_{int(sel == 'hold:' + key)}", ROW_X, y, pieces)
-        _paste(buf, stride, f"ctl_hw_{key}", ROW_X, y + mid_off - 12, pieces)
+        if f"ctl_hw_{key}" in pieces:
+            _paste(buf, stride, f"ctl_hw_{key}", ROW_X, y + mid_off - pieces[f"ctl_hw_{key}"][1] // 2, pieces)
         label, state = controls.hold_state(v, key)
         name = "ctl_c_0_q" if state == "q" else (f"ctl_c_{labels.index(label)}_{state}" if label in labels else "")
         if name in pieces:

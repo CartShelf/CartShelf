@@ -137,7 +137,9 @@ def _hints(c, pairs, r) -> None:
     """The card's own hints, centred on its last line: what was used last, a keyboard or a controller (hint_keys.py)."""
     from . import hint_keys, pointer
     f = font(Px(15))
-    size = lambda key: max(Px(20), font(Px(13)).size(hint_keys.name(key))[0] + Px(12))     # noqa: E731
+    from .art import TEXT_SCALE
+    k = TEXT_SCALE[0]                                     # (hint_keys.key grows the key with its letters)
+    size = lambda key: max(round(Px(20) * k), text(round(Px(13) * k), hint_keys.name(key), INK, True).get_width() + round(Px(12) * k))   # noqa: E731
     x = r.centerx - (sum(size(k) + Px(6) + f.size(w)[0] for k, w in pairs) + Px(22) * (len(pairs) - 1)) // 2
     mid = r.bottom - Px(24)
     for k, words in pairs:
