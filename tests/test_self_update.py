@@ -275,6 +275,7 @@ class AfterAStart(Tmp):
                 mock.patch.object(fail_screen, "fb_geometry", return_value=(72, 48, 96)), \
                 mock.patch.object(self_update, "refresh_scripts") as refresh:
             self_update.after_start(app)
+            app._scripts_thread.join(10)
         self.assertTrue((self.data / "update" / f"ok-{__version__}").is_file())
         app.notify.assert_called_once()
         refresh.assert_called_once()
@@ -303,6 +304,7 @@ class AfterAStart(Tmp):
                 mock.patch.object(fail_screen, "fb_geometry", return_value=None), \
                 mock.patch.object(self_update, "refresh_scripts", side_effect=RuntimeError("boom")):
             self_update.after_start(app)
+            app._scripts_thread.join(10)
         text = log_file.read_text(encoding="utf-8")
         self.assertIn("WARNING cartshelf.self_update: update: fell back after 9.9.9 didn't start", text)
         self.assertIn(f"update: CartShelf {__version__} started fine after a fall-back (note shown)", text)
@@ -570,6 +572,28 @@ class FailScreens(Tmp):
                 mock.patch.object(fail_screen, "_write", side_effect=AssertionError("written on the main thread")):
             self_update.after_start(app)
         self.assertIsInstance(app._fail_job, fail_screen.Job)
+
+    def test_start_scripts_are_refreshed_on_a_thread(self):
+        # SP 4 2026-12-19: a 444 ms start-up frame had refresh_scripts > device.boot_script_installed (a file read) in its stack
+        app = SimpleNamespace(cfg=SimpleNamespace(data_dir=self.data, roms_dir=self.data / "roms", dry_run=False, profile="rg34xx-sp"),
+                              notify=mock.Mock(), _after=None, whats_new=None)
+        main, ran_on, go = threading.current_thread(), [], threading.Event()
+
+        def slow():
+            go.wait(10)                                                     # a slow SD card / bash -n
+            ran_on.append(threading.current_thread())
+            return []
+        with mock.patch("cartshelf.config.on_device", return_value=True), \
+                mock.patch("cartshelf.menus.knulli_build", return_value=True), \
+                mock.patch("cartshelf.update_check.after_start"), mock.patch("cartshelf.whats_new.start"), \
+                mock.patch.object(fail_screen, "start", return_value=None), \
+                mock.patch.object(self_update, "refresh_scripts", side_effect=slow):
+            self_update.after_start(app)                                    # returns while the refresh still waits
+            self.assertEqual(ran_on, [])
+            go.set()
+            app._scripts_thread.join(10)
+        self.assertEqual(len(ran_on), 1)
+        self.assertIsNot(ran_on[0], main)
 
     def test_after_a_handed_over_game_only_the_ok_mark(self):
         app = SimpleNamespace(cfg=SimpleNamespace(data_dir=self.data, roms_dir=self.data / "roms", dry_run=False, profile="rg34xx-sp"),

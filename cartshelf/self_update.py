@@ -428,6 +428,18 @@ def refresh_scripts(app_dir=None, targets=None, bash="bash") -> list:
     return done
 
 
+def _refresh_quietly() -> None:
+    """refresh_scripts on the start-scripts thread: low priority, and an error only logged."""
+    try:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 19)   # (Linux: this thread only)
+    except (AttributeError, OSError):
+        pass
+    try:
+        refresh_scripts()
+    except Exception as exc:  # noqa: BLE001 - a thread's error must not end the app
+        log.warning("start scripts not refreshed: %s", exc)
+
+
 def after_start(app) -> None:
     """The start-up screen is drawn (App, wall_scene.START_FRAMES), on the handheld itself: this version starts here (mark_ok), the
     one-time note after a fall-back, and the fail screens + README for a start that may not get this far (fail_screen)."""
@@ -451,8 +463,10 @@ def after_start(app) -> None:
         update_check.after_start(app)       # waits for Wi-Fi on a thread, one look at the latest release, a pop-up only if newer
     except Exception as exc:  # noqa: BLE001 - never in the way of the start itself
         log.warning("update check not started: %s", exc)
-    try:
-        refresh_scripts()
+    try:   # on a thread (SP 4 2026-12-19: a 444 ms start-up frame had refresh_scripts' file reads in it; after an update it
+        # also writes and runs bash -n, up to 20 s): files only, nothing the app's frames read
+        app._scripts_thread = threading.Thread(target=_refresh_quietly, name="start-scripts", daemon=True)
+        app._scripts_thread.start()
     except Exception as exc:  # noqa: BLE001 - never in the way of the start itself
         log.warning("start scripts not refreshed: %s", exc)
     try:
