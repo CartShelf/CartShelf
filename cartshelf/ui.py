@@ -1105,7 +1105,14 @@ class Renderer:
     def _status_low(app) -> bool:
         """Screens whose top right is taken (Cart Editor header, search box) show
         the status bottom right instead, where they have room."""
-        return any(getattr(app, k, None) is not None for k in ("studio", "search"))
+        return any(getattr(app, k, None) is not None for k in ("studio", "search")) or Renderer._about_page(app)
+
+    @staticmethod
+    def _about_page(app) -> bool:
+        """A page with the game's / console's small window top right (game_pages.py): the status goes to the bottom right, on the
+        hints' line (SP 4 2026-12-19: the amber pill covered the window)."""
+        menu = getattr(app, "menu", None)
+        return menu is not None and getattr(menu, "about", None) is not None and getattr(app, "entry", None) is None
 
     def _status_where(self, app) -> str:
         info = getattr(getattr(app, "remote", None), "latest", None) or {}
@@ -1120,7 +1127,7 @@ class Renderer:
         if not (ssh or busy):
             return
         low = self._status_low(app)
-        y = self.h - P(18) - P(26) if low else P(16)
+        y = (self.h - P(8) - P(26) if self._about_page(app) else self.h - P(18) - P(26)) if low else P(16)
         x = self.w - P(16)
         if ssh:
             chip = self._status_chip()

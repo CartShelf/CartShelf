@@ -103,6 +103,16 @@ def about_system(app, system):
     return get
 
 
+def _showing(app, game, build):
+    """A page under This game, with the game's small window (SP 4 2026-12-19: Melee's Custom launch settings had none)."""
+    def make():
+        page = build()
+        if page is not None and getattr(page, "about", None) is None:
+            page.about = about(app, game)
+        return page
+    return make
+
+
 def _mark(page, ctx):
     """The small window at the top right (owner 2026-12-19): the game on a game's pages, the console on a system's."""
     page.about = about(ctx.app, ctx.game) if ctx.game is not None else about_system(ctx.app, ctx.system)
@@ -134,6 +144,9 @@ def this_game(app, game) -> Menu:
     items = [it for it in page.items if it.label not in ("Emulator", "While playing")]   # (both are on Settings now)
     tail = {it.label for it in menus.folder_items(app, game) + [menus.hide_item(app, game)]}
     at = next((i for i, it in enumerate(items) if it.label in tail or it.label.endswith("shape")), len(items))
+    for it in items:                    # its other pages (Custom launch settings, Emulator, folders ...) show the game too
+        if it.kind == "submenu" and it.action is not None:
+            it.action = _showing(app, game, it.action)
     new = _section_rows(ctx)
     items[at:at] = new
     while len(items) > menus.THIS_GAME_ROWS + 1:     # (8 rows on This game: the owner's "Allow 8 rows"); a shelf-shape row gives way
@@ -204,7 +217,8 @@ def settings_page(ctx, ends: bool = False) -> Menu:
     out = _change_for(ctx, lambda: settings_page(ctx, ends))
     game = _level_game(ctx)
     if game is not None:
-        out.append(submenu("Emulator", lambda: menus.game_emulator(app, game), f"Which emulator runs {game.title} (this game only)."))
+        out.append(submenu("Emulator", _showing(app, game, lambda: menus.game_emulator(app, game)),
+                           f"Which emulator runs {game.title} (this game only)."))
     else:
         sys_page = menus.system_settings(app, sid)
         out.append(next(it for it in sys_page.items if it.label == "Emulator"))

@@ -220,6 +220,19 @@ class PagesTests(unittest.TestCase):
         self.assertNotIn("Change for", labels)
         self.assertEqual(page.title, BY_ID["nes"].name)
 
+    def test_status_badges_never_cover_the_window(self):
+        from cartshelf.ui import Renderer
+        game = self.open("nes")
+        self.assertTrue(Renderer._status_low(self.app))                 # the >_ chip / amber pill go bottom right here
+        self.app.menu.sel = self.labels().index("Settings")
+        self.app.on_action("a")
+        self.app.menu.sel = self.labels().index("Emulator")
+        self.app.on_action("a")
+        self.assertIsNotNone(getattr(self.app.menu, "about", None))     # pages under This game show the game too
+        self.assertEqual(self.app.menu.about()[1], game.title)
+        self.app.menu = None
+        self.assertFalse(Renderer._status_low(self.app))
+
     def test_every_page_draws_in_both_corners(self):
         for corner in ("left", "right"):
             with mock.patch.object(menu_look, "ABOUT_CORNER", [corner]):
