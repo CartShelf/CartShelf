@@ -457,6 +457,6 @@ def after_start(app) -> None:
         log.warning("start scripts not refreshed: %s", exc)
     try:
         from . import fail_screen
-        fail_screen.prepare(data, app.cfg.roms_dir)
+        app._fail_job = fail_screen.start(data, app.cfg.roms_dir)   # (drawn one a frame by App._render_live, written on a thread)
     except Exception as exc:  # noqa: BLE001 - never in the way of the start itself
         log.warning("fail screens not made: %s", exc)

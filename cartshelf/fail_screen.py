@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
+import threading
 from pathlib import Path
 
 from . import one_pixel, safe_fs  # noqa: F401 - one_pixel: the guard round pygame's smoothscale (draw); safe_fs: atomic saves
@@ -203,7 +205,11 @@ def draw(kind: str, size=(720, 480)):
 def raw(surface, pages: int) -> bytes:
     """BGRX bytes of the surface, repeated for each page of the framebuffer."""
     import pygame
-    rgb = pygame.image.tobytes(surface, "RGB")
+    return bgrx(pygame.image.tobytes(surface, "RGB"), pages)
+
+
+def bgrx(rgb: bytes, pages: int) -> bytes:
+    """RGB bytes as BGRX, repeated for each page: no pygame, so the writer thread can do it."""
     out = bytearray(len(rgb) // 3 * 4)
     out[0::4], out[1::4], out[2::4] = rgb[2::3], rgb[1::3], rgb[0::3]
     out[3::4] = b"\xff" * (len(rgb) // 3)
@@ -225,22 +231,29 @@ def _write(path: Path, data: bytes) -> bool:
         return False
 
 
-# What the screens are made from besides the words: this file, and main.py (tools/install_to_sp.py re-dates it at every install, so a
-# new app always draws them again once). Tests change it.
-SOURCES = (Path(__file__), Path(__file__).resolve().parent.parent / "main.py")
+# What the screens are drawn from besides the words, by CONTENT (owner 2026-12-19, SP 4 perf.log: a 1348 ms frame on the Systems
+# page after an install. main.py's time used to be here, and tools/install_to_sp.py re-dates main.py at every install, so every
+# install drew, read back, hashed and wrote all four 2.7 MB screens on the main thread). A new version is in the stamp anyway
+# (__version__). Tests change it.
+SOURCES = (Path(__file__), Path(__file__).resolve().parent / "logo.py")
 STAMP = "fail-screens.stamp"
 
 
 def stamp(geo, places) -> str:
-    """One line naming everything the screens and READMEs were made from: the version, the screen, the words, the places, SOURCES' times."""
+    """One line naming everything the screens and READMEs were made from: the version, the screen, the words, the places, what
+    SOURCES hold, the font file's size."""
     from . import __version__
     parts = [__version__, repr(geo), readme(), FOOT, RECOVER_FOOT, *(str(p) for p in places)]
     for f in SOURCES:
         try:
-            st = Path(f).stat()
-            parts.append(f"{st.st_mtime_ns}:{st.st_size}")
+            parts.append(hashlib.sha256(Path(f).read_bytes()).hexdigest())
         except OSError:
             parts.append("-")
+    try:
+        from . import art
+        parts.append(str(art._FONT_FILE.stat().st_size))
+    except (OSError, ImportError, AttributeError):
+        parts.append("-")
     return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()
 
 
@@ -258,10 +271,8 @@ def _made(data: Path, geo, places) -> bool:
         return False
 
 
-def prepare(data_dir, roms_dir=None, geometry=None) -> list:
-    """Every screen and the README, made now while CartShelf is healthy. Returns the names written.
-    Only when something they're made from changed (owner 2026-12-03, SP perf.log: drawing, converting, reading back and hashing both
-    2.7 MB screens took one 0.55-0.9 s frame of every start, and wrote nothing): the stamp says what they were made from."""
+def _plan(data_dir, roms_dir=None, geometry=None):
+    """(data, geo, places, stamp) when the screens need making, None when the stamp says they are made (one small read)."""
     data = Path(data_dir)
     geo = geometry if geometry is not None else fb_geometry()
     places = [data]
@@ -270,14 +281,28 @@ def prepare(data_dir, roms_dir=None, geometry=None) -> list:
     want = stamp(geo, places)
     try:
         if (data / STAMP).read_text(encoding="utf-8").strip() == want and _made(data, geo, places):
-            return []
+            return None
     except OSError:
         pass
+    return data, geo, places, want
+
+
+def _drawers(geo):
+    """[(file name, draw())] for every screen at the framebuffer's size (none without a usable framebuffer)."""
+    if geo is None:
+        return []
+    w, h, _vh = geo
+    return ([(f"fail-{k}.bgrx", (lambda k=k: draw(k, (w, h)))) for k in PAGES]
+            + [(f"fail-{k}.bgrx", (lambda k=k: draw_recover(k, (w, h)))) for k in RECOVER])
+
+
+def _finish(data: Path, geo, places, want, rgbs) -> list:
+    """Converts, compares and writes (no pygame: the writer thread runs this); the stamp once everything is there."""
     written = []
     if geo is not None:
-        w, h, vh = geo
-        for name, surface in surfaces((w, h)).items():
-            if _write(data / name, raw(surface, vh // h)):
+        _w, h, vh = geo
+        for name, rgb in rgbs:
+            if _write(data / name, bgrx(rgb, vh // h)):
                 written.append(name)
     for place in places:
         if _write(place / README, readme().encode("utf-8")):
@@ -290,3 +315,75 @@ def prepare(data_dir, roms_dir=None, geometry=None) -> list:
         except OSError as exc:
             log.warning("%s not written: %s", STAMP, exc)
     return written
+
+
+def prepare(data_dir, roms_dir=None, geometry=None) -> list:
+    """Every screen and the README, made now while CartShelf is healthy, all at once (tests, tools). Returns the names written.
+    Only when something they're made from changed (owner 2026-12-03, SP perf.log: drawing, converting, reading back and hashing both
+    2.7 MB screens took one 0.55-0.9 s frame of every start, and wrote nothing): the stamp says what they were made from.
+    The app itself uses start(): one screen drawn a frame, the rest on a thread."""
+    plan = _plan(data_dir, roms_dir, geometry)
+    if plan is None:
+        return []
+    import pygame
+    data, geo, places, want = plan
+    rgbs = [(name, pygame.image.tobytes(make(), "RGB")) for name, make in _drawers(geo)]
+    return _finish(data, geo, places, want, rgbs)
+
+
+_busy = threading.Lock()   # one writer at a time (a second start while one still writes: that start leaves it be)
+
+
+class Job:
+    """The app's way (owner 2026-12-19, SP 4: one 1348 ms frame after an install): step() on the main thread draws ONE screen a
+    frame (pygame and its fonts stay on the main thread); after the last one a low-priority thread converts, reads back, hashes and
+    writes them (the slow part: SD card), then the stamp."""
+
+    def __init__(self, plan):
+        self.data, self.geo, self.places, self.want = plan
+        self._todo = _drawers(self.geo)
+        self._rgbs = []
+        self.thread = None
+
+    def step(self) -> bool:
+        """One screen drawn; True once everything is handed to the writer thread (or it failed): drop the job then."""
+        held = False
+        try:
+            if self._todo:
+                import pygame
+                name, make = self._todo.pop(0)
+                self._rgbs.append((name, pygame.image.tobytes(make(), "RGB")))
+                if self._todo:
+                    return False
+            if not _busy.acquire(blocking=False):
+                return True                  # (another writer still running: the next start looks again)
+            held = True
+            self.thread = threading.Thread(target=self._run, name="fail-screens", daemon=True)
+            self.thread.start()
+        except Exception as exc:  # noqa: BLE001 - never in the way of the app
+            log.warning("fail screens not made: %s", exc)
+            self._todo, self._rgbs = [], []
+            if held:
+                _busy.release()
+        return True
+
+    def _run(self) -> None:
+        try:
+            try:
+                os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 19)   # (Linux: this thread only)
+            except (AttributeError, OSError):
+                pass
+            _finish(self.data, self.geo, self.places, self.want, self._rgbs)
+        except Exception as exc:  # noqa: BLE001 - a thread's error must not end the app
+            log.warning("fail screens not made: %s", exc)
+        finally:
+            self._rgbs = []
+            _busy.release()
+
+
+def start(data_dir, roms_dir=None, geometry=None):
+    """A Job when the screens need making (the app calls job.step() once a frame), else None (the usual start: one small read)."""
+    if _busy.locked():
+        return None
+    plan = _plan(data_dir, roms_dir, geometry)
+    return Job(plan) if plan is not None else None

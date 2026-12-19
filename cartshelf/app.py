@@ -3697,6 +3697,9 @@ class App:
             self_update.after_start(self)          # this version starts here: the update's ok mark, the fail screens (handheld)
             from . import port_store_ui
             port_store_ui.after_start(self)        # the private port store's quiet look for the UPDATE badge (key saved, 6 h)
+        job = getattr(self, "_fail_job", None)
+        if job is not None and job.step():         # the fail screens, when an install changed them: one drawn a frame, then a thread
+            self._fail_job = None
         from . import poster_look
         poster_look.set_state(scene=self.theme.scene, on=self.build != "lite")   # posters: taped on a wall, pinned on a desk
         page = getattr(self, "page", None)

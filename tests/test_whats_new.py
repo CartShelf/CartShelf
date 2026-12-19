@@ -364,7 +364,7 @@ class AfterStart(unittest.TestCase):
             with mock.patch("cartshelf.config.on_device", return_value=True), \
                     mock.patch("cartshelf.menus.knulli_build", return_value=True), \
                     mock.patch.object(self_update, "refresh_scripts", return_value=[]), \
-                    mock.patch("cartshelf.fail_screen.prepare", return_value=None):
+                    mock.patch("cartshelf.fail_screen.start", return_value=None):
                 self_update.after_start(app)
             self.assertIsNotNone(app.whats_new)
             self.assertEqual(app.whats_new.version, __version__)

@@ -7,6 +7,7 @@ import logging
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import zipfile
@@ -277,6 +278,10 @@ class AfterAStart(Tmp):
         self.assertTrue((self.data / "update" / f"ok-{__version__}").is_file())
         app.notify.assert_called_once()
         refresh.assert_called_once()
+        self.assertFalse((self.data / "fail-update.bgrx").exists())        # not on the main thread (SP 4 2026-12-19)
+        while not app._fail_job.step():                                    # App._render_live, one a frame
+            pass
+        app._fail_job.thread.join(10)
         self.assertEqual((self.data / "fail-update.bgrx").stat().st_size, 72 * 96 * 4)
 
     def test_the_fall_back_reaches_the_log_file(self):
@@ -467,7 +472,10 @@ class FailScreens(Tmp):
                 self.assertEqual(redrawn.call_count, 2)
                 fail_screen.prepare(self.data, geometry=(72, 48, 48))
                 self.assertEqual(redrawn.call_count, 2)
-                os.utime(src, ns=(1, 1))                                                        # an install re-dates main.py
+                os.utime(src, ns=(1, 1))                                                        # an install re-dates a file:
+                fail_screen.prepare(self.data, geometry=(72, 48, 48))                           # not drawn again (SP 4 12-19)
+                self.assertEqual(redrawn.call_count, 2)
+                src.write_text("y")                                                             # what it holds changed
                 fail_screen.prepare(self.data, geometry=(72, 48, 48))
                 self.assertEqual(redrawn.call_count, 4)
                 with mock.patch.object(fail_screen, "FOOT", "other words"):                     # new words
@@ -485,11 +493,89 @@ class FailScreens(Tmp):
                 self.assertEqual(redrawn.call_count, 14)
                 self.assertTrue((self.data / "fail-knulli.bgrx").is_file())
 
+    def test_an_install_that_re_dates_main_py_draws_nothing(self):
+        # owner 2026-12-19, SP 4 perf.log: a 1348 ms frame after an install (install_to_sp re-dates main.py; main.py's time was in
+        # the stamp, so all four 2.7 MB screens were drawn, read back, hashed and written on the main thread)
+        pygame.init()
+        art._fonts.clear()
+        geo = (72, 48, 96)
+        main_py = Path(fail_screen.__file__).resolve().parent.parent / "main.py"
+        self.assertNotIn(main_py, [Path(f).resolve() for f in fail_screen.SOURCES])
+        src = self.data.parent / "logo.py"
+        src.write_text("x")
+        with mock.patch.object(fail_screen, "SOURCES", (src,)):
+            fail_screen.prepare(self.data, geometry=geo)
+            os.utime(src, ns=(1, 1))                                        # re-dated, same bytes
+            self.assertIsNone(fail_screen.start(self.data, geometry=geo))
+            src.write_text("y")                                             # new bytes: drawn again
+            self.assertIsNotNone(fail_screen.start(self.data, geometry=geo))
+
+    def test_the_app_draws_one_screen_a_frame_and_writes_on_a_thread(self):
+        pygame.init()
+        art._fonts.clear()
+        geo = (72, 48, 96)
+        main = threading.current_thread()
+        drawn_on, written_on = [], []
+        real_draw, real_recover, real_write = fail_screen.draw, fail_screen.draw_recover, fail_screen._write
+
+        def spy(real, where):
+            def call(*a, **k):
+                where.append(threading.current_thread())
+                return real(*a, **k)
+            return call
+        with mock.patch.object(fail_screen, "draw", spy(real_draw, drawn_on)), \
+                mock.patch.object(fail_screen, "draw_recover", spy(real_recover, drawn_on)), \
+                mock.patch.object(fail_screen, "_write", spy(real_write, written_on)):
+            job = fail_screen.start(self.data, geometry=geo)
+            self.assertIsNotNone(job)
+            self.assertEqual(written_on, [])                                # nothing touches the disk yet
+            steps = [job.step() for _ in range(4)]
+            self.assertEqual(steps, [False, False, False, True])          # one screen a frame, the 4th hands it over
+            self.assertEqual(len(drawn_on), 4)
+            self.assertTrue(all(t is main for t in drawn_on))              # pygame stays on the main thread
+            self.assertIsNone(fail_screen.start(self.data, geometry=geo))  # while it writes: no second writer
+            job.thread.join(10)
+        self.assertFalse(job.thread.is_alive())
+        self.assertEqual(len(written_on), 5)                               # 4 screens + the README
+        self.assertTrue(all(t is not main for t in written_on))
+        for kind in ("update", "knulli", "recover", "badstart"):
+            p = self.data / f"fail-{kind}.bgrx"
+            self.assertEqual(p.stat().st_size, 72 * 96 * 4)
+        s = fail_screen.draw("knulli", (72, 48))
+        self.assertEqual((self.data / "fail-knulli.bgrx").read_bytes(), fail_screen.raw(s, 2))   # same bytes as the old way
+        self.assertTrue((self.data / fail_screen.STAMP).is_file())
+        self.assertIsNone(fail_screen.start(self.data, geometry=geo))      # done: the next start is one small read
+        self.assertEqual(fail_screen.prepare(self.data, geometry=geo), [])
+
+    def test_a_job_that_fails_lets_the_app_go_on(self):
+        pygame.init()
+        art._fonts.clear()
+        job = fail_screen.start(self.data, geometry=(72, 48, 96))
+        with mock.patch.object(fail_screen, "draw", side_effect=RuntimeError("no font")):
+            self.assertTrue(job.step())                                     # dropped, no exception
+        self.assertFalse(fail_screen._busy.locked())
+        self.assertFalse((self.data / fail_screen.STAMP).exists())        # tried again next start
+        self.assertIsNotNone(fail_screen.start(self.data, geometry=(72, 48, 96)))
+
+    def test_after_start_leaves_the_screens_to_the_job(self):
+        app = SimpleNamespace(cfg=SimpleNamespace(data_dir=self.data, roms_dir=self.data / "roms", dry_run=False, profile="rg34xx-sp"),
+                              notify=mock.Mock(), _after=None, whats_new=None)
+        with mock.patch("cartshelf.config.on_device", return_value=True), \
+                mock.patch("cartshelf.menus.knulli_build", return_value=True), \
+                mock.patch.object(self_update, "refresh_scripts", return_value=[]), \
+                mock.patch("cartshelf.update_check.after_start"), \
+                mock.patch("cartshelf.whats_new.start"), \
+                mock.patch.object(fail_screen, "fb_geometry", return_value=(72, 48, 96)), \
+                mock.patch.object(fail_screen, "prepare", side_effect=AssertionError("written on the main thread")), \
+                mock.patch.object(fail_screen, "_write", side_effect=AssertionError("written on the main thread")):
+            self_update.after_start(app)
+        self.assertIsInstance(app._fail_job, fail_screen.Job)
+
     def test_after_a_handed_over_game_only_the_ok_mark(self):
         app = SimpleNamespace(cfg=SimpleNamespace(data_dir=self.data, roms_dir=self.data / "roms", dry_run=False, profile="rg34xx-sp"),
                               notify=mock.Mock(), _after={"code": 0})
         with mock.patch("cartshelf.config.on_device", return_value=True), \
-                mock.patch.object(fail_screen, "prepare") as prep, mock.patch.object(self_update, "refresh_scripts") as refresh:
+                mock.patch.object(fail_screen, "start") as prep, mock.patch.object(self_update, "refresh_scripts") as refresh:
             self_update.after_start(app)
         self.assertTrue((self.data / "update" / f"ok-{__version__}").is_file())
         prep.assert_not_called()
