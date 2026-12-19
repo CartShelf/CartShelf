@@ -1,5 +1,31 @@
 {
   "_about": "Made by tools/release_notes.py sync from the GitHub releases' 'Notable changes' lists: edit the release notes, not this file. Newest version first; inside a version, most important first. rank 1 = notable, 3 = smaller (shown only after a one-version update). importance 1-100 = how much a slide matters across versions (a long jump shows the 6 highest): set in the release's notes file (never shown on the page or a card), then kept here.",
+  "0.9.14": [
+    {
+      "icon": "",
+      "head": "Settings and Shortcuts",
+      "line": "Change rewind, save state and other MENU + button shortcuts on This game and in the in-game menu, without EmulationStation.",
+      "where": "START > This game, or MENU in a game",
+      "rank": 1,
+      "importance": 75
+    },
+    {
+      "icon": "",
+      "head": "DS shortcuts",
+      "line": "Move DraStic's shortcuts, and a new touch cursor on the D-pad.",
+      "where": "START > This game on a DS game",
+      "rank": 1,
+      "importance": 45
+    },
+    {
+      "icon": "",
+      "head": "Why no achievements",
+      "line": "The in-game Achievements tab now says why a game has none.",
+      "where": "MENU in a game > Achievements",
+      "rank": 3,
+      "importance": 20
+    }
+  ],
   "0.9.13": [
     {
       "icon": "controllers",
