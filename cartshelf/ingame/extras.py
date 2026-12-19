@@ -70,7 +70,7 @@ def _ra(app, game):
         return None
     rid = active.ra_id(getattr(game, "key", ""))
     if rid is None:
-        return None
+        return _why_none(active, game)
     user = ra_menus.web_user(app)                  # as the RA pages: accounts.json ra_user, else Knulli's user name (the SP)
     detail = ra_progress.RAStore(app.cfg.data_dir).load_game(user, rid) if user else {}
     items = [{"id": str(a.get("id")), "title": a.get("title", ""), "desc": a.get("description", ""), "earned": bool(a.get("earned")),
@@ -78,6 +78,24 @@ def _ra(app, game):
              for a in (detail.get("achievements") or []) if isinstance(a, dict)]
     return {"source": "ra", "items": items, "ra_id": rid, "user": user, "fetched_at": detail.get("fetched_at"),
             "accounts": str(ra_menus.accounts_path(app))}
+
+
+WHY = {"wrong_version": "wrong_version", "unsupported": "cant_check", "error": "cant_check", "pending": "not_checked",
+       "no_list": "no_list"}            # why_none's status -> the tab's line (kit.WHY_WORDS); no_set / off: None ("No achievements")
+
+
+def _why_none(active, game):
+    """No RA game for this file: say why on the tab (owner 2026-12-18, Mario vs. Donkey Kong (USA) has none because RA supports
+    only the Europe file). source "ra_why": the watcher fetches nothing for it; ach["words"] is drawn into game.kit (kit.prepare), else the tab falls back
+    to "No achievements". None = "No achievements" (RA has no game of that name, or RA isn't set up)."""
+    sys_id = getattr(getattr(game, "system", None), "id", "") or ""
+    why = active.why_none(getattr(game, "key", ""), sys_id, getattr(game, "path", "") or "", getattr(game, "title", "") or "")
+    status = WHY.get(why.get("status"))
+    if status is None:
+        return None
+    from . import kit
+    words = kit.wrong_version_words(why.get("versions") or []) if status == "wrong_version" else kit.WHY_WORDS[status]
+    return {"source": "ra_why", "items": [], "status": status, "words": words}
 
 
 def game_data(app, game) -> dict:
@@ -97,11 +115,30 @@ def game_data(app, game) -> dict:
         controls.write_port_file(out["controls"])      # (a port with hold rows: its file as the store says, before it starts)
     except Exception as exc:       # noqa: BLE001 - no layer, the game's own buttons
         log.warning("in-game menu: controls not prepared: %s", exc)
+    try:                           # Settings / Shortcuts tabs (owner 2026-12-18): what runs it, its rows (emu_rows) and level names
+        out["settings"] = settings_data(app, game)
+    except Exception as exc:       # noqa: BLE001 - the menu without those two tabs
+        log.warning("in-game menu: settings not prepared: %s", exc)
     try:
         out["ach"] = achievements(app, game)
     except Exception as exc:       # noqa: BLE001
         log.warning("in-game menu: This game / achievements not prepared: %s", exc)
     return out
+
+
+def settings_data(app, game) -> dict | None:
+    """{"sid", "short", "file", "ra", "rows"}: None for ports (owner 2026-12-18: Controls only) and games CartShelf doesn't run
+    through Knulli (a PC's own, demo games)."""
+    from .. import emu_rows
+    sysm = getattr(game, "system", None)
+    sid = getattr(sysm, "id", "")
+    if not sid or sid == "ports" or getattr(game, "demo", False) or getattr(game, "path", None) is None:
+        return None
+    conf, cores, file = app.device.conf, app.device.cores(), game.path.name
+    return {"sid": sid, "short": getattr(sysm, "short", sid), "file": file,
+            "ra": emu_rows.is_retroarch(conf, cores, sid, file), "rows": emu_rows.spec(conf, cores, sid, file),
+            "ds": emu_rows.emulator(conf, cores, sid, file) == "advanced_drastic",      # DraStic's own shortcuts (drastic_keys)
+            "sys_rows": emu_rows.spec(conf, cores, sid, "")}
 
 
 # -- back in CartShelf ------------------------------------------------------------------------------------------------------------

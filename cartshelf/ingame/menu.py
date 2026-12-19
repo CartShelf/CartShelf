@@ -1,7 +1,8 @@
 """The in-game menu's rows and cursor (owner's mock-ups 1 / 2a, 2026-12-01), as data: what is drawn and what a key does. Nothing here
 draws or touches the game.
 
-Rows: Resume / Save state / Load state "N min ago" (RetroArch games only) / Brightness / Volume / Sleep (when SLEEP) / Quit game. Up / Down move
+Rows: Resume / Save state / Load state "N min ago" / Rewind (RetroArch games only) / Brightness / Volume / Sleep (when SLEEP) /
+RetroArch menu (RetroArch games only) / Quit game. Up / Down move
 (and wrap: Up from Resume is Quit game), Left / Right change a slider at once, A does a row, B resumes. Quit game asks once on its own
 row ("Press A again"), no extra page (fewest clicks; a quit loses unsaved progress).
 
@@ -14,8 +15,13 @@ from . import geom, pad
 
 HELP = {
     "resume": "Back to the game, right where you were.",
-    "save": "Left / Right: the slot. A saves into it (a state already there is replaced) and goes back to the game.",
+    "save": "Left / Right: the slot. A saves into it (a state already there is replaced). While playing: MENU + Y.",
     "load": "Left / Right: the slot. A loads it and goes back to the game.",
+    # Rewind and RetroArch menu (owner 2026-12-18: "I don't want anyone to ever have to open EmulationStation for anything"; a gift
+    # SP's friend opened it to find rewind). The help lines name RetroArch's own shortcuts too, so nobody needs to look them up.
+    "rewind": "Left / Right: how far. A goes back that far. While playing: hold MENU + Left.",
+    "rewind_off": "Rewind is off for this system. A turns it on: it works from the game's next start.",
+    "ra_menu": "RetroArch's own menu. Changes there last until the game closes; to keep one, use Settings here.",
     "brightness": "Left / Right: the screen's brightness.",
     "volume": "Left / Right: the sound.",
     "sleep": "Puts the handheld to sleep, as the power button does. The game carries on when it wakes.",
@@ -26,6 +32,8 @@ HELP = {
     "save_missing": "Your last save may not have been written: check Load state, or save again.",
 }
 AGAIN = "Press A again"
+REWIND_S = ((5, "5 seconds"), (10, "10 seconds"), (30, "30 seconds"))   # how far Rewind goes back (owner's mock-up A)
+REWIND_START = 10
 # Sleep (fix 2026-12-03, owner's OK): the menu closes and the game runs again first, then Knulli's own suspend, as the power
 # button during play (watcher.sleep). Before the fix, Sleep suspended with the game still frozen, and with a Weston port the SP
 # neither slept nor woke. False = the stopgap: no Sleep row (the power button still sleeps the SP).
@@ -98,20 +106,34 @@ def slot_rows(slots: list, now: float, last_loaded=None) -> list:
     return [save, load]
 
 
+def rewind_row(on: bool = True, seconds: int = REWIND_START) -> Row:
+    """Rewind (owner's pick A, 2026-12-18): a choice of how far back when RetroArch was started with rewind on; else one press turns it
+    on for the system (RetroArch only rewinds when it was on at the game's start)."""
+    if not on:
+        return Row("rewind", "Rewind", right="Off", help=HELP["rewind_off"], help_key="rewind_off")
+    return Row("rewind", "Rewind", "choice", seconds, options=REWIND_S, help=HELP["rewind"])
+
+
 def rows(kind: str, slots=None, brightness: int = 50, volume: int = 50, now: float = 0.0, last_loaded=None,
-         states: bool = True, notice=None) -> list:
+         states: bool = True, notice=None, rewind=True, rewind_s: int = REWIND_START) -> list:
     """The menu's rows. Save / Load state only for a RetroArch game whose core can save states (`states`); ports and standalone
     emulators get none at all (owner: "do not show these options like load and save state for games that dont have states").
-    `notice`: a HELP key shown as the first row's line (where the cursor starts), e.g. after a save that missed its slot."""
+    `notice`: a HELP key shown as the first row's line (where the cursor starts), e.g. after a save that missed its slot.
+    `rewind`: whether RetroArch runs with rewind on (the Rewind row's choice) or not (its "Off" row turns it on); None = no Rewind row
+    (owner 2026-12-18: leave it off for the systems Knulli keeps it off for)."""
     out = [Row("resume", "Resume", help=HELP["resume"])]
     if notice in HELP:
         out[0].help_key, out[0].help = notice, HELP[notice]
     if kind == "retroarch" and states:
         out += slot_rows(list(slots or []), now, last_loaded)
+        if rewind is not None:                  # None: Knulli never rewinds this system (PS1, N64, Dreamcast, Saturn ...): no row
+            out.append(rewind_row(bool(rewind), rewind_s))
     out += [Row("brightness", "Brightness", "slider", brightness, help=HELP["brightness"]),
             Row("volume", "Volume", "slider", volume, help=HELP["volume"])]
     if SLEEP:
         out.append(Row("sleep", "Sleep", help=HELP["sleep"]))
+    if kind == "retroarch":
+        out.append(Row("ra_menu", "RetroArch menu", right="Settings", help=HELP["ra_menu"]))
     out.append(Row("quit", "Quit game", right="Back to CartShelf", help=HELP["quit_ra" if kind == "retroarch" else "quit"]))
     return out
 
@@ -153,6 +175,34 @@ def missing(mapping: dict) -> list:
     return [b for b in keys if b not in have]
 
 
+BASE_TABS = (geom.TAB_MENU, geom.TAB_ACH, geom.TAB_CTL)
+# a pad code -> Knulli's input name (shortcuts.BUTTONS); MENU and the volume keys are never a shortcut's button
+ES_NAME = {pad.A: "a", pad.B: "b", pad.X: "x", pad.Y: "y", pad.L1: "pageup", pad.R1: "pagedown", pad.L2: "l2", pad.R2: "r2",
+           pad.SELECT: "select", pad.START: "start", pad.UP: "up", pad.DOWN: "down", pad.LEFT: "left", pad.RIGHT: "right"}
+PAIR_OF = {"up": ("up", "down"), "down": ("up", "down"), "pageup": ("pageup", "pagedown"), "pagedown": ("pageup", "pagedown"),
+           "l2": ("r2", "l2"), "r2": ("r2", "l2"), "left": ("right", "left"), "right": ("right", "left")}
+SET_HELP = {"scope": "Left / Right: this game only, or every game of its system. Changes take effect next time it starts.",
+            "sc_scope": "Left / Right: this game only, or every game of its system. Takes effect next time it starts.",
+            "sc_row": "A, then hold MENU and press the new button. Only the second button changes.",
+            "sc_wait": "Hold MENU and press the new button. B: keep it as it is.",
+            "sc_pair": "Change slot needs a pair: hold MENU and press Up, Left, L1 or L2.",
+            "sc_reset": "Every shortcut back to the level above's. Press A.",
+            "sc_pair_taken": "That button is Change slot's: change Change slot first, or pick another.",
+            "sc_taken": "Another shortcut has that button: change that one first, or pick another."}
+
+
+def row_help(words: str) -> str:
+    """A Settings row's help in the game: Knulli reads knulli.conf when a game starts."""
+    return f"{words} From the next start." if words else ""
+
+
+def sc_button_words(btns) -> str:
+    """A shortcut row's button(s) as its chip says them: "L2", "Up / Down"; "None" when the action has no button."""
+    from ..shortcuts import BUTTONS
+    got = [b for b in btns if b]
+    return " / ".join(BUTTONS.get(b, b) for b in got) if got and len(got) == len(btns) else "None"
+
+
 class Menu(_Plain):
     _FIELDS = ("rows", "sel", "armed", "changed", "tab", "ach", "asel", "ctl", "csel", "capture")
 
@@ -167,6 +217,10 @@ class Menu(_Plain):
         self.tab = tab
         self.ach = [] if ach is None else ach           # the achievements (extras.achievements' items)
         self.asel = asel
+        self.tabs = BASE_TABS           # the tabs this game has (watcher.more_tabs: Settings, Shortcuts)
+        self.sets = None                # Settings: {"scope", "short", "rows" (emu_rows.model), "sel" (0 = Change for), "top"}
+        self.sc = None                  # Shortcuts: {"scope", "short", "rows" ({"key", "label", "btns", "changed"}), "sel", "top",
+        #                                  "capture" (the row waiting for MENU + its button), "note" (help: why not)}
 
     @property
     def row(self) -> Row:
@@ -185,14 +239,19 @@ class Menu(_Plain):
             q = next(r for r in self.rows if r.key == "quit")
             q.right = "Back to CartShelf"
 
-    def key(self, code: int):
-        """One key down. Returns what to do: None, ("set", key, value), ("slot", key, value), ("tab", n), or "resume" / "save" /
-        "load" / "sleep" / "quit"."""
+    def key(self, code: int, held: bool = False):
+        """One key down (`held`: MENU is down). Returns what to do: None, ("set", key, value), ("slot", key, value), ("tab", n),
+        ("conf", knulli.conf key, value), ("set_scope", scope), ("sc_scope", scope), ("sc_assign", row, button), ("sc_reset",), or
+        "resume" / "save" / "load" / "rewind" / "rewind_on" / "ra_menu" / "sleep" / "quit"."""
         if self.tab == geom.TAB_CTL and self.capture:
             return self._ctl_capture(code)
+        if self.tab == geom.TAB_SC and self.sc and self.sc.get("capture"):
+            return self._sc_capture(code, held)
         if code in (pad.L1, pad.R1):
             self._disarm()
-            self.tab = (self.tab + (1 if code == pad.R1 else -1)) % len(geom.TABS)
+            tabs = list(self.tabs)
+            i = tabs.index(self.tab) if self.tab in tabs else 0
+            self.tab = tabs[(i + (1 if code == pad.R1 else -1)) % len(tabs)]
             return ("tab", self.tab)
         if code == pad.B:
             return "resume"
@@ -200,6 +259,10 @@ class Menu(_Plain):
             return self._ach_key(code)
         if self.tab == geom.TAB_CTL:
             return self._ctl_key(code)
+        if self.tab == geom.TAB_SET:
+            return self._set_key(code)
+        if self.tab == geom.TAB_SC:
+            return self._sc_key(code)
         if code in (pad.UP, pad.DOWN):
             self._disarm()
             self._move(-1 if code == pad.UP else 1)
@@ -232,8 +295,127 @@ class Menu(_Plain):
                     return None
                 return "quit"
             self._disarm()
+            if r.key == "rewind" and r.kind == "action":
+                return "rewind_on"
             return r.key
         return None
+
+    # -- Settings and Shortcuts (owner 2026-12-18: the This game panel's tabs in the game too) -----------------------------------
+
+    @staticmethod
+    def _walk(d: dict, code: int, n: int) -> None:
+        """Up / Down over n rows (row 0 = Change for), the page scrolled so the chosen one shows."""
+        d["sel"] = (d.get("sel", 0) + (1 if code == pad.DOWN else -1)) % n
+        top = d.get("top", 0)
+        if d["sel"] < top:
+            top = d["sel"]
+        elif d["sel"] >= top + geom.SET_ROWS:
+            top = d["sel"] - geom.SET_ROWS + 1
+        d["top"] = top
+
+    def _set_key(self, code: int):
+        s = self.sets
+        if not s:
+            return None
+        rows = s["rows"]
+        if code in (pad.UP, pad.DOWN):
+            self._walk(s, code, len(rows) + 1)
+            return None
+        if code not in (pad.LEFT, pad.RIGHT):
+            return None
+        if s["sel"] == 0:
+            return ("set_scope", "system" if s.get("scope", "game") == "game" else "game")
+        r = rows[s["sel"] - 1]
+        values = [""] + [v for v, _ in r["options"]]
+        i = values.index(r["value"]) if r["value"] in values else 0
+        i = max(0, min(len(values) - 1, i + (1 if code == pad.RIGHT else -1)))
+        if values[i] == r["value"]:
+            return None
+        r["value"] = values[i]
+        return ("conf", r["here"], values[i])
+
+    def _sc_key(self, code: int):
+        c = self.sc
+        if not c:
+            return None
+        n = len(c["rows"]) + 2                  # Change for, the rows, Reset to default
+        c["note"] = ""
+        if code in (pad.UP, pad.DOWN):
+            self._walk(c, code, n)
+            return None
+        if code in (pad.LEFT, pad.RIGHT) and c["sel"] == 0:
+            return ("sc_scope", "system" if c.get("scope", "game") == "game" else "game")
+        if code == pad.A and c["sel"] == n - 1:
+            return ("sc_reset",)
+        if code == pad.A and c["sel"] > 0:
+            c["capture"] = c["rows"][c["sel"] - 1]["key"]
+        return None
+
+    def _sc_capture(self, code: int, held: bool):
+        """A shortcut row waits: MENU held + a button = its new button (Change slot: a pair); B alone gives up; never MENU itself."""
+        c = self.sc
+        if not held:
+            if code == pad.B:
+                c["capture"], c["note"] = None, ""
+            return None
+        name = ES_NAME.get(code)
+        if name is None:
+            return None
+        row = c["capture"]
+        if row == "slot":
+            pair = PAIR_OF.get(name)
+            if pair is None:
+                c["note"] = "sc_pair"
+                return None
+            c["capture"] = None
+            return ("sc_assign", row, pair)
+        c["capture"] = None
+        return ("sc_assign", row, name)
+
+    def set_help(self) -> str:
+        """The help line's key on Settings / Shortcuts (SET_HELP, or "row_<key>": that row's own help)."""
+        if self.tab == geom.TAB_SET and self.sets:
+            sel = self.sets.get("sel", 0)
+            return "scope" if sel == 0 else "row_" + self.sets["rows"][sel - 1]["key"]
+        if self.tab == geom.TAB_SC and self.sc:
+            c = self.sc
+            if c.get("note"):
+                return c["note"]
+            if c.get("capture"):
+                return "sc_wait"
+            sel = c.get("sel", 0)
+            return "sc_scope" if sel == 0 else "sc_reset" if sel == len(c["rows"]) + 1 else "sc_row"
+        return ""
+
+    def set_view(self) -> dict | None:
+        s = self.sets
+        if not s:
+            return None
+        from ..emu_rows import scope_words, words_of
+        rows = [{"key": "scope", "label": "Change for", "words": scope_words(s.get("scope", "game"), s.get("short", "")),
+                 "dot": False}]
+        for r in s["rows"]:
+            rows.append({"key": r["key"], "label": r["label"],
+                         "words": words_of(r["options"], r["value"]) if r["value"] else r["inherit"], "dot": bool(r["value"])})
+        h = self.set_help()
+        return {"rows": rows, "sel": s.get("sel", 0), "top": s.get("top", 0), "help": h, "help_words": self.help_words(h)}
+
+    def sc_view(self) -> dict | None:
+        c = self.sc
+        if not c:
+            return None
+        from ..emu_rows import scope_words
+        rows = [{"key": "scope", "label": "Change for", "words": scope_words(c.get("scope", "game"), c.get("short", ""))}]
+        rows += [{"key": r["key"], "label": r["label"], "btns": list(r["btns"]), "changed": bool(r.get("changed")),
+                  "wait": c.get("capture") == r["key"]} for r in c["rows"]]
+        rows.append({"key": "reset", "label": "Reset to default", "words": "All shortcuts"})
+        h = self.set_help()
+        return {"rows": rows, "sel": c.get("sel", 0), "top": c.get("top", 0), "help": h, "help_words": self.help_words(h)}
+
+    def help_words(self, key: str) -> str:
+        if key.startswith("row_") and self.sets:
+            return row_help(next((r["help"] for r in self.sets["rows"] if r["key"] == key[4:]), ""))
+        return SET_HELP.get(key, "")
 
     def ctl_extras(self) -> list:
         """The rows on the page under the drawing (G3 / G4): the hold modes, then the pointer's speed."""
@@ -367,7 +549,9 @@ class Menu(_Plain):
 
     def view(self) -> dict:
         """What the drawing needs, as plain data (sent to draw.py)."""
-        return {"sel": self.sel, "armed": self.armed, "tab": self.tab, "asel": self.asel,
+        return {"sel": self.sel, "armed": self.armed, "tab": self.tab, "asel": self.asel, "tabs": list(self.tabs),
+                "set": self.set_view() if self.tab == geom.TAB_SET else None,
+                "sc": self.sc_view() if self.tab == geom.TAB_SC else None,
                 "ctl": {"own": bool(self.ctl.get("own")), "map": dict(self.ctl.get("map") or {}),
                         "scope": self.ctl.get("scope", "game"), "sel": self.csel, "capture": self.capture,
                         "help": self.ctl_help(), "extras": self.ctl_extras(),

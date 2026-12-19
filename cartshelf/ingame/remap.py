@@ -162,12 +162,15 @@ class Hidden:
     own open fd keeps working without the node. `restore` makes them again with the same device number, owner AND mode (the probe:
     mknod alone gave 0600 under the umask); `note` says how by hand if the process dies (a reboot also brings them back)."""
 
-    def __init__(self, paths):
+    def __init__(self, paths, sys_input: str = "/sys/class/input"):
         self.nodes = []
         for path in [p for p in paths if p]:
             st = os.stat(path)
             self.nodes.append((path, st.st_rdev, st.st_mode, st.st_uid, st.st_gid))
             os.unlink(path)
+            # and "unplugged" for whoever already has it open: RetroArch kept a pad whose node was only deleted as player 1, so the
+            # copy became player 2 and the game got no buttons (SP 4 / SP 5 12-18; "remove" by hand fixed it at once)
+            announce(os.path.basename(path), sys_input, "remove")
 
     def restore(self, sys_input: str = "/sys/class/input") -> None:
         for path, rdev, mode, uid, gid in self.nodes:
@@ -185,12 +188,12 @@ class Hidden:
         return "; ".join(f"mknod {p} c {os.major(r)} {os.minor(r)}; chmod {m & 0o777:o} {p}" for p, r, m, _u, _g in self.nodes)
 
 
-def announce(name: str, sys_input: str = "/sys/class/input") -> None:
-    """Tell udev the node is there again ("add" into its uevent): games that watch for pads (RetroArch's udev driver, SDL) open it
-    as a plugged-in pad. A node made with mknod alone is never seen by them."""
+def announce(name: str, sys_input: str = "/sys/class/input", action: str = "add") -> None:
+    """Tell udev about the node ("add" / "remove" into its uevent): games that watch for pads (RetroArch's udev driver, SDL) open it
+    as a plugged-in pad, or let it go as unplugged. A node made or deleted by hand alone is never seen by them."""
     try:
         with open(os.path.join(sys_input, name, "uevent"), "w") as f:
-            f.write("add")
+            f.write(action)
     except OSError:
         pass
 
@@ -349,9 +352,28 @@ class Copy:
                 self.real.ioctl(EVIOCRMFF, real_id)
             except OSError:
                 pass
+        # UI_DEV_DESTROY flushes every program that still has the copy open; one that uploaded a rumble effect (CartShelf's own
+        # pad after the game, RetroArch) makes the kernel ask us to erase it and waits for the answer, so the answers go on in a
+        # helper while the destroy runs (SP 4 12-18: "button layer didn't end: killed" 2 s after "pad nodes back")
+        import threading
+        done = threading.Event()
+
+        def answer() -> None:
+            import select
+            while not done.is_set():
+                try:
+                    r, _, _ = select.select([self.fd], [], [], 0.05)
+                except (OSError, ValueError):
+                    return
+                if r and not done.is_set():
+                    self.from_game()
+        helper = threading.Thread(target=answer, daemon=True)
+        helper.start()
         try:
             self._ioctl(self.fd, UI_DEV_DESTROY)
         finally:
+            done.set()
+            helper.join(0.5)
             os.close(self.fd)
             self.real.release()
 
@@ -374,10 +396,11 @@ class Runner:
         """Make the copy and hide the real pad; returns the copy's event node (None: no layer, the game gets the real pad)."""
         try:
             self.real = P.Pad(opener=_rw)
+            if self.hide:                  # the real pad "unplugged" FIRST, then the copy plugged in: a game already running takes
+                self.hidden = Hidden([self.real.path, js_of(self.real.path)])   # the copy as player 1 (not 2)
             self.copy = Copy(self.real)
             self.copy_path = self.copy.node()
-            if self.hide:
-                self.hidden = Hidden([self.real.path, js_of(self.real.path)])
+            if self.hidden is not None:
                 self.log("button layer on: copy " + str(self.copy_path) + " (by hand: " + self.hidden.note() + ")")
             return self.copy_path
         except OSError as exc:
@@ -432,9 +455,11 @@ class Runner:
                 finally:
                     self.copy.close()
                     self.copy = None
+                    self.log("button layer off: copy gone")
             if self.real is not None:
                 self.real.close()
                 self.real = None
+                self.log("button layer off: real pad let go")
 
 
 def run(mapping: dict, stop=lambda: False, hide: bool = False, log=lambda line: None) -> None:
@@ -511,9 +536,11 @@ def end(data: str, wait_s: float = 2.0, log=lambda line: None) -> bool:
         try:
             os.kill(pid, signal.SIGTERM)
             end_at = time.monotonic() + wait_s
-            while time.monotonic() < end_at and os.path.exists(f"/proc/{pid}"):
+            # done = its process gone, or its pid mark gone (the layer takes the mark away only once the pad is back and the copy
+            # is gone; SP 4 12-18: the process then sometimes took 1-2 s more to go, and was killed for nothing)
+            while time.monotonic() < end_at and os.path.exists(f"/proc/{pid}") and os.path.exists(path):
                 time.sleep(0.05)
-            if os.path.exists(f"/proc/{pid}"):
+            if os.path.exists(f"/proc/{pid}") and os.path.exists(path):
                 os.kill(pid, signal.SIGKILL)
                 log("button layer didn't end: killed")
         except OSError:
@@ -576,12 +603,13 @@ def main(argv=None) -> int:
                 break                      # (the pad went away)
     finally:
         runner.stop()
-        for name in (PID, READY):
+        for name in (READY, PID):              # (the pid mark last: remap.end takes its going as "done")
             try:
                 os.unlink(os.path.join(_folder(data), name))
             except OSError:
                 pass
-    return 0
+        note("ended")
+    os._exit(0)                            # (all tidied: no interpreter teardown after the game)
 
 
 if __name__ == "__main__":

@@ -36,13 +36,15 @@ class _Log:
 
 log = _Log()
 
-KIT_VERSION = 11                    # 11: the Controls tab (button mapper, 2026-12-17)
+KIT_VERSION = 16                    # 11: the Controls tab (button mapper, 2026-12-17); 14: Rewind / RetroArch menu rows,
+#                                     31 px rows, see-through help, "Change for" (2026-12-18; above other branches' 12 / 13) 15: rows 116 / 30 (SP 4)
 MAGIC = b"CSK1"
 FOLDER = "ingame"
 BASE = "base.kit"
 GAME = "game.json"
 GAME_KIT = "game.kit"
 CTL_KIT = "ctl.kit"                 # the Controls tab's pieces: their own file, read only when the tab first opens (base.kit's size)
+SET_KIT = "set-%s.kit"              # Settings / Shortcuts pieces for one system's rows and look (set_name): read when a tab opens
 ROW_X, ROW_W = 24, 382              # the rows: x and width (screen.PANEL_W - 48), as draw.compose
 HELP_X = 44
 HEADER_H = 100
@@ -56,11 +58,16 @@ def menu_words() -> dict:
     """The menu's rows and words the kit was drawn for (meta "words"). When they change (a row shown or hidden, a help line
     reworded), CartShelf draws base.kit again before the next game, and the watcher won't use an older kit."""
     return {"rows": {k: list(v) for k, v in KINDS.items()}, "help": dict(_menu.HELP), "again": _menu.AGAIN}
-TOKENS = tuple("0123456789%-") + ("Just now", " min ago", " h ago", " day ago", " days ago", "Slot ", "New slot", "< ", " >",
+TOKENS = tuple("0123456789%-") + (" seconds", "Off", "Just now", " min ago", " h ago", " day ago", " days ago", "Slot ", "New slot", "< ", " >",
                                    "  ·  ", " / ", "Earned ", "Locked", "Updated", "Updated ")
 SPIN_FRAMES = 8
 SPIN = 60                           # the spinner's square, px
-ROW_TOP, ROW_PITCH = 120, 38        # as mock-ups 2a / 3 (menu_look.ROW_PITCH)
+CTL_ROW_PITCH = 38                 # the Controls tab's rows (menu_look.ROW_PITCH; no pygame here)
+ROW_TOP, ROW_PITCH = 116, 30        # mock-ups 2a / 3 had 120, 38 (menu_look.ROW_PITCH); 30 since Rewind and RetroArch menu (owner's pick A,
+                                    # 2026-12-18: "every row kept, rows sit a little closer"); 116 / 30 (SP 4, 12-18: a 2-line help
+                                    # under 9 rows ran past the themed strip's foot): 9 rows and a 2-line help inside it
+HELP_FOOT = 420                     # a help line's last line ends by here (themed.STRIP's foot 422); longer ones move up
+RIGHT = {"quit": "Back to CartShelf", "ra_menu": "Settings"}   # rows whose words on the right are part of the row's picture
 SEE = [False]                       # drawing the themed look's see-through pieces (prepare / the achievements' child)
 ACH_WORDS = {                       # the Achievements tab without its grid: ach["status"] (watcher.AchState), one line each
     "none": "No achievements for this game.",
@@ -71,6 +78,24 @@ ACH_WORDS = {                       # the Achievements tab without its grid: ach
     "memory": "Not enough free memory to load the list now: try again in a moment.",
     "failed": "RetroAchievements didn't answer: the list loads next time you open this.",
 }
+ACH_LINES = 4                       # a paragraph's lines at most (look.paragraph)
+WHY_WORDS = {                       # no RA game for this file (extras._why_none, owner 2026-12-18): why, instead of a flat "No
+    # achievements". Drawn per game into game.kit as "ach_words" (ach["words"]), not into base.kit (its size, test_ingame_watcher)
+    "wrong_version": "Your copy of this game isn't a version RetroAchievements supports, so it has no achievements.",
+    "cant_check": "CartShelf can't read this kind of file to look up its achievements.",
+    "not_checked": "CartShelf hasn't checked this game for achievements yet. It does that on the shelf.",
+    "no_list": "CartShelf hasn't loaded RetroAchievements' game list yet. It does that on the shelf with Wi-Fi.",
+}
+
+
+def wrong_version_words(versions) -> str:
+    """The line when RA names the files it supports: "...Achievements work with: Mario vs. Donkey Kong (Europe) (En,Fr,De,Es,It)"."""
+    names = [str(v) for v in versions if str(v).strip()][:2]
+    if not names:
+        return WHY_WORDS["wrong_version"]
+    more = len([v for v in versions if str(v).strip()]) - len(names)
+    tail = " or ".join(names) + (f" (and {more} more)" if more > 0 else "")
+    return "Your copy of this game isn't a version RetroAchievements supports. Achievements work with: " + tail
 
 
 def folder(data_dir) -> Path:
@@ -261,29 +286,36 @@ def draw_menu_pieces() -> tuple:
     from . import menu, screen
     panel = screen.PANEL
     out, fill = {}, {}
-    back = "Back to CartShelf"
+    h = ROW_PITCH
     for key in KINDS["retroarch"]:
-        item = _row_item(key, right=back if key == "quit" else "")
-        out[f"row_off_{key}"] = _bytes(ml._row(item, 0, False, ROW_W, words=None if key == "quit" else ""), panel)
-    out["row_off_load_none"] = _bytes(ml._row(_row_item("load", right="None yet", off=True), 0, False, ROW_W), panel)
+        item = _row_item(key, right=RIGHT.get(key, ""))
+        out[f"row_off_{key}"] = _bytes(ml._row(item, 0, False, ROW_W, words=None if key in RIGHT else "", h=h), panel)
+    out["row_off_load_none"] = _bytes(ml._row(_row_item("load", right="None yet", off=True), 0, False, ROW_W, h=h), panel)
     for kind, keys in KINDS.items():
         fill[kind] = {}
         for i, key in enumerate(keys):
-            item = _row_item(key, right=back if key == "quit" else "")
-            out[f"row_on_{kind}_{key}"] = _bytes(ml._row(item, i, True, ROW_W, words=None if key == "quit" else ""), panel)
+            item = _row_item(key, right=RIGHT.get(key, ""))
+            out[f"row_on_{kind}_{key}"] = _bytes(ml._row(item, i, True, ROW_W, words=None if key in RIGHT else "", h=h), panel)
             fill[kind][key] = list(ml.colour(i))
             if key == "quit":
-                out[f"row_on_{kind}_quit_again"] = _bytes(ml._row(_row_item(key, right=menu.AGAIN), i, True, ROW_W), panel)
+                out[f"row_on_{kind}_quit_again"] = _bytes(ml._row(_row_item(key, right=menu.AGAIN), i, True, ROW_W, h=h), panel)
     for key, words in menu.HELP.items():
         lines = ml.wrap(words, font(15), screen.PANEL_W - 70)
         s = pygame.Surface((screen.PANEL_W - HELP_X - 4, 18 * len(lines) + 4), pygame.SRCALPHA)
         for j, ln in enumerate(lines):
             s.blit(text(15, ln, ml.GREY), (0, j * 18))
-        out[f"help_{key}"] = _bytes(s, panel)
+        # only the words' pixels (see-through, over the panel): ~55 KB less each, so base.kit stays under its size with the Rewind
+        # and RetroArch menu rows (2026-12-18)
+        out[f"help_{key}"] = _see(s)
     from . import geom, look
     out["hints"] = _bytes(look.hints(look.HINTS[geom.TAB_MENU]), panel)     # (one drawing of the hints: look.hints)
     for t in range(len(geom.TABS)):
         out[f"tabbar_{t}"] = _bytes(look.tab_bar(t), panel)
+    for n in (4, 5):                                       # with Settings (and Shortcuts): only the tabs' pixels (base.kit's size)
+        for t in range(n):
+            out[f"tabbar{n}_{t}"] = _see(look.tab_bar(t, geom.ALL_TABS[:n]))
+    for t in (geom.TAB_SET, geom.TAB_SC):
+        out[f"hints_{t}"] = _bytes(look.hints(look.HINTS[t]), panel)
     out[f"hints_{geom.TAB_ACH}"] = _bytes(look.hints(look.HINTS[geom.TAB_ACH]), panel)
     out[f"hints_{geom.TAB_CTL}"] = _bytes(look.hints(look.HINTS[geom.TAB_CTL]), panel)
     for status, words in ACH_WORDS.items():                # (only their words' pixels: ~6 x 70 KB less in the plain kit)
@@ -293,9 +325,9 @@ def draw_menu_pieces() -> tuple:
         for i, tok in enumerate(TOKENS):
             out[f"t_{state}_{i}"] = _bytes(f18.render(tok, True, col), panel)
     # the slot rows' pill (menu_look's: 28 high, round ends of radius 14, INK words on the row's colour): its two ends, and the
-    # glyphs on its colour, for the rows Save state (1) and Load state (2) of a RetroArch game
+    # glyphs on its colour, for the rows Save state (1), Load state (2) and Rewind (3) of a RetroArch game
     pill = {}
-    for i in (1, 2):
+    for i in (1, 2, 3):
         colour = ml.colour(i)
         pill[str(i)] = list(colour)
         s = pygame.Surface((28, 28), pygame.SRCALPHA)
@@ -306,7 +338,6 @@ def draw_menu_pieces() -> tuple:
         out[f"cap_l_{i}"], out[f"cap_r_{i}"] = _bytes(left, panel), _bytes(right, panel)
         for j, tok in enumerate(TOKENS):
             out[f"t_ink{i}_{j}"] = _bytes(f18.render(tok, True, ml.INK), colour)
-    h = ml.ROW_PITCH
     cy = h // 2 - 2
     from .. import ra_look
     out.update(draw_status_pieces())
@@ -345,7 +376,7 @@ def draw_ctl_pieces() -> tuple:
             out[f"ctl_c_{j}_{state}"] = _bytes(look.ctl_chip(label, state), panel)
     for scope, words in look.SCOPE_WORDS.items():
         for on in (0, 1):
-            out[f"ctl_scope_{scope}_{on}"] = _see(look.ctl_row("Applies to", words, 0, bool(on)))
+            out[f"ctl_scope_{scope}_{on}"] = _see(look.ctl_row("Change for", words, 0, bool(on)))
     for on in (0, 1):
         out[f"ctl_reset_{on}"] = _see(look.ctl_row("Reset to default", "All buttons", 2, bool(on), kind="action"))
     for key in look.ctl_help_keys():
@@ -474,7 +505,21 @@ def prepare(data_dir, title: str, info: str, extra: dict | None = None, panel=No
             cp, cmeta = draw_ctl_pieces()
             cmeta.update(look=look, words=ctl_words())
             write(d / CTL_KIT, cp, cmeta)
-        write(d / GAME_KIT, {"header": draw_header(title, "")})
+        game_pieces = {"header": draw_header(title, "")}
+        words = ((extra or {}).get("ach") or {}).get("words")
+        if words:                      # this game's own line on the Achievements tab (the version RA supports): game.kit
+            from . import look as _look
+            game_pieces["ach_words"] = _see(_look.paragraph(str(words), ACH_LINES))
+        write(d / GAME_KIT, game_pieces)
+        settings = (extra or {}).get("settings")
+        if isinstance(settings, dict):              # Settings / Shortcuts tabs: drawn once per system's rows and look
+            name = set_name(settings, look)
+            if not (d / name).exists():
+                sp, sm = draw_set_pieces(settings, panel)
+                write(d / name, sp, sm)
+            tmp.write_text(json.dumps({**(extra or {}), "title": title, "info": info, "themed": panel is not None,
+                                       "set_kit": name}), encoding="utf-8")
+            safe_fs.replace(tmp, d / GAME)
     except Exception as exc:          # noqa: BLE001 - a plainer first frame, never a failed launch
         log.warning("in-game menu pieces not prepared: %s", exc)
     finally:
@@ -515,6 +560,17 @@ def put(buf, stride, x, y, piece) -> None:
         blend.paste(buf, stride, x, y, data)
     else:
         screen.paste(buf, stride, x, y, w, h, data)
+
+
+def help_y(y: int, lines: int) -> int:
+    """Where a help paragraph of `lines` lines starts: under the rows, moved up so its last line ends by HELP_FOOT."""
+    return min(y, HELP_FOOT - 18 * lines)
+
+
+def _paste_help(buf, stride, name, y, pieces) -> None:
+    if name in pieces:
+        h = pieces[name][1]
+        put(buf, stride, HELP_X, help_y(y, max(1, (h - 4) // 18)), pieces[name])
 
 
 def _paste(buf, stride, name, x, y, pieces) -> None:
@@ -919,7 +975,7 @@ def reveal_page(saved: bytes, settled: bytes, info: dict, pieces: dict, part: fl
 
 
 def compose(base: bytearray, stride: int, view: dict, kind: str, pieces: dict, meta: dict, ach: dict | None = None,
-            apieces: dict | None = None, ctl: tuple | None = None) -> bytearray:
+            apieces: dict | None = None, ctl: tuple | None = None, sets: tuple | None = None) -> bytearray:
     """The whole menu (menu.Menu.view()) over `base` (frame_base), as draw.compose draws it with pygame: the tab bar, then the
     tab's own page (ach = the achievements data + apieces their drawn kit, None while it is being drawn: the badges' plates show
     where they will be)."""
@@ -927,7 +983,11 @@ def compose(base: bytearray, stride: int, view: dict, kind: str, pieces: dict, m
     buf = bytearray(base)
     _status(buf, stride, view.get("status"), pieces)            # the clock and battery, top right (owner's pick A)
     tab = view.get("tab", geom.TAB_MENU)
-    _paste(buf, stride, f"tabbar_{tab}", geom.TABBAR[0], geom.TABBAR[1], pieces)
+    tabs = list(view.get("tabs") or range(len(geom.TABS)))
+    if len(tabs) > len(geom.TABS):              # Settings (and Shortcuts): the 4- / 5-tab bar, the tab's place in it
+        _paste(buf, stride, f"tabbar{len(tabs)}_{tabs.index(tab) if tab in tabs else 0}", geom.TABBAR[0], geom.TABBAR[1], pieces)
+    else:
+        _paste(buf, stride, f"tabbar_{tab}", geom.TABBAR[0], geom.TABBAR[1], pieces)
     hints = "hints" if tab == geom.TAB_MENU else f"hints_{tab}"
     if hints in pieces:
         _paste(buf, stride, hints, ROW_X, geom.HINT_Y - pieces[hints][1] // 2, pieces)
@@ -936,6 +996,9 @@ def compose(base: bytearray, stride: int, view: dict, kind: str, pieces: dict, m
     if tab == geom.TAB_CTL:
         cp, cm = ctl or ({}, {})
         return _ctl_tab(buf, stride, view, cp, cm)
+    if tab in (geom.TAB_SET, geom.TAB_SC):
+        sp, sm = sets or ({}, {})
+        return _set_tab(buf, stride, view.get("set" if tab == geom.TAB_SET else "sc") or {}, sp, sm)
     return _menu_tab(buf, stride, view, kind, pieces, meta)
 
 
@@ -975,7 +1038,7 @@ def _ctl_extra(buf, stride, v, pieces, cm) -> None:
     if rows:
         _paste(buf, stride, "ctl_xhead", ROW_X, geom.CTL_EXTRA_HEAD_Y, pieces)
     y = geom.CTL_EXTRA_TOP
-    mid_off = ROW_PITCH // 2 - 2
+    mid_off = CTL_ROW_PITCH // 2 - 2               # the Controls tab keeps 38 px rows (look.ctl_extra)
     labels = cm.get("labels", [])
     for key, *_ in rows:
         _paste(buf, stride, f"ctl_hb_{key}_{int(sel == 'hold:' + key)}", ROW_X, y, pieces)
@@ -1009,7 +1072,7 @@ def _ach_tab(buf, stride, view, ach, ap, pieces, meta) -> bytearray:
     from . import geom, screen
     items = (ach or {}).get("items") or []
     if not items:
-        name = f"ach_{ach_status(ach)}"
+        name = "ach_words" if (ach or {}).get("words") and "ach_words" in pieces else f"ach_{ach_status(ach)}"
         _paste(buf, stride, name, geom.PARA_XY[0], geom.PARA_XY[1] + 20, pieces)
         return buf
     earned = sum(1 for a in items if a.get("earned"))
@@ -1054,6 +1117,123 @@ def _ach_tab(buf, stride, view, ach, ap, pieces, meta) -> bytearray:
     return buf
 
 
+# -- Settings and Shortcuts (owner 2026-12-18) ----------------------------------------------------------------------------------------
+
+def set_words_for(settings: dict) -> dict:
+    """What a set kit is drawn for (its meta "words"): the rows' labels, values and help at both levels, the shortcut rows."""
+    from .. import drastic_keys, emu_rows, shortcuts
+    from . import menu
+    rows = list(settings.get("rows") or [])
+    for r in settings.get("sys_rows") or []:
+        if r[1] not in {x[1] for x in rows}:
+            rows.append(r)
+    return {"short": settings.get("short", ""), "rows": [[r[0], r[1], r[3]] for r in rows],
+            "values": emu_rows.all_words(rows, settings.get("short", "")), "sc": bool(settings.get("ra") or settings.get("ds")),
+            "sc_rows": [[k, label] for k, label, _ in (drastic_keys.ROWS if settings.get("ds") else shortcuts.ROWS)],
+            "help": dict(menu.SET_HELP)}
+
+
+def set_name(settings: dict, look: str) -> str:
+    import hashlib
+    raw = json.dumps([set_words_for(settings), look, KIT_VERSION], sort_keys=True).encode()
+    return SET_KIT % hashlib.sha1(raw).hexdigest()[:12]
+
+
+def draw_set_pieces(settings: dict, panel=None) -> tuple:
+    """Every piece the Settings / Shortcuts tabs paste (look.set_page / sc_page draw the same surfaces), and where (meta)."""
+    from .. import menu_look as ml, shortcuts
+    from . import look
+    words = set_words_for(settings)
+    out = {}
+    labels = ["Change for"] + [r[0] for r in words["rows"]]
+    sc_labels = ["Change for"] + [label for _, label in words["sc_rows"]] + ["Reset to default"]
+    for i, label in enumerate(labels):
+        for on in (0, 1):
+            out[f"r_{i}_{on}"] = _see(look.set_row(label, i, bool(on)))      # (only the row's own pixels: the kit's size)
+    if words["sc"]:
+        for i, label in enumerate(sc_labels):
+            for on in (0, 1):
+                out[f"q_{i}_{on}"] = _see(look.set_row(label, i, bool(on)))
+    pill = {}
+    for i in range(max(len(labels), len(sc_labels))):
+        out[f"cap_l_{i}"], out[f"cap_r_{i}"] = _see(look.set_cap(i, "l")), _see(look.set_cap(i, "r"))
+        pill[str(i)] = list(ml.colour(i))
+    for n, w in enumerate(words["values"]):
+        out[f"w_off_{n}"] = _see(look.set_words(w, "off"))
+        out[f"w_ink_{n}"] = _see(look.set_words(look.ink_words(w), "ink"))
+    out["dot"] = _see(look.set_dot())
+    chips = []
+    if words["sc"]:
+        chips = ["MENU", "None"] + list(dict.fromkeys(shortcuts.BUTTONS.values()))
+        chips += [look.sc_button_words(p) for p in shortcuts.PAIRS]
+        for n, w in enumerate(chips):
+            for st in ("n", "r"):
+                out[f"chip_{n}_{st}"] = _see(look.sc_chip(w, st))
+        out["chip_wait"] = _see(look.sc_chip("", "w"))
+        out["plus"] = _see(look.sc_plus())
+    helps = dict(words["help"])
+    from .menu import row_help
+    for label, key, help_text in words["rows"]:
+        helps["row_" + key] = row_help(help_text)
+    for key, w in helps.items():
+        if w:
+            out["h_" + key] = _see(look.set_help(w))
+    meta = {"words": words, "values": words["values"], "chips": chips, "pill": pill, "labels": labels}
+    return out, meta
+
+
+def _set_tab(buf, stride, v, pieces, meta) -> bytearray:
+    """look.set_page / sc_page from the pieces: the rows (scrolled), each one's value or MENU + its button, the help line."""
+    from . import geom, screen
+    from .menu import sc_button_words
+    rows, sel, top = v.get("rows", []), v.get("sel", 0), v.get("top", 0)
+    sc = any("btns" in r for r in rows)
+    values, chips, labels = meta.get("values", []), meta.get("chips", []), meta.get("labels", [])
+    right = geom.SET_ROW_X + geom.SET_ROW_W
+    shown = 0
+    for pos, i in enumerate(range(top, min(len(rows), top + geom.SET_ROWS))):
+        r, y = rows[i], ROW_TOP + pos * ROW_PITCH - ROW_PITCH // 2 + 2
+        cy, chosen = y + ROW_PITCH // 2 - 2, i == sel
+        if sc:
+            name = f"q_{i}_{int(chosen)}"
+        else:                                    # (a system-level row the game level hasn't: its label's place in the kit)
+            name = f"r_{labels.index(r['label']) if r['label'] in labels else i}_{int(chosen)}"
+        _paste(buf, stride, name, geom.SET_ROW_X, y, pieces)
+        shown += 1
+        if r.get("dot"):
+            _paste(buf, stride, "dot", geom.SET_ROW_X + 6, y + ROW_PITCH // 2 - 6, pieces)
+        if "btns" in r:
+            w = sc_button_words(r["btns"])
+            st = "w" if r.get("wait") else "r" if r.get("changed") else "n"
+            b = "chip_wait" if st == "w" else (f"chip_{chips.index(w)}_{st}" if w in chips else "")
+            x = right
+            for part in (b, "plus", f"chip_{chips.index('MENU')}_n" if "MENU" in chips else ""):
+                if part in pieces:
+                    pw, ph, _ = pieces[part]
+                    x -= pw
+                    put(buf, stride, x, cy - ph // 2, pieces[part])
+                    x -= 6
+            continue
+        words = r.get("words", "")
+        if words not in values:
+            continue
+        n = values.index(words)
+        if not chosen:
+            pw, ph, _ = pieces[f"w_off_{n}"]
+            put(buf, stride, right - pw, cy - ph // 2, pieces[f"w_off_{n}"])
+            continue
+        tw, th, _ = pieces[f"w_ink_{n}"]
+        w = tw + 28
+        colour = meta.get("pill", {}).get(str(i))
+        _paste(buf, stride, f"cap_l_{i}", right - w, cy - 14, pieces)
+        if colour:
+            screen.fill(buf, stride, right - w + 14, cy - 14, w - 28, 28, tuple(colour))
+        _paste(buf, stride, f"cap_r_{i}", right - 14, cy - 14, pieces)
+        put(buf, stride, right - w + 14, cy - th // 2, pieces[f"w_ink_{n}"])
+    _paste_help(buf, stride, f"h_{v.get('help')}", ROW_TOP + shown * ROW_PITCH - 4, pieces)
+    return buf
+
+
 def _menu_tab(buf, stride, view, kind, pieces, meta) -> bytearray:
     from . import screen
     kind = "retroarch" if kind == "retroarch" else "other"
@@ -1080,6 +1260,8 @@ def _menu_tab(buf, stride, view, kind, pieces, meta) -> bytearray:
             if filled and colour:
                 screen.fill(buf, stride, x + bx, y + by, filled, bh, tuple(colour))
             _words_right(buf, stride, f"{value}%", x + ROW_W, y + cy, state, pieces, meta)
+        elif key == "rewind" and r.get("right"):                          # Rewind while RetroArch runs without it: "Off" (glyphs)
+            _words_right(buf, stride, r["right"], x + ROW_W, y + cy, state, pieces, meta)
         elif r.get("kind") == "choice" and r.get("words"):
             if chosen:
                 _pill(buf, stride, r["words"], i, x + ROW_W, y + cy, pieces, meta)
@@ -1087,6 +1269,6 @@ def _menu_tab(buf, stride, view, kind, pieces, meta) -> bytearray:
                 _words_right(buf, stride, r["words"], x + ROW_W, y + cy, state, pieces, meta)
     if 0 <= sel < len(rows):
         key = rows[sel].get("help_key") or rows[sel]["key"]
-        _paste(buf, stride, f"help_{'quit_ra' if key == 'quit' and kind == 'retroarch' else key}", HELP_X,
-               top + len(rows) * pitch - 4, pieces)
+        _paste_help(buf, stride, f"help_{'quit_ra' if key == 'quit' and kind == 'retroarch' else key}",
+                    top + len(rows) * pitch - 4, pieces)
     return buf

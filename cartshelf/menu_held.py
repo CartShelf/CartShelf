@@ -83,6 +83,11 @@ def offered(app) -> bool:
     return getattr(app, "build", "lite") == "lite"
 
 
+def _capturing(app) -> bool:
+    m = getattr(app, "menu", None)
+    return m is not None and getattr(m, "panel", False) and getattr(m.ctx, "capture", None) is not None
+
+
 class Held:
     """When MENU went down, and whether a combo has been used since."""
 
@@ -100,6 +105,8 @@ class Held:
         if self.since is None:
             self.since, self.spoiled, self._level_at = now, False, level
         elif level != self._level_at:            # a volume key with it: brightness (Knulli's combo)
+            self.spoiled = True
+        if _capturing(app):                      # a Shortcuts row waits for MENU + its new button: no symbol / overlay
             self.spoiled = True
 
     def combo(self) -> None:

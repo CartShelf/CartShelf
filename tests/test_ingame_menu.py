@@ -23,11 +23,12 @@ class Rows(unittest.TestCase):
         RetroArch game whose core can save states gets them; ports, standalone emulators and a no-states core get none."""
         sleep = ["sleep"] if menu.SLEEP else []
         self.assertEqual([r.key for r in menu.rows("retroarch", SLOTS, now=NOW)],
-                         ["resume", "save", "load", "brightness", "volume"] + sleep + ["quit"])
+                         ["resume", "save", "load", "rewind", "brightness", "volume"] + sleep + ["ra_menu", "quit"])
         for kind, states in (("port", True), ("standalone", True), ("retroarch", False)):
             with self.subTest(kind=kind, states=states):
+                ra = ["ra_menu"] if kind == "retroarch" else []      # RetroArch's own menu: any RetroArch game (owner 2026-12-18)
                 self.assertEqual([r.key for r in menu.rows(kind, SLOTS, now=NOW, states=states)],
-                                 ["resume", "brightness", "volume"] + sleep + ["quit"])
+                                 ["resume", "brightness", "volume"] + sleep + ra + ["quit"])
 
     def test_sleep_only_when_shown(self):
         """The stopgap (2026-12-03): with SLEEP off no game kind offers Sleep (the power button still sleeps the SP)."""
@@ -38,7 +39,7 @@ class Rows(unittest.TestCase):
         with mock.patch.object(menu, "SLEEP", True):
             for kind in ("retroarch", "port", "standalone"):
                 keys = [r.key for r in menu.rows(kind, SLOTS, now=NOW)]
-                self.assertEqual(keys[-2:], ["sleep", "quit"])
+                self.assertEqual([k for k in keys if k != "ra_menu"][-2:], ["sleep", "quit"])
         load = next(r for r in menu.rows("retroarch", [], now=NOW) if r.key == "load")
         self.assertTrue(load.off)                                   # a game that can, with no state yet: "None yet", passed over
         self.assertEqual(load.right, "None yet")
@@ -78,7 +79,29 @@ class Rows(unittest.TestCase):
         m.key(pad.DOWN)
         self.assertEqual(m.row.key, "save")
         m.key(pad.DOWN)
-        self.assertEqual(m.row.key, "brightness")                    # Load state (None yet) passed over
+        self.assertEqual(m.row.key, "rewind")                        # Load state (None yet) passed over
+
+    def test_rewind_and_retroarch_menu(self):
+        """Owner's pick A (2026-12-18): Rewind = how far back (5 / 10 / 30 s), A goes back; while RetroArch runs without rewind, its
+        "Off" row turns it on for the next start. RetroArch menu opens RetroArch's own settings."""
+        m = menu.Menu(menu.rows("retroarch", SLOTS, now=NOW))
+        m.sel = [r.key for r in m.rows].index("rewind")
+        self.assertEqual(m.view()["rows"][m.sel]["words"], "< 10 seconds >")
+        self.assertEqual(m.key(pad.RIGHT), ("slot", "rewind", 30))
+        self.assertIsNone(m.key(pad.RIGHT))
+        self.assertEqual(m.key(pad.A), "rewind")
+        self.assertEqual(m.value_of("rewind"), 30)
+        off = menu.Menu(menu.rows("retroarch", SLOTS, now=NOW, rewind=False))
+        off.sel = [r.key for r in off.rows].index("rewind")
+        self.assertEqual((off.row.right, off.row.help), ("Off", menu.HELP["rewind_off"]))
+        self.assertIsNone(off.key(pad.RIGHT))
+        self.assertEqual(off.key(pad.A), "rewind_on")
+        self.assertNotIn("rewind", [r.key for r in menu.rows("retroarch", SLOTS, now=NOW, rewind=None)])   # PS1, N64 ...
+        off.sel = [r.key for r in off.rows].index("ra_menu")
+        self.assertEqual(off.key(pad.A), "ra_menu")
+        for words in menu.HELP.values():                                     # two lines at most: 9 rows above the hints
+            from cartshelf.ingame import kit  # noqa: F401
+            self.assertLessEqual(len(words), 110, words)
 
     def test_actions_and_the_quit_asked_on_its_row(self):
         m = menu.Menu(menu.rows("retroarch", SLOTS, now=NOW))

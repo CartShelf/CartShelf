@@ -49,11 +49,19 @@ def compose(base, view: dict):
     t = text(geom.TITLE_SIZE, title, ml.CREAM)
     c.blit(t, (TITLE_X, geom.TITLE_CY - t.get_height() // 2))
     tab = view.get("tab", geom.TAB_MENU)
-    c.blit(look.tab_bar(tab), geom.TABBAR)
+    tabs = list(view.get("tabs") or range(len(geom.TABS)))
+    if tabs == list(range(len(geom.TABS))):
+        c.blit(look.tab_bar(tab), geom.TABBAR)
+    else:                                       # Settings / Shortcuts too (2026-12-18)
+        c.blit(look.tab_bar(tabs.index(tab) if tab in tabs else 0, [geom.ALL_TABS[t] for t in tabs]), geom.TABBAR)
     if tab == geom.TAB_ACH:
         _ach_tab(c, view)
     elif tab == geom.TAB_CTL:
         look.ctl_page(c, view)
+    elif tab == geom.TAB_SET:
+        look.set_page(c, view)
+    elif tab == geom.TAB_SC:
+        look.sc_page(c, view)
     else:
         _menu_tab(c, view)
     hs = look.hints(look.HINTS.get(tab, look.HINTS[geom.TAB_MENU]))
@@ -70,17 +78,20 @@ def _help(c, words: str, y: int) -> None:
     from .. import menu_look as ml
     from ..art import font, text
     from . import screen
-    for j, ln in enumerate(ml.wrap(words, font(15), screen.PANEL_W - 70)):
+    from . import kit
+    lines = ml.wrap(words, font(15), screen.PANEL_W - 70)
+    y = kit.help_y(y, len(lines))
+    for j, ln in enumerate(lines):
         c.blit(text(15, ln, ml.GREY), (44, y + j * 18))
 
 
 def _menu_tab(c, view: dict) -> None:
     from .. import menu_look as ml
     from ..menus import Item
-    from . import screen
+    from . import kit, screen
     rows = view.get("rows", [])
     sel = view.get("sel", 0)
-    x, width, top, pitch = 24, screen.PANEL_W - 48, 120, ml.ROW_PITCH
+    x, width, top, pitch = 24, screen.PANEL_W - 48, kit.ROW_TOP, kit.ROW_PITCH
     for i, r in enumerate(rows):
         off = bool(r.get("off"))
         kind = r.get("kind") if r.get("kind") in ("slider", "choice") else "action"
@@ -92,7 +103,7 @@ def _menu_tab(c, view: dict) -> None:
                         off=(lambda: True) if off else None)
         if r.get("kind") == "slider" and r.get("key") == "brightness":
             item.lo = 0
-        c.blit(ml._row(item, i, i == sel and not off, width), (x, top + i * pitch - pitch // 2 + 2))
+        c.blit(ml._row(item, i, i == sel and not off, width, h=pitch), (x, top + i * pitch - pitch // 2 + 2))
     if 0 <= sel < len(rows) and rows[sel].get("help"):
         _help(c, rows[sel]["help"], top + len(rows) * pitch - 4)
 
@@ -105,8 +116,8 @@ def _ach_tab(c, view: dict) -> None:
     ach = view.get("ach") or {}
     items = ach.get("items") or []
     if not items:
-        words = kit.ACH_WORDS[kit.ach_status(ach)]
-        c.blit(look.paragraph(words), (geom.PARA_XY[0], geom.PARA_XY[1] + 20))
+        words = ach.get("words") or kit.ACH_WORDS[kit.ach_status(ach)]
+        c.blit(look.paragraph(str(words), kit.ACH_LINES), (geom.PARA_XY[0], geom.PARA_XY[1] + 20))
         return
     earned = sum(1 for a in items if a.get("earned"))
     bx, by, bw, bh = geom.BAR

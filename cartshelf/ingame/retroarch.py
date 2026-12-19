@@ -162,6 +162,55 @@ def auto_index(configs, default: bool = True) -> bool:
     return default if got is None else got
 
 
+def config_value(configs, key: str, default: str = "") -> str:
+    """One setting from RetroArch's config files (the last file that sets it wins), unquoted, lower case."""
+    got = None
+    for path in configs:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    k, eq, value = line.partition("=")
+                    if eq and k.strip() == key:
+                        got = value.strip().strip('"').lower()
+        except OSError:
+            continue
+    return default if got is None else got
+
+
+# Rewind (owner's pick A, 2026-12-18). RetroArch's network REWIND is "one frame when sent as a command" (command.h): each one steps
+# back one stored state (rewind_granularity frames; Knulli sets 2). So "10 seconds" = 10 * 60 / 2 commands, one a frame: the game
+# plays backwards for as long as holding MENU + Left would. Knulli turns rewind on only for systems not in its systemNoRewind.
+from ..emu_rows import NO_REWIND    # noqa: E402 - Knulli never rewinds these (configgen systemNoRewind)
+FRAME_S = 1 / 60
+
+
+def rewind_on(configs) -> bool:
+    return config_value(configs, "rewind_enable", "false") == "true"
+
+
+def rewind_steps(seconds: float, configs=()) -> int:
+    try:
+        gran = max(1, int(config_value(configs, "rewind_granularity", "1") or 1))
+    except ValueError:
+        gran = 1
+    return max(1, round(seconds * 60 / gran))
+
+
+def rewind(ra, steps: int, stop=None, step: float = FRAME_S) -> int:
+    """Send `steps` REWIND commands, one a frame; ends early when `stop()` says so (the menu opened again). Returns how many went."""
+    pause = getattr(ra, "wait", wait)
+    sent = 0
+    for i in range(int(steps)):
+        if stop is not None and stop():
+            break
+        if i:
+            pause(step)
+        if ra.command("REWIND") is None:
+            break
+        sent += 1
+    return sent
+
+
 def config_paths(argv: list) -> list:
     """RetroArch's config files from its command line: --config / -c, then --appendconfig (several, "|" between them)."""
     out, more = [], []

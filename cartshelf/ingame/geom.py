@@ -5,6 +5,13 @@ from __future__ import annotations
 
 TABS = ("Menu", "Achievements", "Controls")   # (owner 2026-12-01: "I just want the first 2 tabs"; 2026-12-17: Controls, the
 TAB_MENU, TAB_ACH, TAB_CTL = 0, 1, 2           # button mapper, mock-up A5)
+# 2026-12-18 (owner: the panel's tabs in the game too): Settings for every game but ports, Shortcuts for RetroArch games. Their
+# pieces (and the 4- / 5-tab bars) are in the game's own set kit (kit.SET_KIT), not in base.kit.
+MORE_TABS = ("Settings", "Shortcuts")
+TAB_SET, TAB_SC = 3, 4
+ALL_TABS = TABS + MORE_TABS
+SET_ROW_X, SET_ROW_W = 24, 382     # their rows (as the Menu tab's)
+SET_ROWS = 9                       # Settings / Shortcuts rows on the page at once (31 px apart, as the Menu tab); more scroll
 # The header (owner 2026-12-02, pick A: "i dont like how big the cartshelf logo is ... it is like falling on top of the menu
 # options"): a smaller logo with clear space under it (its foot at y ~45, the tabs at 70), the game's name beside it.
 LOGO_SCALE, LOGO_XY = 0.20, (24, 12)

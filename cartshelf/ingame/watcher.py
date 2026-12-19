@@ -407,9 +407,17 @@ def _write_json(path, data) -> None:
         log.warning("%s not written: %s", path.name, exc)
 
 
+def _wireless(net: str, name: str) -> bool:
+    """A Wi-Fi interface whatever its name (SP 1 2026-12-19: "rename_wlan0" read as no Wi-Fi): the kernel's wireless/ or
+    phy80211 entry, else a name with "wlan" in it or starting "wlp"."""
+    if os.path.exists(os.path.join(net, name, "wireless")) or os.path.exists(os.path.join(net, name, "phy80211")):
+        return True
+    return "wlan" in name or name.startswith("wlp")
+
+
 def wifi_up(net: str = "/sys/class/net") -> bool:
     try:
-        names = [n for n in os.listdir(net) if n.startswith(("wlan", "wlp"))]
+        names = [n for n in os.listdir(net) if _wireless(net, n)]
     except OSError:
         return False
     for n in names:
@@ -644,15 +652,22 @@ def first_frame(saved: bytes, info: dict, pieces: dict, nrows: int, animate: boo
     return buf
 
 
+def menu_mod_rewind_start() -> int:
+    from . import menu
+    return menu.REWIND_START
+
+
 class Watcher:
     def __init__(self, data_dir, pad=None, proc: str = "/proc", fb: str = "/dev/fb0", kill=os.kill, levels=None,
                  drawer=None, ra=None, run=None, meminfo: str = "/proc/meminfo", page_copy: str = PAGE_COPY,
                  py: str = sys.executable, screen_info=None, saves: str | None = None, suspend_lock: str = SUSPEND_LOCK,
                  locks: str = LOCKS, slept=slept_so_far, stats_paths=SUSPEND_STATS, layer_open=None,
                  layer_fails: str = LAYER_FAILS, bar_layer_open=None, bar_kw=None, bar_mark: str | None = None,
-                 swaps: str = SWAPS, self_status: str = SELF_STATUS, clear_refs: str = CLEAR_REFS, layer=None):
+                 swaps: str = SWAPS, self_status: str = SELF_STATUS, clear_refs: str = CLEAR_REFS, layer=None, conf_path=None):
         self.data = data_dir
         self.layer = layer                     # the button layer (remap.Runner) when this game has a mapping, else None                   # (a str from main: pathlib isn't imported while waiting)
+        self.conf_path = conf_path             # knulli.conf (tests: a temporary one); None = device.DEVICE_CONFS
+        self.rewinding = None
         self.swaps, self.self_status, self.clear_refs = swaps, self_status, clear_refs
         self.lean = False                      # this opening got through the memory gate under FLOOR_MB (Pause game: >= PAUSED_FLOOR_MB;
                                                # Keep running: with zram counted): its layer picture's still part isn't kept after
@@ -675,6 +690,7 @@ class Watcher:
         self.parent = os.getppid() if hasattr(os, "getppid") else None
         self.timings: list = []
         self.known = (50, 50)                  # the last light and sound seen (the first frame shows them)
+        self.rewind_s = menu_mod_rewind_start()  # Rewind's "how far" (menu.REWIND_S), as last chosen
         self.last_loaded: dict = {}            # rom -> the slot loaded last from the menu (Load state starts there next time)
         self.top_slot: dict = {}               # rom -> the highest slot seen (the menu's save steps down past it)
         self.save_notice: dict = {}            # rom -> a help key: the last save missed its slot; the next menu says so, once
@@ -911,6 +927,8 @@ class Watcher:
         args = procs.launch_args(t, tree)
         pieces, meta, gkit = pre[2] if pre else self.kits()
         header = gkit.get("header")
+        if "ach_words" in gkit:                  # this game's own Achievements line (kit.prepare: the version RA supports)
+            pieces = {**pieces, "ach_words": gkit["ach_words"]}
         info = kit.game_info(self.data)
         t1 = time.time()
         phases.append(("gates+kit" + (" (prefetched)" if pre else ""), 1000 * (t1 - t0)))
@@ -920,20 +938,24 @@ class Watcher:
         levels = LevelsJob(self._levels_obj)            # the real light and sound, read beside the first frame
         tl = time.time()
         rom = args.get("rom", "")
-        slot_list, states = [], False
+        slot_list, states, rewind = [], False, True
         if kind == "retroarch":
             states = retroarch.core_has_states(procs.core_path(t, tree))
+            rewind = (None if args.get("system", "") in retroarch.NO_REWIND
+                      else retroarch.rewind_on(retroarch.config_paths(self.ra_argv(t, tree))))
             slot_list = retroarch.slots(args.get("system", ""), rom, self.saves or retroarch.SAVES) if states else []
             if slot_list:
                 self.top_slot[rom] = max(self.top_slot.get(rom, 0), max(n for n, _ in slot_list))
         ts = time.time()
         m = menu_mod.Menu(menu_mod.rows(kind, slot_list, *self.known, now=time.time(), last_loaded=self.last_loaded.get(rom),
-                                        states=states, notice=self.save_notice.pop(rom, None) if kind == "retroarch" else None))
+                                        states=states, notice=self.save_notice.pop(rom, None) if kind == "retroarch" else None,
+                                        rewind=rewind, rewind_s=self.rewind_s))
         ach = info.get("ach") if isinstance(info.get("ach"), dict) else None
         m.ach = list((ach or {}).get("items") or [])
         ctl = info.get("controls")
         if isinstance(ctl, dict):
             m.ctl = {**ctl, "map": dict(ctl.get("map") or {})}
+        self.more_tabs(m, info, kind, args)
         state = AchState(self, ach)
         if state.ach is not None and "theme_panel" in pieces:
             state.ach["themed"] = True          # its pieces see-through too (the themed look), in their own kit (ach_hash)
@@ -995,7 +1017,9 @@ class Watcher:
         self.leave_changes(m, info, state)
         log.info("menu: game given back; then %s", action)
         self._memory("menu closed")
-        self.after(action, kind, t, tree, args, slot=m.value_of(action) if action in ("save", "load") else None)
+        if m.value_of("rewind") in [v for v, _ in menu_mod.REWIND_S]:
+            self.rewind_s = m.value_of("rewind")         # how far Rewind goes: kept for this game run's next openings
+        self.after(action, kind, t, tree, args, slot=m.value_of(action) if action in ("save", "load", "rewind") else None)
         return action
 
     def _on_fb0(self, m, kind, pieces, meta, header, info, state, levels, tap_wall, phases, t2):
@@ -1019,7 +1043,7 @@ class Watcher:
                 def paint(frame=None):
                     if frame is None:
                         frame = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta,
-                                            ach=state.ach, apieces=state.pieces, ctl=self.ctl_pieces(m))
+                                            ach=state.ach, apieces=state.pieces, ctl=self.ctl_pieces(m), sets=self.set_pieces(m))
                     if not painted:                    # the first frame: the whole page
                         scr.write(off, frame)
                         painted.append(True)
@@ -1036,7 +1060,7 @@ class Watcher:
                             at = y * stride + cx * 4
                             scr.write(off + at, frame[at:at + cw * 4])
                 first = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
-                                    apieces=state.pieces, ctl=self.ctl_pieces(m))
+                                    apieces=state.pieces, ctl=self.ctl_pieces(m), sets=self.set_pieces(m))
                 if kit.themed(pieces, scr.info) and info.get("animate", True) is not False:
                     # R1 (owner's pick): an edge sweeps right over the still menu; CartShelf's one Animations setting Off: none
                     t4 = time.time()
@@ -1062,7 +1086,7 @@ class Watcher:
             action = self.menu(m, kind, scr, off, saved, pieces, paint, levels, tap_wall, info=info, state=state)
             if paint is not None and closes(action, pieces, scr.info, info):
                 now = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
-                                  apieces=state.pieces)
+                                  apieces=state.pieces, ctl=self.ctl_pieces(m), sets=self.set_pieces(m))
                 tc = time.time()
                 n = self.conceal(scr, off, saved, now, pieces)
                 log.info("timing: close (%d frames) %.0f ms", n, 1000 * (time.time() - tc))
@@ -1151,7 +1175,7 @@ class Watcher:
                 ta = time.time()
                 base = st["base"]
                 first = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
-                                    apieces=state.pieces, ctl=self.ctl_pieces(m))
+                                    apieces=state.pieces, ctl=self.ctl_pieces(m), sets=self.set_pieces(m))
                 tb = time.time()
                 alpha = [kit.status_alpha(st, first, geo, pieces, m.status)]
                 tc = time.time()
@@ -1187,7 +1211,7 @@ class Watcher:
                 """Only the panel changes while the menu is open (opaque: alpha 255), and the clock's corner on the minute."""
                 if frame is None:
                     frame = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
-                                        apieces=state.pieces, ctl=self.ctl_pieces(m))
+                                        apieces=state.pieces, ctl=self.ctl_pieces(m), sets=self.set_pieces(m))
                 rows = bytearray(b"".join(bytes(frame[y * stride:y * stride + x0 * 4]) for y in range(lay.h)))
                 rows[3::4] = b"\xff" * (x0 * lay.h)
                 w = x0 * 4
@@ -1208,7 +1232,7 @@ class Watcher:
             if closes(action, pieces, geo, info):
                 try:
                     frame = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
-                                        apieces=state.pieces)
+                                        apieces=state.pieces, ctl=self.ctl_pieces(m), sets=self.set_pieces(m))
                     now = kit.with_alpha(frame, kit.status_alpha(st, frame, geo, pieces, m.status))
                     tc = time.time()
                     n = self.conceal_layer(lay, now, pieces, geo, strips=st["strips"])
@@ -1382,15 +1406,20 @@ class Watcher:
                             held.pop(code, None)
                         if value != 1:
                             continue
-                        if code == pad_mod.START and menu_held:
+                        capturing = m.tab == geom.TAB_SC and bool((m.sc or {}).get("capture"))
+                        if code == pad_mod.START and menu_held and not capturing:
                             return "quit"
                         if step_key(code):
                             held[code] = time.monotonic() + REPEAT_FIRST
                             continue
-                        act = m.key(code)
+                        act = m.key(code, held=menu_held)
                         if isinstance(act, tuple) and act[0] == "tab":
                             if act[1] == geom.TAB_ACH:
                                 state.opened()          # its pieces, and RA's refresh: only now, never during play
+                            elif act[1] in (geom.TAB_SET, geom.TAB_SC):
+                                self.fill_sets(m)       # knulli.conf's values: only now
+                        elif isinstance(act, tuple) and act[0] in ("conf", "set_scope", "sc_scope", "sc_assign", "sc_reset"):
+                            self.sets_changed(m, act)
                         elif isinstance(act, tuple):
                             if act[0] == "set":         # a slider; ("slot", ...): only drawn again below
                                 self._set(act[1], act[2])
@@ -1429,6 +1458,108 @@ class Watcher:
         if got is None:
             got = kit.load_kit(kit.file(self.data, kit.CTL_KIT))
             m._ctl_kit = got
+        return got
+
+    # -- Settings / Shortcuts tabs (owner 2026-12-18) -------------------------------------------------------------------------------
+
+    def more_tabs(self, m, info: dict, kind: str, args: dict) -> None:
+        """Settings for every game CartShelf started but ports, Shortcuts for RetroArch ones (game.json "settings": extras.py)."""
+        _lazy()
+        st = info.get("settings")
+        if not isinstance(st, dict) or not st.get("sid") or not info.get("set_kit"):
+            return
+        m._settings = st
+        sc = (st.get("ra") and kind == "retroarch") or st.get("ds")
+        m.tabs = menu_mod.BASE_TABS + (geom.TAB_SET,) + ((geom.TAB_SC,) if sc else ())
+
+    def knulli_conf(self):
+        from pathlib import Path
+        from ..device import DEVICE_CONFS, BatoceraConf
+        path = Path(self.conf_path) if self.conf_path is not None else next((p for p in DEVICE_CONFS if p.exists()), None)
+        return BatoceraConf(path) if path is not None else None
+
+    def fill_sets(self, m) -> None:
+        """The tab's rows from knulli.conf, at the level shown (This game first)."""
+        _lazy()
+        from types import SimpleNamespace
+        from .. import emu_rows, shortcuts
+        st = getattr(m, "_settings", None)
+        conf = self.knulli_conf()
+        if not st or conf is None:
+            return
+        sid, short, file = st["sid"], st.get("short", ""), st.get("file", "")
+        if m.tab == geom.TAB_SET:
+            s = m.sets or {"scope": "game", "sel": 0, "top": 0}
+            game = s["scope"] == "game"
+            rows = st.get("rows") if game else (st.get("sys_rows") or st.get("rows"))
+            s.update(short=short, rows=emu_rows.values(rows or [], conf, sid, short, file if game else ""))
+            m.sets = s
+        elif m.tab == geom.TAB_SC and st.get("ds"):           # DraStic: one set for every DS game, in drastic.cfg
+            from .. import drastic_keys
+            c = m.sc or {"scope": "system", "sel": 0, "top": 0, "capture": None, "note": ""}
+            b = drastic_keys.now(self.data)
+            c.update(scope="system", short=short, rows=[{"key": k, "label": label, "btns": (b.get(k),),
+                                                         "changed": drastic_keys.changed(b, k)} for k, label, _ in drastic_keys.ROWS])
+            m.sc = c
+        elif m.tab == geom.TAB_SC:
+            c = m.sc or {"scope": "game", "sel": 0, "top": 0, "capture": None, "note": ""}
+            g = SimpleNamespace(system=SimpleNamespace(id=sid), path=SimpleNamespace(name=file))
+            b = shortcuts.effective(conf, c["scope"], g, sid)
+            c.update(short=short, rows=[{"key": k, "label": label, "btns": shortcuts.row_buttons(b, k),
+                                         "changed": shortcuts.changed(b, k)} for k, label, _ in shortcuts.ROWS])
+            m.sc = c
+
+    def sets_changed(self, m, act) -> None:
+        """A change on Settings / Shortcuts: into knulli.conf now (Knulli reads it at the game's next start), the rows again."""
+        _lazy()
+        from types import SimpleNamespace
+        from .. import shortcuts
+        st = getattr(m, "_settings", None) or {}
+        conf = self.knulli_conf()
+        if conf is None:
+            return
+        sid, file = st.get("sid", ""), st.get("file", "")
+        g = SimpleNamespace(system=SimpleNamespace(id=sid), path=SimpleNamespace(name=file))
+        try:
+            if act[0] == "conf":
+                conf.set(act[1], act[2])
+            elif act[0] == "set_scope":
+                m.sets["scope"] = act[1]
+            elif act[0] == "sc_scope":
+                if not st.get("ds"):                           # DS: DraStic has one set for all its games
+                    m.sc["scope"] = act[1]
+            elif act[0] in ("sc_assign", "sc_reset") and st.get("ds"):
+                from .. import drastic_keys                    # kept until DraStic has closed (it saves its file then)
+                if act[0] == "sc_reset":
+                    drastic_keys.reset_all(self.data)
+                elif drastic_keys.set_row(self.data, act[1], act[2]):
+                    m.sc["note"] = "sc_taken"
+                    return
+            elif act[0] == "sc_assign":
+                row, new = act[1], act[2]
+                if row != "slot":
+                    taken = shortcuts.taken_by_pair(shortcuts.effective(conf, m.sc["scope"], g, sid), row, new)
+                    if taken:
+                        m.sc["note"] = "sc_pair_taken"
+                        return
+                shortcuts.assign(conf, row, new, m.sc["scope"], g, sid)
+            elif act[0] == "sc_reset":
+                shortcuts.reset(conf, m.sc["scope"], g, sid)
+        except Exception as exc:          # noqa: BLE001 - the menu stays up; the line wasn't written
+            log.warning("in-game settings: %s not written: %s", act[0], exc)
+        log.info("in-game settings: %s", act)
+        self.fill_sets(m)
+
+    def set_pieces(self, m):
+        """Settings / Shortcuts pieces (set-<hash>.kit), read only once one of those tabs shows, then kept for this opening."""
+        _lazy()
+        if getattr(m, "tab", None) not in (geom.TAB_SET, geom.TAB_SC):
+            return None
+        got = getattr(m, "_set_kit", None)
+        if got is None:
+            name = (kit.game_info(self.data) or {}).get("set_kit") or ""
+            got = kit.load_kit(kit.file(self.data, name)) if name else ({}, {})
+            m._set_kit = got
         return got
 
     def ctl_changed(self, ctl: dict) -> None:
@@ -1634,7 +1765,54 @@ class Watcher:
             words, self.save_notice[rom] = "The save state may not have been written", "save_missing"
         ra.command(f"SHOW_MSG {words}")
 
+    @staticmethod
+    def ra_argv(t, tree) -> list:
+        """RetroArch's command line (its config files), from the game's process tree."""
+        return next((t[p][2] for p in tree if p in t and t[p][2] and os.path.basename(t[p][2][0]) == "retroarch"), [])
+
+    def rewind_back(self, seconds, configs) -> None:  # noqa: D401
+        """Rewind: REWIND one a frame for `seconds` (retroarch.rewind), in a thread; a new opening of the menu stops it."""
+        ra = self.ra
+        steps = retroarch.rewind_steps(float(seconds), configs)
+
+        def run():
+            getattr(ra, "wait", time.sleep)(0.1)
+            sent = retroarch.rewind(ra, steps, stop=lambda: self.menu_open)
+            log.info("retroarch rewind %s s: %d of %d steps sent", seconds, sent, steps)
+        import threading
+        th = threading.Thread(target=run, name="ingame-rewind", daemon=True)
+        th.start()
+        self.rewinding = th
+
+    def rewind_turn_on(self, system: str) -> None:
+        """Rewind's "Off" row: Knulli's <system>.rewind=1 (as Game Settings > Per-system settings > Rewind), so the game's next start
+        has it; RetroArch says so on the game's screen."""
+        ra = self.ra
+        if system in retroarch.NO_REWIND:
+            ra.command("SHOW_MSG Rewind isn't available for this system")
+            return
+        from pathlib import Path
+        from ..device import DEVICE_CONFS, BatoceraConf
+        path = next((p for p in DEVICE_CONFS if p.exists()), None)
+        if self.conf_path is not None:
+            path = Path(self.conf_path)
+        ok = path is not None and BatoceraConf(path).set(f"{system}.rewind", "1")
+        log.info("rewind: %s.rewind=1 %s", system, "written" if ok else "NOT written")
+        ra.command("SHOW_MSG Rewind is on from this game's next start" if ok else "SHOW_MSG Rewind couldn't be turned on")
+
     def after(self, action, kind, t, tree, args, slot=None) -> None:
+        _lazy()
+        if action == "rewind" and kind == "retroarch":
+            self.rewind_back(slot or self.rewind_s, retroarch.config_paths(self.ra_argv(t, tree)))
+            return
+        if action == "rewind_on" and kind == "retroarch":
+            self.rewind_turn_on(args.get("system", ""))
+            return
+        if action == "ra_menu" and kind == "retroarch":
+            ra = self.ra
+            getattr(ra, "wait", time.sleep)(0.1)
+            log.info("retroarch menu: %s", "sent" if ra.command("MENU_TOGGLE") is not None else "not sent")
+            return
         if action in ("save", "load") and kind == "retroarch":
             ra = self.ra
             getattr(ra, "wait", time.sleep)(0.1)
@@ -1643,7 +1821,7 @@ class Watcher:
             slot = 0 if slot is None else int(slot)
             top = max(self.top_slot.get(rom, 0), slot)
             if action == "save":
-                argv = next((t[p][2] for p in tree if p in t and t[p][2] and os.path.basename(t[p][2][0]) == "retroarch"), [])
+                argv = self.ra_argv(t, tree)
                 auto = retroarch.auto_index(retroarch.config_paths(argv))
                 before = retroarch.state_files(system, rom, saves)
                 cmds = ra.save_to(slot, top, auto_index=auto)

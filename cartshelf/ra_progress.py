@@ -99,6 +99,8 @@ MIN_INTERVAL = 1.5            # seconds between two API calls (our choice; RA pu
 MAX_RETRY_AFTER = 60.0        # cap on a 429's Retry-After
 PROGRESS_MAX_AGE = 15 * 60    # refresh GetUserCompletionProgress at most this often (unless forced)
 GAMELIST_MAX_AGE = 7 * 86400  # GetGameList per console: weekly
+HASH_NAMES_MAX = 6             # supported file names kept per game (GetGameHashes)
+HASH_NAMES_PER_RUN = 20       # GetGameHashes calls per ProgressJob run at most (only games whose copy isn't supported)
 PAGE = 500                    # GetUserCompletionProgress c= maximum (docs)
 MAX_PAGES = 40                # 20,000 played games: stop there whatever the server says
 MAX_HASH = 64 * 1024 * 1024   # rcheevos MAX_BUFFER_SIZE
@@ -427,6 +429,38 @@ def fetch_game_detail(client: RAClient, store: "RAStore", game_id: int) -> list:
     out.sort(key=lambda a: (a["order"], a["id"]))
     store.save_game(client.user, game_id, str(_f(data, "Title") or ""), out)
     return out
+
+
+def fetch_game_hashes(client: RAClient, game_id: int) -> list:
+    """GetGameHashes?i=: the file names RetroAchievements supports for one game ("Mario vs. Donkey Kong (Europe) (En,Fr,De,Es,It)"),
+    extension dropped, sorted, at most HASH_NAMES_MAX. UNCONFIRMED (no key used): {"Results": [{"Name", "MD5", "Labels"}]} per the
+    docs; a bare list is read too."""
+    data = client.call("GetGameHashes", i=int(game_id))
+    rows = _f(data, "Results", []) if isinstance(data, dict) else data if isinstance(data, list) else None
+    if rows is None:
+        raise RAError("RetroAchievements sent an unexpected hash list")
+    names = set()
+    for r in rows or []:
+        name = str(_f(r, "Name") or "").strip() if isinstance(r, dict) else ""
+        if name:
+            stem, dot, ext = name.rpartition(".")
+            names.add((stem if dot and 1 <= len(ext) <= 4 and ext.isalnum() else name)[:120])
+    return sorted(names)[:HASH_NAMES_MAX]
+
+
+def title_key(title: str) -> str:
+    """A title for matching a local game to RA's list by name: no (...) / [...] tags, lower case letters and digits
+    only, the word "the" dropped (RA writes "Legend of Zelda, The: The Minish Cap", No-Intro "Legend of Zelda, The - The Minish
+    Cap"). "Mario vs. Donkey Kong (USA, Australia)" and RA's "Mario vs. Donkey Kong" -> "mariovsdonkeykong"."""
+    kept, depth = [], 0                       # (no `re`: this module's imports stay lean, test_ra_progress.Imports)
+    for ch in str(title or "").lower().replace("&", " and "):
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth = max(0, depth - 1)
+        elif not depth:
+            kept.append(ch if ch.isascii() and ch.isalnum() else " ")
+    return "".join(w for w in "".join(kept).split() if w != "the")
 
 
 # -- hashing (rcheevos rules) ------------------------------------------------------
@@ -1222,6 +1256,23 @@ class RAStore:
                 out.append(self.load_game_list(int(n[:-5])))
         return out
 
+    def game_lists_by_console(self) -> dict:
+        """{console id: its cached game list} (why_none: is RA's list for this console here, and which titles it has)."""
+        folder = self.dir / "gamelists"
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            return {}
+        return {int(n[:-5]): self.load_game_list(int(n[:-5])) for n in names if n.endswith(".json") and n[:-5].isdigit()}
+
+    # the file names RA supports per game (GetGameHashes), for "your copy isn't a supported version" (2026-12-18)
+    def load_hash_names(self) -> dict:
+        data = _read_json(self.dir / "hashnames.json", {})
+        return data if isinstance(data, dict) else {}
+
+    def save_hash_names(self, data: dict) -> None:
+        _write_json(self.dir / "hashnames.json", data)
+
     # one game's achievements (the per-game page)
     def _game_path(self, game_id: int) -> Path:
         return self.dir / "games" / f"{int(game_id)}.json"
@@ -1266,6 +1317,7 @@ class RAProgress:
         self._lock = threading.Lock()
         self._key_hash, self._key_status, self._hash_id = {}, {}, {}
         self._progress, self._totals = {}, {}
+        self._titles, self._lists, self._names = {}, set(), {}
         self.reload()
 
     def reload(self) -> None:
@@ -1283,10 +1335,18 @@ class RAProgress:
             for gid, g in (gl.get("games") or {}).items():
                 if isinstance(g, dict):
                     totals[str(gid)] = _int(g.get("achievements"))
+        titles = {}
+        for cid, gl in self.store.game_lists_by_console().items():
+            for gid, g in (gl.get("games") or {}).items():
+                name = str(g.get("title", "")) if isinstance(g, dict) else ""
+                if name and not name.startswith("~") and "[subset" not in name.lower():   # (hacks, homebrew, subsets: never "your game")
+                    titles.setdefault((cid, title_key(name)), str(gid))
+        names = {str(k): list(v.get("names") or []) for k, v in self.store.load_hash_names().items() if isinstance(v, dict)}
         progress = self._saved_progress()
         with self._lock:
             self._key_hash, self._key_status = key_hash, key_status
             self._hash_id, self._totals, self._progress = hash_id, totals, progress
+            self._titles, self._lists, self._names = titles, {cid for cid, _ in titles}, names
 
     def _saved_progress(self) -> dict:
         p = self.store.load_progress()
@@ -1334,6 +1394,43 @@ class RAProgress:
             return "matched" if self.ra_id(game_key) is not None else "unmatched"
         return status
 
+    def title_match(self, system_id: str, path, title: str) -> int | None:
+        """The RA game with this game's name on its console (GB and GBC both looked at), or None."""
+        cid = console_for(system_id, Path(path)) if system_id in RA_CONSOLES else None
+        if not cid:
+            return None
+        cids = (4, 6) if system_id in ("gb", "gbc") else (cid,)
+        for name in (title, Path(str(path)).stem):
+            k = title_key(name)
+            for c in cids:
+                if k and (c, k) in self._titles:
+                    return int(self._titles[(c, k)])
+        return None
+
+    def why_none(self, game_key: str, system_id: str, path, title: str) -> dict:
+        """Why a game has no RA id, for the in-game Achievements tab (2026-12-18, owner: "say when your copy is the wrong
+        version"): {"status": ..., "ra_id": the RA game of that name or None, "versions": RA's supported file names}.
+          matched        it has one (nothing to explain)
+          wrong_version  hashed, RA's list has a game of this name, but not this file (a region / revision RA doesn't support)
+          no_set         hashed, and RA's list has no game of this name: no achievements for it on RetroAchievements
+          no_list        hashed, but RA's game list for its console isn't downloaded yet (no key, or never online)
+          pending        not hashed yet;  unsupported / error: no hash method here / the file couldn't be read;  off: RA not set up"""
+        status = self.match_status(game_key)
+        out = {"status": status, "ra_id": None, "versions": []}
+        if status != "unmatched":
+            return out
+        cid = console_for(system_id, Path(path)) if system_id in RA_CONSOLES else None
+        cids = (4, 6) if system_id in ("gb", "gbc") else (cid,)
+        if not cid or not any(c in self._lists for c in cids):
+            out["status"] = "no_list"
+            return out
+        gid = self.title_match(system_id, path, title)
+        if gid is None:
+            out["status"] = "no_set"
+            return out
+        out.update(status="wrong_version", ra_id=gid, versions=list(self._names.get(str(gid)) or []))
+        return out
+
     def summary(self, game_keys=None) -> dict:
         keys = list(self._key_status) if game_keys is None else list(game_keys)
         out = {"matched": 0, "unmatched": 0, "unsupported": 0, "error": 0, "pending": 0}
@@ -1359,6 +1456,12 @@ def progress_for(game_key: str):
 
 def match_status(game_key: str) -> str:
     return _active.match_status(game_key) if _active is not None else "off"
+
+
+def why_none(game_key: str, system_id: str, path, title: str) -> dict:
+    if _active is None:
+        return {"status": "off", "ra_id": None, "versions": []}
+    return _active.why_none(game_key, system_id, path, title)
 
 
 # -- the background job -------------------------------------------------------------
@@ -1501,12 +1604,36 @@ class ProgressJob(threading.Thread):
             if age is None or age > PROGRESS_MAX_AGE or self.force:
                 self.status = "downloading progress"
                 fetch_progress(self.client, self.store)
+            self._fetch_hash_names()
         except AuthError as exc:
             self.errors.append(str(exc))
             self.status = str(exc)
         except RAError as exc:
             self.errors.append(str(exc))
             self.status = f"{exc} (showing saved numbers)"
+
+
+    def _fetch_hash_names(self) -> None:
+        """For each game RA knows by name but not by this file (why_none "wrong_version"): which files RA supports, so the
+        in-game tab can name the version to get. At most HASH_NAMES_PER_RUN calls; kept GAMELIST_MAX_AGE, like the lists."""
+        self.progress.reload()                     # (the game lists just fetched)
+        saved = self.store.load_hash_names()
+        now, todo = self.store.clock(), []
+        for game in self.games:
+            key, path, sys_id = _game_parts(game)
+            if self.progress.match_status(key) != "unmatched":
+                continue
+            gid = self.progress.title_match(sys_id, path, getattr(game, "title", "") or "")
+            rec = saved.get(str(gid)) if gid else None
+            if gid and str(gid) not in todo and not (isinstance(rec, dict) and
+                                                     now - float(rec.get("fetched_at", 0) or 0) < GAMELIST_MAX_AGE):
+                todo.append(str(gid))
+        for gid in todo[:HASH_NAMES_PER_RUN]:
+            if self._halt.is_set():
+                raise _Cancelled()
+            self.status = f"checking supported versions {gid}"
+            saved[gid] = {"fetched_at": now, "names": fetch_game_hashes(self.client, int(gid))}
+            self.store.save_hash_names(saved)
 
 
 class FetchJob(ProgressJob):

@@ -934,7 +934,7 @@ class Renderer:
         from . import art as art_module
         art_module.DRAFT[0] = bool(getattr(app, "carts_moving", app.animating)) and not app.menu   # see art.draft
         art_module.EXACT_LEFT[0] = 2
-        still_menu = (app.menu is not None and not getattr(app.menu, "preview", False)
+        still_menu = (app.menu is not None and not getattr(app.menu, "preview", False) and not getattr(app.menu, "panel", False)
                       and not app.entry and not app.wizard)
         if not still_menu:
             self._backdrop = None
@@ -1271,6 +1271,8 @@ class Renderer:
             off = int((1 - ease) * app.shelf_dir * P(120))
             # the theme editor sits on the right: move the shelf aside to keep it in view
             aside = -P(175) if app.menu is not None and getattr(app.menu, "preview", False) and getattr(app.menu, "hold", None) is None else 0
+            if app.menu is not None and getattr(app.menu, "panel", False):
+                aside = P(150)               # This game's panel (game_panel.py) is on the left: the shelf shows on the right
             off += aside
             if self.theme.real_shelf() != "off":
                 if not shelf.games and not home:                        # an empty shelf: the board alone, both ends in view
@@ -1846,6 +1848,10 @@ class Renderer:
         if getattr(inp, "remote", False) and inp.last_device == "touch":   # Android and a finger (owner's pick 1)
             from .android import mobile_menu
             mobile_menu.draw(c, app)
+            return
+        if getattr(menu, "panel", False):               # This game / a system's panel, the in-game menu's look (game_panel.py)
+            from . import game_panel
+            game_panel.draw(c, app, menu)
             return
         if getattr(menu, "card", False):                # PC: a right click on a cart
             from . import game_card
