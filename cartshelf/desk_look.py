@@ -65,6 +65,18 @@ def clear() -> None:
     _cache.clear()
 
 
+def _warm_sticker(name) -> None:
+    sticker(name)
+    sticker(name, True)
+    _keep(("tile", name, scale.S), lambda n=name: pygame.transform.smoothscale(sticker(n), (P(52), P(52))))
+
+
+def steps() -> list:
+    """warm()'s editor pieces as small steps, one per still frame (App._warm_tick; SP 4 2026-12-19: all in one was 140-179 ms):
+    one sticker each, then the logo."""
+    return [lambda n=name: _warm_sticker(n) for name in STICKERS] + [lambda: _keep(("logo", scale.S), lambda: logo.draw(0.26))]
+
+
 def warm(placements=(), every: bool = True) -> None:
     """Build every sticker (flat and peeled), the sheet tiles, the logo and the stickers' current
     turns ahead of time (Renderer.warm_up): on the RG SP the Desk Editor's first frame and the first
@@ -72,12 +84,8 @@ def warm(placements=(), every: bool = True) -> None:
     Everything here is a plain SRCALPHA surface (never converted to the screen's format), so it
     stays valid across the screen being reopened for a game and is NOT cleared then.
     every=False (after a game, the first frame): only the placed stickers' turns; the editor's pieces come later."""
-    for name in STICKERS if every else ():
-        sticker(name)
-        sticker(name, True)
-        _keep(("tile", name, scale.S), lambda n=name: pygame.transform.smoothscale(sticker(n), (P(52), P(52))))
-    if every:
-        _keep(("logo", scale.S), lambda: logo.draw(0.26))
+    for step in steps() if every else ():
+        step()
     for p in placements or ():
         if poster.is_poster(p.sticker):         # (its picture is opened when it's first drawn)
             continue

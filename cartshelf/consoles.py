@@ -273,6 +273,50 @@ def console_aspect(shelf_id: str) -> float:
     return CONSOLES.get(shelf_id, CONSOLES["ports"])[0]
 
 
+_PRELOADED: dict = {}   # path -> its picture, read and decoded on the "console-pictures" thread (preload); used once
+
+
+def preload(shelf_ids, *folder_lists) -> "threading.Thread":
+    """Read and decode each shelf's <id>.png from the first folder of each list that has one, on a thread, so the warm-up
+    piece that sizes it (ConsoleCache._base > load_picture) only scales it: SP 4 2026-12-19, a still frame was 140-179 ms
+    with load_picture in it. The same file, the same picture: load_picture takes the decoded one instead of reading it."""
+    import threading
+    lists = [list(f) for f in folder_lists]
+
+    def run():
+        import time
+        for sid in shelf_ids:
+            found = False
+            for folders in lists:                   # (the first picture _base would use: the own ones, drawn ones, folders)
+                for folder in folders:
+                    path = Path(folder) / f"{sid}.png"
+                    if safe_fs.is_file(path):
+                        try:
+                            _PRELOADED.setdefault(str(path), (time.monotonic(), pygame.image.load(str(path))))
+                        except (pygame.error, OSError, ValueError):
+                            pass
+                        found = True
+                        break
+                if found:
+                    break
+        while len(_PRELOADED) > 64:                 # (pictures never asked for: let go of the oldest)
+            _PRELOADED.pop(next(iter(_PRELOADED)), None)
+    t = threading.Thread(target=run, name="console-pictures", daemon=True)
+    t.start()
+    return t
+
+
+PRELOAD_KEEP_S = 120.0   # a preloaded picture older than this is read again (the file may have changed since)
+
+
+def _preloaded(path: str):
+    got = _PRELOADED.pop(path, None)
+    if got is None:
+        return None
+    import time
+    return got[1] if time.monotonic() - got[0] < PRELOAD_KEEP_S else None
+
+
 def load_picture(shelf_id: str, height: int, dirs=()):
     """<shelf_id>.png from the first folder in `dirs` that has a readable one, at `height`; else None."""
     from . import scale
@@ -280,7 +324,7 @@ def load_picture(shelf_id: str, height: int, dirs=()):
         path = Path(folder) / f"{shelf_id}.png"
         if safe_fs.is_file(path):
             try:
-                img = pygame.image.load(str(path))
+                img = _preloaded(str(path)) or pygame.image.load(str(path))
                 if scale.finer(height, BASE_H) > 1 and BASE_H <= img.get_height() <= 2 * height:      # its own pixels: made smaller only once, when shown
                     return img.convert_alpha() if pygame.display.get_surface() else img
                 tall = height if scale.finer(height, BASE_H) == 1 else max(BASE_H, min(height, img.get_height()))
@@ -367,6 +411,11 @@ class ConsoleCache:
         self.look.pop(shelf_id, None)
         for k in [k for k in self.scaled if k[0] == shelf_id]:
             self.scaled.pop(k, None)
+
+    def preload(self, shelf_ids):
+        """Their pictures read and decoded on a thread (module preload): the user's own, CartShelf's drawn ones, the folders."""
+        ids = [i for i in shelf_ids if i not in self.base]
+        return preload(ids + [self.aliases[i] for i in ids if i in self.aliases], self.own, self.drawn, self.dirs)
 
     def aspect(self, shelf_id: str) -> float:
         base = self._base(shelf_id)

@@ -1243,8 +1243,12 @@ class App:
 
         def work():
             try:
-                if first is not None and first.wait(self.QUIET_WAIT_MAX_S):
-                    time.sleep(self.QUIET_AFTER_S)
+                if first is not None:
+                    if first.wait(self.QUIET_WAIT_MAX_S):
+                        time.sleep(self.QUIET_AFTER_S)
+                    # waiting it is no job yet (handoff.busy reads "quiet-rescan" threads: a launch in the first second hands over
+                    # as before; App._quiet still says a rescan is due); scanning, it is one
+                    threading.current_thread().name = "quiet-rescan"
                 began = time.monotonic()
                 new = scan(roms, labels, sources=sources, systems=systems)
                 library_cache.save(cache, new, roms, labels)
@@ -1256,7 +1260,7 @@ class App:
             except Exception:
                 log.exception("background rescan failed")
             quiet["done"] = True
-        threading.Thread(target=work, name="quiet-rescan", daemon=True).start()
+        threading.Thread(target=work, name="quiet-rescan-soon" if first is not None else "quiet-rescan", daemon=True).start()
 
     def _quiet_ok(self) -> bool:
         """Nothing on screen would be interrupted by new shelves: no menu, editor, search,

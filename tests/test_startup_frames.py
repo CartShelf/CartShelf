@@ -364,6 +364,8 @@ class Round3(AppPieces):
             self.assertIsNotNone(app._quiet)
             time.sleep(0.4)
             self.assertEqual(began, [])               # no frame yet: no rescan
+            names = {t.name for t in threading.enumerate()}
+            self.assertIn("quiet-rescan-soon", names)   # waiting is no job yet (handoff.busy: a launch still hands over)
             app.opening = None
             shown = time.monotonic()
             app.render()
@@ -392,3 +394,123 @@ class Round3(AppPieces):
             thread.call_args.kwargs["target"]()
         self.assertEqual(order[0], ("sleep", app_mod.START_IMPORTS_AFTER_S))
         self.assertEqual([n for k, n in order[1:]], [f"cartshelf.{m}" for m in app_mod.START_IMPORTS])
+
+
+class IdleFrames(unittest.TestCase):
+    """A still, idle shelf on SP 4 (2026-12-19): no 140-300 ms frames from CartShelf's own warm-up work."""
+
+    def setUp(self):
+        pygame.init()
+
+    def test_ink_is_the_same_as_before(self):
+        from cartshelf import console_colours as cc
+        from cartshelf.battery_icon import GREEN, GREEN_ON_LIGHT
+
+        def lum(rgb):                                   # the old luminance / contrast / ink, word for word
+            v = [c / 255 / 12.92 if c / 255 <= 0.03928 else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in rgb[:3]]
+            return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+
+        def con(a, b):
+            la, lb = sorted((lum(a), lum(b)), reverse=True)
+            return (la + 0.05) / (lb + 0.05)
+
+        def old_ink(layer):
+            px = cc.under_text(layer)
+            mean = [sum(con(t, p) for p in px) / len(px) for t in (cc.NEAR_BLACK, cc.WHITE)]
+            text = cc.NEAR_BLACK if mean[0] >= mean[1] else cc.WHITE
+            green = GREEN_ON_LIGHT if text is cc.NEAR_BLACK else GREEN
+            return text, (text if sum(con(green, p) for p in px) / len(px) < cc.DULL else None)
+        import random
+        rnd = random.Random(7)
+        for base in ((20, 20, 24), (230, 228, 220), (120, 130, 140), (185, 42, 48), (90, 200, 90), (128, 128, 128)):
+            s = pygame.Surface((720, 58))
+            s.fill(base)
+            for _ in range(400):                          # grain
+                d = rnd.randint(-40, 40)
+                s.set_at((rnd.randrange(720), rnd.randrange(58)), tuple(max(0, min(255, c + d)) for c in base))
+            with self.subTest(base=base):
+                self.assertEqual(cc.ink(s), old_ink(s))
+        for a, b in (((0, 0, 0), (255, 255, 255)), ((10, 200, 30), (200, 10, 30)), ((5, 5, 5), (5, 5, 5))):
+            self.assertEqual(cc.contrast(a, b), con(a, b))
+        self.assertEqual(cc.luminance((0.5, 128.0, 255)), lum((0.5, 128.0, 255)))   # (not whole numbers: worked out)
+
+    def test_samba_is_looked_up_ahead_for_a_moment_only(self):
+        from cartshelf import samba_switch as sw
+        calls = []
+        app = SimpleNamespace(device=SimpleNamespace(run=lambda *a: calls.append(a) or "123"))
+        self.addCleanup(sw._AHEAD.__setitem__, slice(None), [0.0, None])
+        sw.look_ahead(app)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(sw.running(app))
+        self.assertTrue(sw.running(app))
+        self.assertEqual(len(calls), 1)                  # the answer from ahead
+        sw._AHEAD[0] -= sw.AHEAD_S + 0.1
+        self.assertTrue(sw.running(app))
+        self.assertEqual(len(calls), 2)                  # too old: asked again
+        sw.look_ahead(app)
+        with mock.patch.object(sw, "services", side_effect=RuntimeError("stop here")):
+            with self.assertRaises(RuntimeError):
+                sw.turn(app, "off")
+        self.assertIsNone(sw._AHEAD[1])                   # turning it on or off never uses one from before
+
+    def test_a_preloaded_console_picture_is_the_same_and_used_once(self):
+        from cartshelf import consoles
+        with tempfile.TemporaryDirectory() as tmp:
+            pic = pygame.Surface((300, 200), pygame.SRCALPHA)
+            pic.fill((200, 40, 40, 255))
+            pygame.draw.circle(pic, (10, 200, 10, 255), (150, 100), 60)
+            pygame.image.save(pic, str(Path(tmp) / "gba.png"))
+            want = consoles.load_picture("gba", 120, [tmp])
+            consoles.preload(["gba"], [tmp]).join(5)
+            self.assertIn(str(Path(tmp) / "gba.png"), consoles._PRELOADED)
+            with mock.patch.object(pygame.image, "load", side_effect=AssertionError("read on the main thread")):
+                got = consoles.load_picture("gba", 120, [tmp])
+            self.assertEqual(pixels(got), pixels(want))
+            self.assertNotIn(str(Path(tmp) / "gba.png"), consoles._PRELOADED)     # used once
+            consoles.preload(["gba"], [tmp]).join(5)
+            key = str(Path(tmp) / "gba.png")
+            consoles._PRELOADED[key] = (consoles._PRELOADED[key][0] - consoles.PRELOAD_KEEP_S - 1, consoles._PRELOADED[key][1])
+            real, loads = pygame.image.load, []
+            with mock.patch.object(pygame.image, "load", side_effect=lambda p: loads.append(p) or real(p)):
+                consoles.load_picture("gba", 120, [tmp])
+            self.assertEqual(len(loads), 1)                # too old: read again
+
+    def test_desk_and_loading_pieces_make_what_warm_made(self):
+        from cartshelf import desk_look, loading_look
+        desk_look._cache.clear()
+        desk_look.warm()
+        whole = set(desk_look._cache)
+        desk_look._cache.clear()
+        steps = desk_look.steps()
+        self.assertEqual(len(steps), len(desk_look.STICKERS) + 1)
+        for step in steps:
+            step()
+        self.assertEqual(set(desk_look._cache), whole)
+        app = SimpleNamespace(renderer=SimpleNamespace(w=720, h=480), cfg=SimpleNamespace(backdrop="walnut"))
+        self.assertEqual(len(loading_look.steps(app)), 3)
+        for step in loading_look.steps(app):
+            step()
+
+
+class MenuPieces(AppPieces):
+    def test_the_start_menu_tiles_one_a_piece_built_on_the_main_thread(self):
+        from cartshelf import menu_look, ui
+        app = self.app(quick=False)
+        later, drawn, built = [], [], []
+        real_build = ui.menus_main
+
+        def build(a):
+            built.append(threading.current_thread() is threading.main_thread())
+            return real_build(a)
+        with mock.patch.object(ui, "menus_main", build), \
+                mock.patch.object(menu_look, "draw", side_effect=lambda c, m: drawn.append(m.sel)):
+            steps = app.renderer.warm_menu_steps(app, later)
+            later[:] = steps
+            n = 0
+            while later and n < 500:                     # (as _warm_tick: one piece a still frame)
+                later.pop(0)()
+                n += 1
+                time.sleep(0.002)
+        self.assertEqual(built, [True])
+        from cartshelf import menus
+        self.assertEqual(drawn, list(range(len(menus.main_menu(app).items))))     # every tile, one a piece

@@ -80,6 +80,10 @@ class AfterGame(unittest.TestCase):
                    spy(consoles.ConsoleCache, "aspect", lambda c, sid: [("aspect", sid)]),
                    spy(desk_look, "warm", lambda placements=(), every=True: [("stickers",)] if every else []),
                    spy(loading_look, "warm", lambda a: [("loading",)]),
+                   # (still frames: the same work in pieces, idle frames on SP 4 2026-12-19)
+                   spy(ui, "menus_main", lambda a: [("menu",)]),
+                   spy(desk_look, "_warm_sticker", lambda name: [("stickers",)]),
+                   spy(loading_look, "_logo_pieces", lambda *a: [("loading",)]),
                    spy(sticker_place, "warm", lambda: [("seals",)])]
         if full:
             patches.append(mock.patch.object(ui.Renderer, "warm_up", lambda r, a, later=None: full_warm(r, a)))

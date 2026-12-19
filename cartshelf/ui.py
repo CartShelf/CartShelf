@@ -102,6 +102,12 @@ def box_height(media: str, zoom: float = 1.0, real: bool = False) -> float:
     return pxf((MAX_H if w <= MAX_W else MAX_H * MAX_W / w) * zoom * part)
 
 
+def menus_main(app):
+    """The START menu with its values read (Renderer.warm_menu_steps)."""
+    from . import menus
+    return menus.main_menu(app).load()
+
+
 class Renderer:
     def __init__(self, cfg, theme=None):
         from . import art as art_module
@@ -554,6 +560,8 @@ class Renderer:
         # without a system (Favorites, Recently Played, New Games, All Games, folders): their drawings were made in the first
         # Systems-page frame, 190-230 ms on SP 4 (2026-12-19). On the shelf: one console a still frame.
         if shelf_mode:
+            if later is not None:                # their files read and decoded on a thread first (SP 4 2026-12-19: 140-179 ms frames)
+                self.consoles.preload([s.id for s in app.shelves])
             jobs += [lambda sid=s.id: self.consoles.aspect(sid) for s in app.shelves]
         else:
             for s in app.shelves:
@@ -571,7 +579,10 @@ class Renderer:
                 if sid != here:
                     jobs += warm_steps(self, self.theme, self.w, sid)
         desk_look.warm(getattr(app, "desk", None), every=later is None)   # (the placed ones now: the desk shows them)
-        jobs += [lambda: self.warm_menu(app), lambda: desk_look.warm(), lambda: loading_look.warm(app)]
+        if later is None:
+            jobs += [lambda: self.warm_menu(app), lambda: desk_look.warm(), lambda: loading_look.warm(app)]
+        else:                              # small pieces, one per still frame (SP 4 2026-12-19: 140-300 ms each as one)
+            jobs += self.warm_menu_steps(app, later) + desk_look.steps() + loading_look.steps(app)
         sticker_place.warm()              # where the seals go: 10-130 ms at the first one on the SP (bench 2, 2026-11-23)
         self.art.stickers = lambda game: sticker_place.sides(app, game)
         if later is None:
@@ -618,6 +629,58 @@ class Renderer:
         else:
             wall_scene._pieces(self.w, self.theme.wood())
             wall_scene._bracket_layer(self.w, self.h)
+
+    def warm_menu_steps(self, app, later: list) -> list:
+        """warm_menu in pieces for App._warm_tick: whether Samba runs is looked up on a "menu-warm" thread (a START row's help
+        runs pidof: SP 4 2026-12-19, a 300 ms still frame; samba_switch.look_ahead), then the menu is built and read here and
+        one tile drawn per still frame, then the glide pictures. Waiting for the thread, a piece goes back to the end of `later`.
+        (Building the whole menu on the thread was tried: its texts used fonts beside the main thread's, and pygame hung.)"""
+        from . import menu_look
+        state = {"sel": 0, "waits": 0}
+
+        def look():
+            try:
+                from . import samba_switch
+                if samba_switch.here(app):
+                    samba_switch.look_ahead(app)
+            except Exception:  # noqa: BLE001 - only a head start
+                pass
+
+        def start():
+            state["thread"] = threading.Thread(target=look, name="menu-warm", daemon=True)
+            state["thread"].start()
+
+        def draw():
+            if state["thread"].is_alive():
+                state["waits"] += 1
+                if state["waits"] < 600:
+                    later.append(draw)          # (not looked up yet: again after the others)
+                return
+            if "menu" not in state:
+                try:
+                    state["menu"] = menus_main(app)
+                except Exception:  # noqa: BLE001 - a menu value that can't be read must never stop start-up
+                    state["menu"] = None
+                later.insert(0, draw)
+                return
+            menu = state["menu"]
+            if menu is None:
+                return
+            if state["sel"] < len(menu.items):
+                if self._menu_scratch is None:
+                    self._menu_scratch = pygame.Surface((self.w, self.h))
+                menu.sel, menu.top = state["sel"], 0
+                menu_look.draw(self._menu_scratch, menu)
+                state["sel"] += 1
+                later.insert(0, draw)           # the next tile on the next still frame
+            else:
+                if motion.on(app.cfg, "glide"):
+                    menu_look.warm_glide(menu)
+                state["menu"] = None            # let go of it, as warm_menu's own went with its call (pygame.quit hung on it)
+                self._menu_scratch = None
+        return [start, draw]
+
+    _menu_scratch = None
 
     def warm_menu(self, app) -> None:
         """Draw the START menu's tile grid once off-screen, with each tile chosen in turn, so
