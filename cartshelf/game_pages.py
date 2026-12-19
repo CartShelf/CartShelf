@@ -93,13 +93,13 @@ def about(app, game):
 
 
 def about_system(app, system):
-    """() -> (the system's console as the Systems page draws it: CartShelf's or the user's own picture, its name, on cream)."""
+    """() -> (the system's console as the Systems page draws it: CartShelf's or the user's own picture, its name)."""
     def get():
         try:
             pic = app.renderer.consoles.get(system.id, 120)
         except Exception:  # noqa: BLE001 - the window still names the system
             pic = None
-        return pic, system.name, True
+        return pic, system.name
     return get
 
 

@@ -230,14 +230,13 @@ ABOUT_H, ABOUT_W = 68, 230       # the window's height and its widest (handheld 
 
 
 def about_window(c, about) -> pygame.Surface:
-    """A small dark window: the game's cart / disc as on the shelf and its name (two lines at most)."""
-    pic, name, *rest = about()
-    light = bool(rest and rest[0])                  # a console: on a cream card (black consoles hardly show; owner's pick B 2026-11-23)
+    """The game's cart / disc (or the system's console) as on the shelf, on nothing, and its name (two lines at most)."""
+    pic, name, *_ = about()
     h = Px(ABOUT_H)
-    key = ("about", id(pic), name, light, scale.S)
+    key = ("about", id(pic), name, scale.S)
 
     def make():
-        ph = h - Px(22 if light else 12)
+        ph = h - Px(12)
         img = pic
         if img is not None and img.get_height() > 0:
             w = max(1, round(img.get_width() * ph / img.get_height()))
@@ -250,16 +249,13 @@ def about_window(c, about) -> pygame.Surface:
         room = Px(ABOUT_W) - Px(24) - (img.get_width() + Px(10) if img is not None else 0)
         lines = wrap(name, f, room, 2)
         tw = max(f.size(ln)[0] for ln in lines) if lines else 0
-        width = Px(12) + (img.get_width() + Px(10) + (Px(6) if light else 0) if img is not None else 0) + tw + Px(12)
+        width = Px(12) + (img.get_width() + Px(10) if img is not None else 0) + tw + Px(12)
         s = pygame.Surface((width, h), pygame.SRCALPHA)
-        pygame.draw.rect(s, TILE, s.get_rect(), border_radius=Px(10))
-        pygame.draw.rect(s, LINE, s.get_rect(), Px(2), border_radius=Px(10))
+        # (no box and no card behind the picture: the cart, disc or console alone on the page; owner 2026-12-19)
         x = Px(12)
         if img is not None:
-            if light:
-                pygame.draw.rect(s, CREAM, (x - Px(5), Px(5), img.get_width() + Px(10), h - Px(10)), border_radius=Px(8))
             s.blit(img, (x, (h - img.get_height()) // 2))
-            x += img.get_width() + Px(10) + (Px(6) if light else 0)
+            x += img.get_width() + Px(10)
         lh = f.get_linesize()
         y = (h - lh * len(lines)) // 2
         for k, ln in enumerate(lines):
