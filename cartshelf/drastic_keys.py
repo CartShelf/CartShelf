@@ -117,7 +117,8 @@ def write(controls: dict, path=None) -> bool:
     tmp = path.with_suffix(".cfg.cartshelf-tmp")
     try:
         tmp.write_text("".join(out), encoding="utf-8")
-        os.replace(tmp, path)
+        from . import safe_fs
+        safe_fs.replace(tmp, path)
     except OSError:
         return False
     return True
