@@ -230,7 +230,7 @@ ABOUT_H, ABOUT_W = 68, 230       # the window's height and its widest (handheld 
 
 
 def about_window(c, about) -> pygame.Surface:
-    """The game's cart / disc (or the system's console) as on the shelf, on nothing, and its name (two lines at most)."""
+    """A small outlined box: the game's cart / disc (or the system's console) as on the shelf, and its name (two lines at most)."""
     pic, name, *_ = about()
     h = Px(ABOUT_H)
     key = ("about", id(pic), name, scale.S)
@@ -251,7 +251,8 @@ def about_window(c, about) -> pygame.Surface:
         tw = max(f.size(ln)[0] for ln in lines) if lines else 0
         width = Px(12) + (img.get_width() + Px(10) if img is not None else 0) + tw + Px(12)
         s = pygame.Surface((width, h), pygame.SRCALPHA)
-        # (no box and no card behind the picture: the cart, disc or console alone on the page; owner 2026-12-19)
+        pygame.draw.rect(s, TILE, s.get_rect(), border_radius=Px(10))      # the outlined box stays; no white card behind the
+        pygame.draw.rect(s, LINE, s.get_rect(), Px(2), border_radius=Px(10))   # picture (owner 2026-12-19)
         x = Px(12)
         if img is not None:
             s.blit(img, (x, (h - img.get_height()) // 2))
