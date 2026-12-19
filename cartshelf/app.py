@@ -179,12 +179,12 @@ def _mixer_open() -> bool:
 
 
 def _night_light_free(app) -> bool:
-    """MENU + Left / Right is the night light, except while a Shortcuts row waits for MENU + its new button (game_panel.py)."""
+    """MENU + Left / Right is the night light, except while a Shortcuts row waits for MENU + its new button (game_pages.py)."""
     m = app.menu
     if m is None or not getattr(m, "panel", False):
         return True
-    from . import game_panel
-    return game_panel.night_light_free(app)
+    from . import game_pages
+    return game_pages.night_light_free(app)
 
 
 START_IMPORTS = ("self_update", "whats_new", "update_check", "port_store_ui", "port_store", "fail_screen")

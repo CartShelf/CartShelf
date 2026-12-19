@@ -207,11 +207,65 @@ def icon(name: str, col) -> pygame.Surface:
 
 # -- shared pieces -------------------------------------------------------------------------
 
-def header(c, title: str) -> None:
+def header(c, title: str, about=None) -> None:
+    """The logo and the page's name. `about` (a page about one game: This game, its Settings / Controls / Shortcuts, owner 2026-12-19
+    "so you know what game you're modifying"): () -> (its cart or disc picture, its name), shown in a small window in the top-left
+    corner in place of the logo, or the top-right one (ABOUT_CORNER)."""
+    t = text(Px(26), TITLES.get(title, title), CREAM)
+    if about is not None and ABOUT_CORNER[0] == "left":
+        win = about_window(c, about)
+        c.blit(win, (Px(16), Px(10)))
+        c.blit(t, (Px(16) + win.get_width() + Px(18), Px(44) - t.get_height() // 2))
+        return
     mark = _keep(("logo", scale.S), lambda: logo.draw(0.32))
     c.blit(mark, (Px(22), Px(16)))
-    t = text(Px(26), TITLES.get(title, title), CREAM)
     c.blit(t, (Px(136), Px(44) - t.get_height() // 2))
+    if about is not None:
+        win = about_window(c, about)
+        c.blit(win, (c.get_width() - Px(16) - win.get_width(), Px(10)))
+
+
+ABOUT_CORNER = ["right"]         # "right" (beside the logo, as This system's console picture) | "left" (in place of the logo); owner's pick 2026-12-19
+ABOUT_H, ABOUT_W = 68, 230       # the window's height and its widest (handheld units)
+
+
+def about_window(c, about) -> pygame.Surface:
+    """A small dark window: the game's cart / disc as on the shelf and its name (two lines at most)."""
+    pic, name, *rest = about()
+    light = bool(rest and rest[0])                  # a console: on a cream card (black consoles hardly show; owner's pick B 2026-11-23)
+    h = Px(ABOUT_H)
+    key = ("about", id(pic), name, light, scale.S)
+
+    def make():
+        ph = h - Px(22 if light else 12)
+        img = pic
+        if img is not None and img.get_height() > 0:
+            w = max(1, round(img.get_width() * ph / img.get_height()))
+            if w > Px(92):                           # a wide one (a GBA cart): by its width
+                w, ph2 = Px(92), max(1, round(img.get_height() * Px(92) / img.get_width()))
+            else:
+                ph2 = ph
+            img = pygame.transform.smoothscale(img, (w, ph2))
+        f = font(Px(16))
+        room = Px(ABOUT_W) - Px(24) - (img.get_width() + Px(10) if img is not None else 0)
+        lines = wrap(name, f, room, 2)
+        tw = max(f.size(ln)[0] for ln in lines) if lines else 0
+        width = Px(12) + (img.get_width() + Px(10) + (Px(6) if light else 0) if img is not None else 0) + tw + Px(12)
+        s = pygame.Surface((width, h), pygame.SRCALPHA)
+        pygame.draw.rect(s, TILE, s.get_rect(), border_radius=Px(10))
+        pygame.draw.rect(s, LINE, s.get_rect(), Px(2), border_radius=Px(10))
+        x = Px(12)
+        if img is not None:
+            if light:
+                pygame.draw.rect(s, CREAM, (x - Px(5), Px(5), img.get_width() + Px(10), h - Px(10)), border_radius=Px(8))
+            s.blit(img, (x, (h - img.get_height()) // 2))
+            x += img.get_width() + Px(10) + (Px(6) if light else 0)
+        lh = f.get_linesize()
+        y = (h - lh * len(lines)) // 2
+        for k, ln in enumerate(lines):
+            s.blit(text(Px(16), ln, CREAM), (x, y + k * lh))
+        return s
+    return _keep(key, make)
 
 
 def wrap(words: str, f, max_w: int, lines: int = 2) -> list:
@@ -558,7 +612,7 @@ def draw_rows(c, menu) -> None:
     elif can and menu.sel == can[-1] and n - fit <= menu.sel:
         menu.top = n - fit
     menu.top = max(0, min(menu.top, n - fit))                  # (rows went: the page is full from its end)
-    header(c, menu.title)
+    header(c, menu.title, getattr(menu, "about", None))
     row_top = Px(ROW_TOP) + Px(getattr(menu, "low", 0)) + Px(down)     # `low`: the rows begin that much lower (pc/background_look.py)
     for k, ln in enumerate(lines):
         c.blit(text(Px(PARA), ln, WORDS), (Px(60), Px(ROW_TOP - 14) + k * Px(PARA_PITCH)))

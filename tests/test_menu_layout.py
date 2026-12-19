@@ -111,9 +111,9 @@ class LayoutTests(unittest.TestCase):
             # 2026-12-16), Display & Sound (Closing the lid, 2026-12-16) and the Game Boy / Game Boy Color / Game Boy Advance
             # pages (colour rows, 2026-12-16). Every other page stays at 7.
             limit = 12 if page.tiles else 9 if page.title in NINE_ROW_PAGES else 8 if page.title in EIGHT_ROW_PAGES else 7     # (START: 12 tiles fill the 4 x 3 grid, 2026-12-18)
-            if getattr(page, "panel", False):
-                # This game / a system's panel (game_panel.py, owner's picks 2026-12-18): every setting its emulator really reads,
-                # PS1 / N64 have 10 - 11; it scrolls like the in-game menu ("allow scrolling if we must", owner 2026-12-01)
+            if getattr(page, "ctx", None) is not None and page.title not in ("This game", "This system"):
+                # a game's / system's Settings, Controls and Shortcuts (game_pages.py, owner 2026-12-18/19): every setting its emulator
+                # really reads (PS1 / N64 have 10 - 11), every button; they scroll ("allow scrolling if we must", owner 2026-12-01)
                 continue
             self.assertLessEqual(len(page.items), limit, f"{page.title}: {[i.label for i in page.items]}")
         return pages
@@ -215,7 +215,7 @@ class LayoutTests(unittest.TestCase):
 
     def test_reopen_stops_where_the_page_changed(self):
         app = self.app("rg34xx-sp")
-        menu = menus.reopen(app, ["This game", "Emulator", "Emulator"])
+        menu = menus.reopen(app, ["This game", "Settings", "Emulator", "Emulator"])     # (Emulator is on Settings, 2026-12-19)
         self.assertEqual((menu.title, menu.items[menu.sel].label), ("Emulator", "Emulator"))   # (This game lost Cart colour, 2026-11-28)
         app.mode = "home"                            # no game chosen: no "This game" tile
         app.state.positions.clear()

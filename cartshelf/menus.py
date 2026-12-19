@@ -707,19 +707,17 @@ def game_settings(app) -> Menu:
 
 
 def _game_panel(app, game) -> Menu:
-    """This game as the in-game menu's look with tabs (game_panel.py; owner 2026-12-18); the plain page on a PC build and for the PC's
-    made-up and own games."""
-    from . import game_panel
-    if game_panel.offered(app, game):
-        return game_panel.open_game(app, game)
-    return this_game(app, game)
+    """START > This game: a regular page with Settings / Controls / Shortcuts rows on the handheld (game_pages.py; owner 2026-12-19:
+    no in-game look on the shelf); the plain page on a PC build and for the PC's made-up and own games."""
+    from . import game_pages
+    return game_pages.this_game(app, game)
 
 
 def _system_panel(app, sid: str, home: bool = False) -> Menu:
-    from . import add_system, game_panel
-    if game_panel.offered(app):
-        return game_panel.open_system(app, sid, home=home)
+    from . import add_system, game_pages
     from .systems import BY_ID
+    if game_pages.offered(app):
+        return game_pages.this_system(app, BY_ID[sid]) if home else game_pages.system_page(app, sid)
     return add_system.this_hideable(app, BY_ID[sid]) if home else system_settings(app, sid)
 
 
