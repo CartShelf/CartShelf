@@ -144,9 +144,11 @@ class ForeignWatch:
     running or asked for is dropped, so a look that saw our own game (emulatorlauncher's child isn't CartShelf's child) is never
     taken as "a game outside CartShelf" when the game ends. Never raises; the thread is a daemon and ends with CartShelf."""
 
-    def __init__(self, full: float = FOREIGN_FULL, clock=time.monotonic, look=None):
+    def __init__(self, full: float = FOREIGN_FULL, clock=time.monotonic, look=None, when_found=None):
         self.full, self.clock = full, clock
         self._look = look              # (tests; otherwise this module's foreign_game, looked up at each call)
+        self.when_found = when_found   # run on this thread after each look that found a game (App: video.sweep, also /proc reads:
+                                       # SP 4 2026-12-19, on the main thread it made a 723 ms frame while an outside game ran)
         self.found = None              # the last finished look's answer (a str is replaced whole: safe to read from any thread)
         self.looks = 0                 # finished looks (tests, perf)
         self._seen: dict = {}
@@ -196,6 +198,11 @@ class ForeignWatch:
                 return False
             self.found = found
             self.looks += 1
+        if found is not None and self.when_found is not None:
+            try:
+                self.when_found()
+            except Exception as exc:   # noqa: BLE001 - (video.sweep never raises; the look's answer stands)
+                logging.getLogger(__name__).warning("foreign game look: after a find: %s", exc)
         return True
 
     def _run(self) -> None:

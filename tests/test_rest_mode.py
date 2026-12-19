@@ -325,6 +325,61 @@ class Foreign(unittest.TestCase):
         self.assertTrue(app.at_rest)
         self.assertTrue(threads and threads[0] is not threading.main_thread())
 
+    def test_the_sweep_after_a_find_is_off_the_main_thread(self):
+        """SP 4 2026-12-19 (round 2): with an outside game running, video.sweep's /proc walk on the main thread made a 723 ms frame
+        (update 673 ms). It runs on the watch's thread after each look that finds a game; the frame only stops its own Player."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        (d / "roms" / "gba").mkdir(parents=True)
+        (d / "roms" / "gba" / "A.gba").write_bytes(b"x")
+        from cartshelf.app import App
+        from cartshelf.config import load_config
+        from cartshelf import video
+        app = App(load_config(str(d / "roms"), str(d / "data"), dry_run=True, windowed=True), headless=True)
+        self.addCleanup(pygame.quit)
+        self.addCleanup(app.renderer.art.stop, 5)
+        app._headless = False
+        stopped = []
+        app.stop_video = lambda: stopped.append(1)
+        import threading
+        swept = []
+        with mock.patch("cartshelf.app.on_device", return_value=True), \
+                mock.patch.object(rest, "foreign_game", return_value="bash /userdata/roms/ports/Game.sh"), \
+                mock.patch.object(video, "sweep", side_effect=lambda *a, **k: swept.append(threading.current_thread()) or 0):
+            for _ in range(3):                                  # three asks, each answered
+                looks = app._foreign_watch.looks if app._foreign_watch else 0
+                app._foreign_at = 0.0
+                app.update(0.016, time.monotonic())
+                self.addCleanup(app._foreign_watch.stop)
+                end = time.monotonic() + 5
+                while (app._foreign_watch.looks <= looks or len(swept) <= looks) and time.monotonic() < end:
+                    time.sleep(0.005)
+            app.update(0.016, time.monotonic())
+        self.assertTrue(app.at_rest)
+        self.assertTrue(stopped)
+        self.assertGreaterEqual(len(swept), 3)
+        self.assertTrue(all(t is not threading.main_thread() for t in swept), swept)
+
+    def test_start_up_sweep_is_on_a_thread_and_only_orphans(self):
+        """The start-up sweep of an earlier CartShelf's leftover ffmpeg: on its own thread, and me=-1 so only orphans (parent 1)
+        end: a video snap this CartShelf starts meanwhile is never killed."""
+        from cartshelf import video
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        sig = list(video.SIGNATURE)
+        for pid, ppid in ((300, 1), (301, os.getpid())):
+            p = root / str(pid)
+            p.mkdir()
+            (p / "cmdline").write_bytes(b"\0".join(a.encode() for a in ["ffmpeg"] + sig) + b"\0")
+            (p / "stat").write_text(f"{pid} (ffmpeg) S {ppid} 1 1 0")
+        killed = []
+        self.assertEqual(video.sweep(str(root), me=-1, kill=lambda pid, sig: killed.append(pid)), 1)
+        self.assertEqual(killed, [300])
+        src = Path(rest.__file__).with_name("app.py").read_text(encoding="utf-8")
+        self.assertIn('threading.Thread(target=video.sweep, kwargs={"me": -1}', src)
+
 
 class ForeignWatchTest(unittest.TestCase):
     """rest.ForeignWatch (2026-12-19): the foreign-game look on its own thread."""
@@ -388,6 +443,23 @@ class ForeignWatchTest(unittest.TestCase):
         with self.assertLogs("cartshelf.rest", "WARNING"):
             self.assertFalse(w.look_once())
         self.assertIn("Game.sh", w.found)
+
+    def test_when_found_runs_only_after_a_find(self):
+        answers = iter([None, "bash /userdata/roms/ports/Game.sh"])
+        calls = []
+        w = rest.ForeignWatch(look=lambda seen: next(answers), when_found=lambda: calls.append(1))
+        w.look_once()
+        self.assertEqual(calls, [])
+        w.look_once()
+        self.assertEqual(calls, [1])
+
+    def test_a_raising_when_found_keeps_the_answer(self):
+        def boom():
+            raise OSError("x")
+        w = rest.ForeignWatch(look=lambda seen: "g", when_found=boom)
+        with self.assertLogs("cartshelf.rest", "WARNING"):
+            self.assertTrue(w.look_once())
+        self.assertEqual(w.found, "g")
 
     def test_stop_ends_the_thread(self):
         w = rest.ForeignWatch(look=lambda seen: None)

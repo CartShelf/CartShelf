@@ -557,7 +557,10 @@ class App:
             from .remote_status import Status
             self.remote = Status().start()
         if on_device() and not headless:
-            video.sweep()                     # a preview ffmpeg an earlier CartShelf left behind (games first, 2026-12-10)
+            # a preview ffmpeg an earlier CartShelf left behind (games first, 2026-12-10), on a thread: its /proc walk at start-up
+            # is the kind of read that stalled behind start-up I/O (SP 4 2026-12-19). me=-1: only orphans (parent 1), so it can
+            # never end a video snap this CartShelf starts meanwhile
+            threading.Thread(target=video.sweep, kwargs={"me": -1}, name="video-sweep", daemon=True).start()
         if self.levels is not None:
             self.levels.on_post = rest.wake       # a volume / brightness card ends a resting wait at once (rest.py)
         if on_device() and not headless and os.path.exists("/dev/disp"):
@@ -1170,7 +1173,7 @@ class App:
         if self._headless or not on_device() or not rest.applies(self):
             return
         if self._foreign_watch is None:
-            self._foreign_watch = rest.ForeignWatch()
+            self._foreign_watch = rest.ForeignWatch(when_found=lambda: video.sweep())   # (leftover ffmpegs of ours: swept on the watch's thread)
         watch = self._foreign_watch
         tick = now >= self._foreign_at
         if tick:
@@ -1183,8 +1186,7 @@ class App:
                      found or "")
         self.foreign_game = found
         if found is not None and (changed or tick):
-            self.stop_video()
-            video.sweep()                     # (and any of ours that lost its Player)
+            self.stop_video()                 # (a signal; any of ours that lost its Player: the watch's thread sweeps them, when_found)
 
     def _foreign_hold(self) -> None:
         """CartShelf starts its own game: the foreign-game look running or asked for now is dropped (rest.ForeignWatch.hold)."""
