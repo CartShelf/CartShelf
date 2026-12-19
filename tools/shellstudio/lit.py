@@ -214,9 +214,7 @@ class Cart3D:
         # directional shading: lit slopes add, falling slopes subtract (x4 / x3 for strength)
         lit2 = lit.copy()
         lit2.blit(lit, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
-        lit2.blit(lit, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
         dk = dark.copy()
-        dk.blit(dark, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
         dk.blit(dark, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
         out.blit(lit2, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
         out.blit(dk, (0, 0), special_flags=pygame.BLEND_RGB_SUB)
@@ -368,6 +366,9 @@ class Cart3D:
 
 # -- export: the lit shell + the sticker's light layer, for the shelf's template path ---------------------
 
+OVER_STRENGTH = 0.55     # how much of the sticker's light (shade, gloss) lies over the label
+
+
 def over_layer(spec):
     """The sticker light layer alone (see export_lit), in memory."""
     return _over(spec)[0]
@@ -391,6 +392,14 @@ def _over(spec):
             b, wt = fb.get_at((x, y)), fw_.get_at((x, y))
             a = 1 - (sum(wt[:3]) - sum(b[:3])) / (3 * 255.0)
             a = max(0.0, min(1.0, a))
+            corner = sum(b[:3]) == sum(wt[:3])          # the paper's rounded corners: plastic, kept whole
+            if not corner:
+                col = tuple(max(0, min(255, int(round(b[i] / a)))) if a > 0.004 else 0 for i in range(3))
+                a *= OVER_STRENGTH                       # SP 6: the lit label read darker than its flat neighbours
+                if a < 0.004:
+                    continue
+                over.set_at((x, y), (*col, int(round(a * 255))))
+                continue
             if a < 0.004:
                 continue
             col = tuple(max(0, min(255, int(round(b[i] / a)))) for i in range(3))

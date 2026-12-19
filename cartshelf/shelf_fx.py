@@ -345,6 +345,7 @@ def draw_media(r, c, app, shelf, off) -> dict:
         others = ease_out_cubic(span(ej.progress(t), 0.5, 0.78))
 
     items, extras = [], {}
+    tilt3d.new_frame()
     lo, hi = (_reach(spaced, cam, n, cx, r.w, widest) if real else
               (max(0, int(cam) - 5), min(n, int(cam) + 6)))
     for i in range(lo, hi):

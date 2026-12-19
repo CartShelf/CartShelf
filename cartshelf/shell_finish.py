@@ -91,13 +91,14 @@ def metal(solid: pygame.Surface, img: pygame.Surface, colour) -> pygame.Surface:
     w, h = img.get_size()
     shape = shape_of(img)
     out = solid.copy()
-    # deeper colour, more contrast: darken (x0.7) then add back a brighter copy of itself (x0.55 of the lights)
-    lights = solid.copy()
-    lights.fill((255, 255, 255), special_flags=pygame.BLEND_RGB_MULT)
-    lights.blit(solid, (0, 0), special_flags=MULT)          # squared: shadows fall away, faces stay bright
-    out.fill((110, 110, 110), special_flags=MULT)
-    out.blit(lights, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
-    out.blit(lights, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+    # metal: the colour squared (per channel) deepens it towards amber / steel and pushes shadows down,
+    # then a brighter copy of the lit faces comes back: dark folds, bright faces
+    sq = solid.copy()
+    sq.blit(solid, (0, 0), special_flags=MULT)                         # colour^2: shadows and folds fall away
+    out = solid.copy()
+    out.fill((150, 150, 150), special_flags=MULT)                      # a deeper base (real gold carts read amber)
+    sq.fill((110, 110, 110), special_flags=MULT)
+    out.blit(sq, (0, 0), special_flags=pygame.BLEND_RGB_ADD)          # the lit faces come back brighter
     tint_hi = tuple(min(255, int(c * 0.35 + 255 * 0.65)) for c in colour[:3])
     band = shine(w, h, shape, top=.5, cut=(-.25, .34, 1.5, .8), strength=150)
     band.fill((*tint_hi, 255), special_flags=RGBA_MULT)

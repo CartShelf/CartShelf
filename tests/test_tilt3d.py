@@ -24,6 +24,16 @@ class Tilt3D(unittest.TestCase):
         self.assertLess(tilt3d.angles(1.0, 0.0)[0], 0)
         self.assertGreater(tilt3d.angles(-1.0, 0.0)[0], 0)
 
+    def test_one_new_turn_a_frame_at_most(self):
+        s = pygame.Surface((120, 70), pygame.SRCALPHA)
+        s.fill((60, 60, 60, 255))
+        tilt3d.new_frame()
+        tilt3d.turned(s, "a", "gba", 10.0, 0.0)
+        self.assertIs(tilt3d.turned(s, "b", "gba", 10.0, 0.0), s)    # over budget, nothing kept for b: flat
+        near = tilt3d.turned(s, "a", "gba", 20.0, 0.0)              # over budget: a's nearest kept angle
+        self.assertIsNot(near, s)
+        self.assertEqual(len(tilt3d._cache), 1)
+
     def test_face_on_returns_the_same_picture(self):
         s = pygame.Surface((120, 70), pygame.SRCALPHA)
         s.fill((60, 60, 60, 255))
@@ -32,8 +42,13 @@ class Tilt3D(unittest.TestCase):
     def test_turned_pictures_are_cached_and_bigger_than_the_face(self):
         s = pygame.Surface((120, 70), pygame.SRCALPHA)
         s.fill((60, 60, 60, 255))
+        tilt3d.new_frame()
         a = tilt3d.turned(s, "k", "gba", 12.0, 0.0)
-        self.assertIs(tilt3d.turned(s, "k", "gba", 12.4, 0.0), a)
+        self.assertEqual(len(tilt3d._cache), 1)
+        tilt3d.new_frame()
+        b = tilt3d.turned(s, "k", "gba", 12.4, 0.0)          # same 2-degree step: kept, not made again
+        self.assertEqual(len(tilt3d._cache), 1)
+        self.assertEqual(a.get_size(), b.get_size())
         self.assertGreater(a.get_width(), 120)
         self.assertTrue(tilt3d.wanted("gba"))
         self.assertFalse(tilt3d.wanted("snes"))

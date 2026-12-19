@@ -1012,7 +1012,7 @@ ICONS = {"printer": "art", "label_colour": "interface", "shell": "colour", "fini
 HELP = {"printer": "Pick the picture printed on this cart's label.",
         "label_colour": "The colour of the printed label.",
         "shell": "Paint the cart. It changes as you move.",
-        "finish": "Matte, glossy, clear or glitter plastic. A changes it.",
+        "finish": "Matte, glossy, clear, glitter or metallic plastic. A changes it.",
         "shape": "Any cart or disc for this game, or for its whole shelf.",
         "bottom": "The bottom bar under this game: its shape's console, or any other.",
         "bar": "The colour of the bar under this game, and of every game with that bar.",
