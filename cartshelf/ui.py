@@ -1046,10 +1046,13 @@ class Renderer:
         info = getattr(getattr(app, "remote", None), "latest", None) or {}
         top = not self._status_low(app)            # what the level card (top right since 2026-12-18) shares the corner with
         self._status_top = ("busy" if info.get("busy") else "ssh" if info.get("ssh") else "") if top else ""
-        if app.job:
+        low_job = self._about_page(app)            # a page with the game's window top right: the art pill goes bottom right
+        if app.job and not low_job:
             self._job(c, app.job.progress)
         if app.menu and not self._typing(app) and not app.wizard:   # button setup first: a first start opens both (welcome
             self._menu(c, app)                                         # page + setup), and the setup gets the presses (RG35XX SP 12-15)
+        if app.job and low_job:
+            self._job(c, app.job.progress, right=self.w - P(16) - self._status_width(info))
         if app.entry:
             inp = getattr(app, "input", None)
             if getattr(inp, "remote", False) and inp.last_device == "touch":   # Android and a finger
@@ -2082,12 +2085,28 @@ class Renderer:
         finally:
             hint_keys.DEVICE[0] = was
 
-    def _job(self, c, p):
+    def _status_width(self, info) -> int:
+        """How far the bottom-right >_ chip and amber pill reach in from the right edge (0: neither shows), with a gap."""
+        w = 0
+        if info.get("ssh"):
+            w += self._status_chip().get_width() + P(8)
+        if info.get("busy"):
+            w += self._status_pill().get_width() + P(8)
+        return w
+
+    def _job(self, c, p, right=None):
+        """The art download's pill: top right, or with `right` (a page with the game's window, SP 4 2026-12-19) bottom right on the
+        hints' line, left of the status badges; above them when there is no room beside them."""
         f = font(P(16))
         label = f"Art {p.done}/{p.total}"
         img = f.render(label, True, (255, 255, 255))
         w = img.get_width() + P(110)
-        rect = pygame.Rect(self.w - w - P(16), P(54), w, P(26))
+        if right is None:
+            rect = pygame.Rect(self.w - w - P(16), P(54), w, P(26))
+        elif right - w >= P(330):                  # (the hints keep the left part of the line)
+            rect = pygame.Rect(right - w, self.h - P(8) - P(26), w, P(26))
+        else:
+            rect = pygame.Rect(self.w - w - P(16), self.h - P(8) - P(26) - P(32), w, P(26))
         pill = pygame.Surface(rect.size, pygame.SRCALPHA)
         pygame.draw.rect(pill, (0, 0, 0, 170), pill.get_rect(), border_radius=P(13))
         c.blit(pill, rect)
