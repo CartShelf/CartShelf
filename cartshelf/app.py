@@ -4222,7 +4222,7 @@ class App:
                         pressed = True
                         continue
                 acts = self.input.actions(event, now)
-                if acts:
+                if acts and self._own_screen():
                     self.cpu_boost.on_input(now)   # first: the press's own work (and a screen it wakes) runs at the floor
                     self.last_press = now          # (also the press that only wakes the screen: idle heat)
                 if acts and self.saver.note_input():
@@ -4248,7 +4248,7 @@ class App:
             self.last_press = now                 # rest mode (rest.py) waits REST_S from here
             if self.at_rest:
                 self.at_rest = False               # this frame already draws awake (the bob, the full rate)
-        if pressed:
+        if pressed and self._own_screen():         # (a game's own presses reach CartShelf too: never its clocks, cpu_boost.py)
             self.cpu_boost.on_input(now)
             self.perf.press(start)
             if getattr(self, "_held", None) is not None:   # after a game: a press shows the live shelf at once
@@ -4303,7 +4303,7 @@ class App:
             self.renderer.warm_backdrop(self, self.saver.last_input)   # START's dimmed backdrop, made while nobody waits (ui.py)
         self.cpu_boost.tick(now, busy=self.animating)   # dropped 1.5 s after the last press, once nothing moves
         on_menu = self._own_screen()
-        self.cpu_boost.rest(getattr(self, "at_rest", False) and on_menu)   # the rest cap (cpu_boost.py): lifted by any press, any game
+        self.cpu_boost.rest(getattr(self, "at_rest", False) and on_menu, game=self.foreign_game is not None)   # the rest cap (cpu_boost.py): lifted by any press; hands off during a game
         if self.heat is not None and self.heat.tick(rest.idle_s(self, now), on_menu):
             self._after_heat_sleep()
         frame_times.end(self)
