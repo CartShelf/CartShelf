@@ -3660,6 +3660,8 @@ class App:
                                     or self.back is not None and self.back.on
                                     or getattr(self, "port_store", None) is not None and self.port_store.busy))
         lamp.tick(self)
+        if self.idle_light is not None and self.idle_light.rise:
+            self.idle_light.tick(time.monotonic())
         if getattr(self, "port_store", None) is not None:
             from . import port_store_ui
             port_store_ui.tick(self)
@@ -3932,6 +3934,7 @@ class App:
             self.cpu_boost.drop()
             if self.idle_light is not None:
                 self.idle_light.up()             # the person's level back before anything else
+                self.idle_light.finish()
         self.stop_video()
         self.perf.flush()
         if frame_times.on():

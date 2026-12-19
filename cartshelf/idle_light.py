@@ -17,6 +17,7 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 IDLE_PERCENT = 10
+RISE_S, RISE_STEPS = 0.25, 4   # the light comes back with the spotlight (owner 2026-12-19: not abrupt, not long)
 FILE = "idle_light.json"
 SLACK = 1          # % a read-back may differ from what was set (raw steps of 1/254)
 
@@ -35,6 +36,7 @@ class IdleLight:
         self.saved = None          # the person's level while it is down
         self.set_to = None         # what we set
         self.path = Path(cfg.data_dir) / FILE
+        self.rise = []             # [(due, percent)] still to set as the light comes back
 
     # the saver's on_change(old, new)
     def on_change(self, old: str, new: str) -> None:
@@ -43,11 +45,13 @@ class IdleLight:
             if old == ss.OFF and new != ss.OFF:
                 self.down()
             elif new == ss.OFF:
-                self.up()
+                import time
+                self.up(time.monotonic())
         except Exception:  # noqa: BLE001 - the light must never stop CartShelf
             log.exception("idle light")
 
     def down(self) -> None:
+        self.finish()
         idle = percent_of(self.cfg)
         if not idle or self.saved is not None:
             return
@@ -60,18 +64,37 @@ class IdleLight:
         self._write({"level": self.saved, "set": idle})
         log.info("idle: backlight %d %% -> %d %%", self.saved, idle)
 
-    def up(self) -> None:
+    def up(self, now: float | None = None) -> None:
+        """`now` (seconds, monotonic): rise in RISE_STEPS over RISE_S, set by tick(); None = at once."""
         if self.saved is None:
             return
         saved, set_to = self.saved, self.set_to
         self.saved = self.set_to = None
         self._forget()
-        now = self.device.live_brightness()
-        if now is not None and abs(now - set_to) > SLACK:
-            log.info("idle: backlight changed while idle (%d %%), kept", now)
+        level = self.device.live_brightness()
+        if level is not None and abs(level - set_to) > SLACK:
+            log.info("idle: backlight changed while idle (%d %%), kept", level)
             return
-        self.device.set_backlight(saved)
+        if now is None or RISE_S <= 0:
+            self.device.set_backlight(saved)
+        else:
+            self.rise = [(now + RISE_S * k / RISE_STEPS, round(set_to + (saved - set_to) * k / RISE_STEPS))
+                         for k in range(1, RISE_STEPS + 1)]
+            self.tick(now)
         log.info("idle: backlight back to %d %%", saved)
+
+    def tick(self, now: float) -> None:
+        """Once a frame: the steps of the rise that are due (the last one is the person's exact level)."""
+        due = [lv for at, lv in self.rise if at <= now + 1e-9]
+        if due:
+            self.rise = self.rise[len(due):]
+            self.device.set_backlight(due[-1])
+
+    def finish(self) -> None:
+        """The rest of the rise at once (quit, idle again)."""
+        if self.rise:
+            level, self.rise = self.rise[-1][1], []
+            self.device.set_backlight(level)
 
     def at_start(self) -> None:
         """CartShelf ended while idle (quit, crash, power off): put the person's level back."""

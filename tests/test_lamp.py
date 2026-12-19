@@ -257,7 +257,7 @@ class SpTests(LampTests):
         self.frame()
         self.assertIsNotNone(self.app.lamp)
         self.assertIsNotNone(self.app.lamp.still)
-        self.assertEqual(self.app.lamp.ready, {})                      # only the finished picture is kept
+        self.assertLessEqual(len(self.app.lamp.ready), lamp.STEPS)     # the steps, kept for the wake
 
     def test_other_screens_calm_and_off_have_the_plain_dim(self):
         """SP: other screens and Idle look = Dim have the plain dim; Motion Calm / Off keep the spotlight (Off: at once)."""
@@ -289,6 +289,27 @@ class SpTests(LampTests):
                 self.assertEqual(lamp.closed(self.app, self.app.lamp), 1.0)
             self.app.saver.note_input()
             self.frame()
+
+    def test_the_light_opens_back_up_through_the_steps(self):
+        """SP (owner 2026-12-19): not abrupt, not long: WAKE_SP back through the pictures made for the close."""
+        lit = self.frame()
+        self.idle()
+        for _ in range(8):                               # it closes step by step, as on the SP
+            self.clock += lamp.SECONDS / lamp.STEPS
+            self.frame()
+        made = len(self.app.lamp.ready)
+        self.assertEqual(made, lamp.STEPS)
+        self.app.saver.note_input()
+        seen = []
+        with mock.patch.object(lamp, "light", side_effect=AssertionError("made in the wake")):
+            for _ in range(7):
+                seen.append(self.frame())
+                self.assertTrue(lamp.moving(self.app) or self.app.lamp is None)
+                self.clock += lamp.WAKE_SP / 5
+        self.assertEqual(len(self.app.lamp.ready) if self.app.lamp else made, made)
+        self.assertGreaterEqual(len(set(seen)), 4)
+        self.assertIsNone(self.app.lamp)
+        self.assertEqual(self.frame(), lit)
 
     def test_steps(self):
         self.idle()

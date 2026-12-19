@@ -55,13 +55,42 @@ class IdleLightTests(unittest.TestCase):
         self.assertEqual(self.dev.level, 10)
         self.assertTrue((self.data / idle_light.FILE).exists())
         self.assertTrue(self.saver.note_input())
-        self.assertEqual(self.dev.level, 60)
         self.assertFalse((self.data / idle_light.FILE).exists())
-        self.assertEqual(self.dev.sets, [10, 60])
+        self.light.finish()
+        self.assertEqual(self.dev.level, 60)
+        self.assertEqual(self.dev.sets[0], 10)
+
+    def test_it_rises_in_a_quarter_second_to_the_exact_level(self):
+        self.idle()
+        self.dev.sets = []
+        self.light.up(now=0.0)
+        self.assertEqual(self.dev.sets, [])
+        for t in (0.07, 0.13, 0.19, 0.26):
+            self.light.tick(t)
+        self.assertEqual(self.dev.sets, [22, 35, 48, 60])
+        self.assertEqual(self.light.rise, [])
+        self.light.tick(5.0)
+        self.assertEqual(len(self.dev.sets), 4)
+
+    def test_a_late_frame_jumps_to_the_last_due_step(self):
+        self.idle()
+        self.dev.sets = []
+        self.light.up(now=0.0)
+        self.light.tick(1.0)
+        self.assertEqual(self.dev.sets, [60])
+
+    def test_idle_again_mid_rise_finishes_first(self):
+        self.idle()
+        self.light.up(now=0.0)
+        self.light.tick(0.07)
+        self.light.down()
+        self.assertEqual(self.light.saved, 60)
+        self.assertEqual(self.dev.level, 10)
 
     def test_busy_also_brings_it_back(self):
         self.idle()
         self.saver.update(busy=True)
+        self.light.finish()
         self.assertEqual(self.dev.level, 60)
 
     def test_already_dimmer_is_left_alone(self):
@@ -92,6 +121,7 @@ class IdleLightTests(unittest.TestCase):
         self.assertEqual(self.saver.state, ss.BLANK)
         self.assertEqual(self.dev.sets, [10])
         self.saver.note_input()
+        self.light.finish()
         self.assertEqual(self.dev.level, 60)
 
     def test_a_start_after_ending_while_idle_puts_it_back(self):

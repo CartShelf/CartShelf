@@ -3,7 +3,8 @@ the light closes to a soft pool round the chosen cart or console, the rest 92% d
 only wakes, as always) brings the light back in 150 ms. PC (owner, 2026-11-25): it is the screensaver itself, softer: the rest as dim as the plain dim,
 the pool 75 % (or it closes and the slideshow starts: Display & Sound > Screensaver). Any other screen, Calm and Off:
 today's plain dim. "Never blank": today's plain dim again after five minutes. SP: six steps, made ahead one by one in
-the last seconds before the dim (the first frame took 31-55 ms in the bench of e5f0056); no light coming back.
+the last seconds before the dim (the first frame took 31-55 ms in the bench of e5f0056); at the press the light opens back up
+through the same steps in WAKE_SP (owner 2026-12-19), with the backlight (idle_light.py).
 Timing and state are screensaver.py's; this only draws instead of its veil. Which builds have it: motion.MOVES, "lamp".
 """
 from __future__ import annotations
@@ -17,6 +18,7 @@ from .anim import clamp, ease_in_out
 from .scale import pxf
 
 SECONDS, WAKE, LEAVE = 0.80, 0.15, 300.0
+WAKE_SP = 0.25                         # SP (owner 2026-12-19: "not abrupt", "doesn't need to be long"): the light opens back up through the steps
 DARK = 0.92                            # the rest, at the end
 DIVIDE = 8                             # the light is made this much smaller, and enlarged
 INNER, OUTER = 0.50, 1.45              # full light / none, in half diagonals of the cart
@@ -73,7 +75,8 @@ def tick(app) -> None:
             return
         if m.woke is None:
             m.woke = t
-        if lite(app) or t - m.woke >= WAKE or not _here(app) or app.fx.active(app.t):
+        if t - m.woke >= (WAKE_SP if lite(app) else WAKE) or not _here(app) or app.fx.active(app.t) \
+                or (lite(app) and motion.level(app.cfg) == "off"):
             app.lamp = None
         return
     if m is not None and m.woke is not None:
@@ -117,8 +120,10 @@ def ahead(app) -> None:
 def moving(app) -> bool:
     """Draw at full speed (the SP's steps keep the dim's slow frames)."""
     m = app.lamp
-    if m is None or lite(app):
+    if m is None:
         return False
+    if lite(app):
+        return m.woke is not None                      # (the wake: full speed for its quarter second)
     return m.woke is not None or motion.now() - m.start < SECONDS
 
 
@@ -203,12 +208,18 @@ def picture(m: Lamp, q: float) -> pygame.Surface:
         small.fill((floor,) * 3, special_flags=pygame.BLEND_RGB_MAX)
     big = pygame.transform.smoothscale(small, (w, h))
     m.made = (key, big)
+    if not m.soft:
+        m.ready[key] = big                             # (the SP's wake goes back through them)
     return big
 
 
 def closed(app, m: Lamp) -> float:
     t = motion.now()
     if m.woke is not None:
+        if lite(app):                                  # back through the steps made ahead: no picture made in the wake
+            p = int((1 - clamp((t - m.woke) / WAKE_SP)) * STEPS + 1e-6) / STEPS
+            q = min(m.shown, ease_in_out(p))
+            return max((k / 200 for k in m.ready if k <= round(q * 200)), default=0.0)   # only steps already made
         return m.shown * (1 - clamp((t - m.woke) / WAKE))
     p = clamp((t - m.start) / SECONDS)
     if lite(app) and motion.level(app.cfg) == "off":
@@ -249,5 +260,4 @@ def draw(app) -> bool:
     if q >= 1 and m.woke is None and app.video is None:            # (a video snap plays on in the dark)
         m.still = app.canvas.copy()
         m.clock = _clock(app)
-        m.ready = {}                                   # (the steps before the last aren't needed again: about 7 MB on the SP)
     return True
