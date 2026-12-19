@@ -27,7 +27,6 @@ import os
 import re
 import shutil
 import threading
-import zipfile
 from pathlib import Path
 
 from . import __version__, safe_fs
@@ -179,6 +178,7 @@ def stage(zip_path: Path, data_dir, version: str, sha: str = "") -> Path:
         shutil.rmtree(tmp)
     tmp.mkdir(parents=True)
     try:
+        import zipfile                     # (here, not at the top: it was in the first drawn frame's imports, SP 4 12-19)
         with zipfile.ZipFile(zip_path) as z:
             names = [n for n in z.namelist() if n.startswith(PREFIX) and n != PREFIX]
             if not names:

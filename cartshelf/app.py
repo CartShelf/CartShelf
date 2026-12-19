@@ -187,6 +187,26 @@ def _night_light_free(app) -> bool:
     return game_panel.night_light_free(app)
 
 
+START_IMPORTS = ("self_update", "whats_new", "update_check", "port_store_ui", "port_store", "fail_screen")
+
+
+def _start_imports() -> None:
+    """The modules the start-up chores use (self_update.chores, from START_FRAMES on), imported on a thread after the first frame
+    (SP 4 2026-12-19: importing them, whats_new's notes file included, was most of a 240-340 ms frame). An import the main thread
+    asks for while this one runs just waits for it (Python's import lock); a failure here only means the chore imports it later."""
+    def run():
+        import importlib
+        for name in START_IMPORTS:
+            try:
+                importlib.import_module(f"{__package__}.{name}")
+            except Exception as exc:  # noqa: BLE001 - the chore imports it again and logs there
+                log.info("start imports: %s not loaded ahead: %s", name, exc)
+    try:
+        threading.Thread(target=run, name="start-imports", daemon=True).start()
+    except Exception as exc:  # noqa: BLE001 - never in the way of the start
+        log.info("start imports: no thread: %s", exc)
+
+
 class App:
     def __init__(self, cfg: Config, headless: bool = False):
         from . import start_steps
@@ -1408,7 +1428,7 @@ class App:
         if a != "menu" and self.input.is_down("menu"):
             self.menu_held.combo()                   # a MENU combo: the symbol and overlay stay away until the next press
         if self._renders:                            # the first press: the start-up wall is drawn (wall_scene.start_done)
-            wall_scene.start_done()
+            wall_scene.start_done(background=True)
         seal_stamp.drop(self)
         time_chip.drop(self)
         star_sticker.drop(self)
@@ -3666,6 +3686,7 @@ class App:
         if self._renders == 1:
             from . import handoff
             self._tell_loop()                       # the start loop stops waiting (cartshelf-loop.sh FIRST_FRAME_S)
+            _start_imports()                        # what START_FRAMES' chores need, loaded on a thread meanwhile
             if self._after:
                 handoff.first_frame(self, self._after)
             steps = getattr(self, "_steps", None)
@@ -3692,7 +3713,7 @@ class App:
 
     def _render_live(self):
         if self._renders == wall_scene.START_FRAMES:   # the start-up wall is drawn: its blurs are kept, no more disk for them
-            wall_scene.start_done()
+            wall_scene.start_done(background=True)
             from . import self_update, port_store_ui
             self._start_chores = self_update.chores(self) + [lambda: port_store_ui.after_start(self)]
             # (one a frame, below; SP 4 2026-12-19: all in one frame was 200-230 ms) this version starts here: the update's ok

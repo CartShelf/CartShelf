@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import colorsys
 import hashlib
-import io
 import logging
 import math
 import os
@@ -207,23 +206,21 @@ def font(size: int, printed: bool = False) -> pygame.font.Font:
     size = max(6, int(size))
     f = _fonts.get(size)
     if f is None:
-        own = _font_data(_FONT_FILE)
-        f = _fonts[size] = pygame.font.Font(io.BytesIO(own), size) if own is not None else default_font(size)
+        own = _font_path(_FONT_FILE)
+        f = _fonts[size] = pygame.font.Font(own, size) if own is not None else default_font(size)
     return f
 
 
-_FONT_DATA: dict = {}   # path -> the font file's bytes, or None (no such file): read once (SP 4 2026-12-19: fit_text tries many
-                        # sizes for the first label, and each new size opened the file again and checked is_file(): 200-320 ms)
+_FONT_PATHS: dict = {}   # path -> str(path) when the file is there, else None: looked at once (each new size used to ask is_file())
 
 
-def _font_data(path):
+def _font_path(path):
+    """By its path, never from memory: SP 4 2026-12-19 (failfix4), a font opened from bytes (BytesIO) read them back through Python
+    as it went and made the first label 450-545 ms, worse than opening the file each time."""
     key = str(path)
-    if key not in _FONT_DATA:
-        try:
-            _FONT_DATA[key] = Path(path).read_bytes()
-        except OSError:
-            _FONT_DATA[key] = None
-    return _FONT_DATA[key]
+    if key not in _FONT_PATHS:
+        _FONT_PATHS[key] = key if os.path.isfile(key) else None
+    return _FONT_PATHS[key]
 
 
 _DEFAULT_FONT: list = []   # [path or None]: pygame's own font file, looked up once
@@ -239,10 +236,10 @@ def default_font(size: int) -> pygame.font.Font:
             _DEFAULT_FONT.append(p if os.path.isfile(p) else None)
         except Exception:  # noqa: BLE001 - the plain way below still works
             _DEFAULT_FONT.append(None)
-    data = _font_data(_DEFAULT_FONT[0]) if _DEFAULT_FONT[0] is not None else None
-    if data is None:
+    path = _DEFAULT_FONT[0]
+    if path is None:
         return pygame.font.Font(None, size)
-    return pygame.font.Font(io.BytesIO(data), max(1, int(size * 0.6875)))   # (its own BytesIO: a font reads it as it draws)
+    return pygame.font.Font(path, max(1, int(size * 0.6875)))
 
 
 def mix(a, b, t):
@@ -279,15 +276,49 @@ def wrap(text: str, f: pygame.font.Font, max_w: float) -> list:
     return lines
 
 
+def _fits(text, f, max_w, max_h, max_lines):
+    lines = wrap(text, f, max_w)
+    return (len(lines) <= max_lines and len(lines) * f.get_linesize() <= max_h
+            and all(f.size(l)[0] <= max_w for l in lines)), lines
+
+
+class _Scaled:
+    """One open font's measurements scaled to another size: fit_text's guess, so it opens few sizes (each new size opens the font
+    file: SP 4 2026-12-19, the first label tried up to ~20 sizes, 200-540 ms)."""
+
+    def __init__(self, f, k):
+        self.f, self.k = f, k
+
+    def size(self, t):
+        w, h = self.f.size(t)
+        return w * self.k, h * self.k
+
+    def get_linesize(self):
+        return self.f.get_linesize() * self.k
+
+
 def fit_text(text: str, max_w: float, max_h: float, max_lines: int = 3):
-    size = int(max_h / 1.6)
-    while size > 8:
-        f = font(size, True)                 # (labels and badges only: printed)
-        lines = wrap(text, f, max_w)
-        if (len(lines) <= max_lines and len(lines) * f.get_linesize() <= max_h
-                and all(f.size(l)[0] <= max_w for l in lines)):
-            return lines, f
-        size -= 2
+    """The largest of int(max_h / 1.6), -2, -4 ... (above 8) whose wrapped lines fit, else size 8 cut to max_lines. It guesses
+    from one font's measurements, then checks the real sizes from the guess up and down (labels and badges only: printed)."""
+    sizes = list(range(int(max_h / 1.6), 8, -2))
+    if sizes:
+        top = sizes[0]
+        near = min((s for s in _fonts if 8 < s <= top), key=lambda s: top - s, default=top)   # (one already open, if any)
+        ref = font(near, True)
+        i = next((n for n, s in enumerate(sizes) if _fits(text, _Scaled(ref, s / near), max_w, max_h, max_lines)[0]),
+                 len(sizes) - 1)
+        ok, lines = _fits(text, font(sizes[i], True), max_w, max_h, max_lines)
+        if ok:
+            while i > 0:                             # a bigger one fits too?
+                bigger, more = _fits(text, font(sizes[i - 1], True), max_w, max_h, max_lines)
+                if not bigger:
+                    break
+                i, lines = i - 1, more
+            return lines, font(sizes[i], True)
+        for s in sizes[i + 1:]:                      # the guess was too big: smaller ones, as before
+            ok, lines = _fits(text, font(s, True), max_w, max_h, max_lines)
+            if ok:
+                return lines, font(s, True)
     f = font(8, True)
     return wrap(text, f, max_w)[:max_lines], f
 

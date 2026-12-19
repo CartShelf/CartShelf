@@ -636,17 +636,77 @@ class FailScreens(Tmp):
         src = Path(fail_screen.__file__).read_text(encoding="utf-8")
         self.assertNotIn(".resolve()", src.split("SOURCES = ", 1)[1].split("#", 1)[0])   # no realpath at import
 
-    def test_the_font_file_is_read_once(self):
+    def test_the_first_label_opens_few_font_sizes(self):
+        # SP 4 2026-12-19: fit_text tried up to ~20 sizes for the first label, each opening the font file (200-540 ms); fonts by
+        # path, never from bytes (failfix4: BytesIO made it worse on the SP)
         pygame.font.init()
         art._fonts.clear()
-        art._FONT_DATA.clear()
-        reads = mock.Mock(wraps=Path.read_bytes)
-        with mock.patch.object(Path, "read_bytes", lambda self: reads(self)):
-            art.fit_text("A rather long game title that needs a smaller size", 60, 80)
-            for size in range(8, 40):
-                art.font(size, True)
-        self.assertLessEqual(reads.call_count, 2)                          # assets/font.ttf (none here) + pygame's own, once each
+        opened, real = [], pygame.font.Font
+        with mock.patch.object(pygame.font, "Font", lambda *a: opened.append(a) or real(*a)):
+            lines, f = art.fit_text("The Legend of Zelda The Minish Cap", 140 * 0.86, 200 * 0.60)
+        self.assertLessEqual(len(opened), 4)
+        self.assertTrue(all(isinstance(a[0], str) or a[0] is None for a in opened))
         art._fonts.clear()
+
+    def test_fit_text_picks_what_the_old_scan_picked(self):
+        pygame.font.init()
+
+        def old(text, max_w, max_h, max_lines=3):
+            size = int(max_h / 1.6)
+            while size > 8:
+                f = art.font(size, True)
+                lines = art.wrap(text, f, max_w)
+                if len(lines) <= max_lines and len(lines) * f.get_linesize() <= max_h and all(f.size(x)[0] <= max_w for x in lines):
+                    return lines, size
+                size -= 2
+            return art.wrap(text, art.font(8, True), max_w)[:max_lines], 8
+        import random
+        rnd = random.Random(7)
+        words = "Zelda Minish Cap Super Mario Advance Pokemon Emerald Castlevania Aria of Sorrow Metroid Fusion Golden Sun X".split()
+        sizes = {}
+        for _ in range(400):
+            t = " ".join(rnd.choice(words) for _ in range(rnd.randint(1, 7)))
+            w, h, n = rnd.uniform(30, 400), rnd.uniform(10, 250), rnd.choice((1, 2, 3))
+            art._fonts.clear()
+            lines, f = art.fit_text(t, w, h, n)
+            want_lines, want_size = old(t, w, h, n)
+            sizes.setdefault(want_size, f)
+            self.assertEqual(lines, want_lines, (t, w, h, n))
+            self.assertIs(f, art.font(want_size, True), (t, w, h, n))
+        art._fonts.clear()
+
+    def test_start_imports_and_blur_tidy_run_on_threads(self):
+        # SP 4 2026-12-19: the first chore frame was mostly imports + wall_scene.start_done's iterdir
+        from cartshelf import app as app_mod, wall_scene
+        self.assertNotIn("\nimport zipfile", Path(self_update.__file__).read_text(encoding="utf-8"))
+        threads = []
+        real_thread = threading.Thread
+
+        def spy(*a, **k):
+            t = real_thread(*a, **k)
+            threads.append(t)
+            return t
+        with mock.patch.object(threading, "Thread", spy):
+            app_mod._start_imports()
+            for t in threads:
+                t.join(10)
+        self.assertEqual([t.name for t in threads], ["start-imports"])
+        for name in app_mod.START_IMPORTS:
+            self.assertIn(f"cartshelf.{name}", sys.modules)
+        folder = self.data / "blurs"
+        folder.mkdir()
+        with mock.patch.object(wall_scene, "BLUR_DIR", [folder]), \
+                mock.patch.dict(wall_scene._START, {"open": True, "used": {"kept"}}), \
+                mock.patch.object(wall_scene, "_tidy") as tidy:
+            seen = []
+            tidy.side_effect = lambda *a: seen.append(threading.current_thread())
+            wall_scene.start_done(background=True)
+            for _ in range(200):
+                if seen:
+                    break
+                time.sleep(0.01)
+        self.assertEqual(len(seen), 1)
+        self.assertIsNot(seen[0], threading.main_thread())
 
     def test_after_start_leaves_the_screens_to_the_job(self):
         app = SimpleNamespace(cfg=SimpleNamespace(data_dir=self.data, roms_dir=self.data / "roms", dry_run=False, profile="rg34xx-sp"),
