@@ -267,16 +267,136 @@ class Foreign(unittest.TestCase):
         app._headless = False
         stopped = []
         app.stop_video = lambda: stopped.append(1)
+        def settle(app):                       # the look runs on the watch's thread: wait for its answer, then a frame reads it
+            looks = app._foreign_watch.looks if app._foreign_watch else 0
+            app._foreign_at = 0.0
+            app.update(0.016, time.monotonic())
+            end = time.monotonic() + 5
+            while app._foreign_watch.looks <= looks and time.monotonic() < end:
+                time.sleep(0.005)
+            app.update(0.016, time.monotonic())
         with mock.patch("cartshelf.app.on_device", return_value=True), \
                 mock.patch.object(rest, "foreign_game", return_value="bash /userdata/roms/ports/Game.sh"):
-            app.update(0.016, time.monotonic())
+            settle(app)
+        self.addCleanup(app._foreign_watch.stop)
         self.assertTrue(app.at_rest)
         self.assertTrue(stopped)
         with mock.patch("cartshelf.app.on_device", return_value=True), \
                 mock.patch.object(rest, "foreign_game", return_value=None):
-            app._foreign_at = 0.0
-            app.update(0.016, time.monotonic())
+            settle(app)
         self.assertFalse(app.at_rest)
+
+    def test_a_slow_look_never_holds_the_frame(self):
+        """SP 4 2026-12-19: a look stalled behind start-up I/O (1093 ms frame, update 530 ms in foreign_game). The frame only asks;
+        the look runs on the watch's thread, and its answer shows on a later frame."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        (d / "roms" / "gba").mkdir(parents=True)
+        (d / "roms" / "gba" / "A.gba").write_bytes(b"x")
+        from cartshelf.app import App
+        from cartshelf.config import load_config
+        app = App(load_config(str(d / "roms"), str(d / "data"), dry_run=True, windowed=True), headless=True)
+        self.addCleanup(pygame.quit)
+        self.addCleanup(app.renderer.art.stop, 5)
+        app._headless = False
+        app.stop_video = lambda: None
+        import threading
+        go = threading.Event()
+        threads = []
+
+        def slow(seen=None):
+            threads.append(threading.current_thread())
+            go.wait(5)                                         # a /proc read stuck behind the card
+            return "bash /userdata/roms/ports/Game.sh"
+        with mock.patch("cartshelf.app.on_device", return_value=True), mock.patch.object(rest, "foreign_game", side_effect=slow):
+            t0 = time.monotonic()
+            app.update(0.016, time.monotonic())
+            self.addCleanup(app._foreign_watch.stop)
+            self.addCleanup(go.set)
+            self.assertLess(time.monotonic() - t0, 0.5)          # (the look is still stuck: the frame went on)
+            self.assertIsNone(app.foreign_game)
+            go.set()
+            end = time.monotonic() + 5
+            while app._foreign_watch.looks < 1 and time.monotonic() < end:
+                time.sleep(0.005)
+            app.update(0.016, time.monotonic())                 # (no new ask yet: only the answer is read)
+        self.assertIn("Game.sh", app.foreign_game)
+        self.assertTrue(app.at_rest)
+        self.assertTrue(threads and threads[0] is not threading.main_thread())
+
+
+class ForeignWatchTest(unittest.TestCase):
+    """rest.ForeignWatch (2026-12-19): the foreign-game look on its own thread."""
+
+    def test_full_look_every_full_seconds(self):
+        clock = [0.0]
+        tables = []
+
+        def look(seen):
+            tables.append(dict(seen))
+            seen["7"] = False
+            return None
+        w = rest.ForeignWatch(full=60.0, clock=lambda: clock[0], look=look)
+        self.assertTrue(w.look_once())
+        clock[0] = 5.0
+        w.look_once()
+        clock[0] = 61.0
+        w.look_once()
+        self.assertEqual(tables, [{}, {"7": False}, {}])        # (the seen table emptied for the full look)
+        self.assertEqual(w.looks, 3)
+
+    def test_hold_drops_a_look_that_saw_our_own_game(self):
+        """A look running when CartShelf starts its own game would see the emulator (emulatorlauncher's child, not ours) as a game
+        started outside CartShelf; after the game, CartShelf would rest on a stale answer. hold() drops it."""
+        import threading
+        inside, go = threading.Event(), threading.Event()
+
+        def look(seen):
+            inside.set()
+            go.wait(5)
+            return "/usr/bin/retroarch -L core /userdata/roms/gba/A.gba"
+        w = rest.ForeignWatch(look=look)
+        self.addCleanup(w.stop)
+        self.addCleanup(go.set)
+        w.request()
+        self.assertTrue(inside.wait(5))
+        w.hold()                                               # App.launch: our game starts now
+        go.set()
+        end = time.monotonic() + 1
+        while time.monotonic() < end and w.found is None:
+            time.sleep(0.01)
+        self.assertIsNone(w.found)
+        self.assertEqual(w.looks, 0)
+
+    def test_hold_drops_an_ask_not_yet_taken(self):
+        w = rest.ForeignWatch(look=lambda seen: "x")
+        w._asked.set()                                         # asked, the thread not started yet
+        w.hold()
+        self.assertFalse(w._asked.is_set())
+
+    def test_a_raising_look_keeps_the_last_answer(self):
+        answers = iter(["bash /userdata/roms/ports/Game.sh"])
+
+        def look(seen):
+            try:
+                return next(answers)
+            except StopIteration:
+                raise OSError("proc gone") from None
+        w = rest.ForeignWatch(look=look)
+        self.assertTrue(w.look_once())
+        with self.assertLogs("cartshelf.rest", "WARNING"):
+            self.assertFalse(w.look_once())
+        self.assertIn("Game.sh", w.found)
+
+    def test_stop_ends_the_thread(self):
+        w = rest.ForeignWatch(look=lambda seen: None)
+        w.request()
+        w.stop()
+        w._thread.join(2)
+        self.assertFalse(w._thread.is_alive())
+        w.request()                                            # (after stop: nothing starts again)
+        self.assertEqual(w._thread.is_alive(), False)
 
 
 class VideoStopAll(unittest.TestCase):

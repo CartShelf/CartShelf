@@ -575,8 +575,7 @@ class App:
         self._input_wait = rest.InputWait() if (rest.applies(self) and on_device() and not self._headless) else None   # resting: block on the buttons
         self.foreign_game = None              # rest.py: a game CartShelf didn't start holds the screen (its command line)
         self._foreign_at = 0.0                # when to look for one next (monotonic)
-        self._foreign_seen: dict = {}         # pids already found not to be a game (rest.foreign_game; emptied every FOREIGN_FULL s)
-        self._foreign_full = 0.0
+        self._foreign_watch = None            # rest.ForeignWatch: the look runs on its own thread (made at the first look, device only)
         self._sound_rested = False            # the sound device let go while resting (_rest_sound)
         # the button setup starts by itself on the device only; a PC uses the keyboard and SDL's
         # standard pad mapping (START > Controllers > Set up controller is still there) (2026-11-22)
@@ -1164,22 +1163,33 @@ class App:
             self.video = (own or maker)(want.key, want.video, now, behind=behind)
 
     def _look_for_foreign(self, now: float) -> None:
-        """Device only, every rest.FOREIGN_EVERY s: a game started outside CartShelf (SSH, a script) is running. Then CartShelf rests
-        at once and its video snap's ffmpeg ends (games first: SP 2 2026-12-10, ffmpeg beside a big port broke its memory margin)."""
-        if now < self._foreign_at or self._headless or not on_device() or not rest.applies(self):
+        """Device only: a game started outside CartShelf (SSH, a script) is running. Then CartShelf rests at once and its video
+        snap's ffmpeg ends (games first: SP 2 2026-12-10, ffmpeg beside a big port broke its memory margin).
+        The look itself runs on rest.ForeignWatch's thread, asked for every rest.FOREIGN_EVERY s; each frame here only reads its
+        last answer (SP 4 2026-12-19: on the main thread a look stalled behind start-up I/O, a 1093 ms frame on the Systems page)."""
+        if self._headless or not on_device() or not rest.applies(self):
             return
-        self._foreign_at = now + rest.FOREIGN_EVERY
-        if now >= self._foreign_full:          # a full look now and then (a process can exec a game under the same pid)
-            self._foreign_full = now + rest.FOREIGN_FULL
-            self._foreign_seen.clear()
-        found = rest.foreign_game(seen=self._foreign_seen)
-        if (found is None) != (self.foreign_game is None):
+        if self._foreign_watch is None:
+            self._foreign_watch = rest.ForeignWatch()
+        watch = self._foreign_watch
+        tick = now >= self._foreign_at
+        if tick:
+            self._foreign_at = now + rest.FOREIGN_EVERY
+            watch.request()                   # returns at once; the answer is read on a later frame
+        found = watch.found
+        changed = (found is None) != (self.foreign_game is None)
+        if changed:
             log.info("a game outside CartShelf %s%s", "is running: resting, no video snap: " if found else "has ended",
                      found or "")
         self.foreign_game = found
-        if found is not None:
+        if found is not None and (changed or tick):
             self.stop_video()
             video.sweep()                     # (and any of ours that lost its Player)
+
+    def _foreign_hold(self) -> None:
+        """CartShelf starts its own game: the foreign-game look running or asked for now is dropped (rest.ForeignWatch.hold)."""
+        if self._foreign_watch is not None:
+            self._foreign_watch.hold()
 
     def _rest_sound(self, resting: bool) -> None:
         """Resting (rest.py, handheld): the sound device is let go, opened again by the press that ends the rest. An open SDL audio
@@ -2190,6 +2200,7 @@ class App:
         game_memory.free(self, handheld=game_memory.handheld(self.cfg))
         import gc
         self._tell_loop()                   # (a remote launch before our first frame after a game: the loop must not wait through it)
+        self._foreign_hold()                # (a look running now would see our own game as one started outside CartShelf)
         self.game_running, started, began = True, time.time(), awake.now()
         watcher = ingame.start(self)        # the in-game menu beside the game ("Stay open"; the start loop does it otherwise)
         launcher.MARK[0] = mark = ingame.game_mark(self.cfg)   # (SP: the game's own mark: what outlives it is ended, leftovers.py)
@@ -3437,6 +3448,7 @@ class App:
         self.sounds.suspend()
         self.renderer.art.paused = True
         self.game_running = True              # remote commands, update checks and drops wait, as for a game
+        self._foreign_hold()
         before = retroarch_menu.saved_line()   # Knulli's config_save_on_exit line, put back after the save on quit
         try:
             ok, message = launcher.run(retroarch_menu.command(exe))
