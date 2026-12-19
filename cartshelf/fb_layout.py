@@ -134,5 +134,21 @@ def before_display(on_device: bool) -> None:
     if not on_device or not os.path.exists(FB_DEV):
         return
     line = reset()
-    if line:
-        (log.info if line.endswith("(pan)") else log.warning)(line)   # a game left on its second page: normal enough
+    if not line:
+        return
+    if logging.getLogger().handlers:
+        _log(line)
+    else:
+        HELD.append(line)     # start-up: config.load_config runs before main.py opens the log (SP 4 2026-12-19: line lost)
+
+
+HELD: list = []               # lines from before the log was opened; main.py logs them with log_held()
+
+
+def _log(line: str) -> None:
+    (log.info if line.endswith("(pan)") else log.warning)(line)   # a game left on its second page: normal enough
+
+
+def log_held() -> None:
+    while HELD:
+        _log(HELD.pop(0))

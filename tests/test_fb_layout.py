@@ -116,6 +116,24 @@ class FbLayoutTest(unittest.TestCase):
             fl.reset = real
         self.assertEqual(called, [])
 
+    def test_line_held_until_the_log_is_open(self):
+        import logging
+        root, real = logging.getLogger(), fl.reset
+        saved, root.handlers = root.handlers[:], []
+        fl.reset = lambda *a, **k: "fb layout 720x480 virtual 720x1875 pan 0,930 -> 720x480 virtual 720x960 pan 0,0 (ioctl)"
+        real_exists = fl.os.path.exists
+        fl.os.path.exists = lambda p: True
+        try:
+            fl.before_display(True)
+            self.assertEqual(len(fl.HELD), 1)
+            with self.assertLogs("cartshelf.fb_layout", "WARNING") as seen:
+                fl.log_held()
+            self.assertIn("virtual 720x1875", seen.output[0])
+            self.assertEqual(fl.HELD, [])
+        finally:
+            fl.reset, fl.os.path.exists, root.handlers = real, real_exists, saved
+            fl.HELD.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

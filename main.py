@@ -78,6 +78,8 @@ def main() -> int:
     # (a run's first line: pc/report_zip.py splits the log into runs at "roms=... data=..." and reads the version from it)
     logging.info("roms=%s data=%s dry_run=%s version=%s", cfg.roms_dir, cfg.data_dir, cfg.dry_run, __version__)
     logging.info("canvas %sx%s, drawn x%g, profile %s", cfg.width, cfg.height, cfg.draw_scale, cfg.profile)   # (load_config ran before the log was set up)
+    from cartshelf import fb_layout
+    fb_layout.log_held()          # a crashed game's screen layout put back during load_config (fb_layout.py)
     if pc_build:
         from cartshelf.pc import autostart, data_move
         data_move.log_last(logging)               # (the rename's one-time move of the data folder, when it did anything)
