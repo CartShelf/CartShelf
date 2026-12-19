@@ -38,7 +38,7 @@ from collections import OrderedDict
 
 import pygame
 
-from . import anim, bin_drop, jump_tab, pointer, rest, scale, slot_door, sort_shuffle, star_sticker, studio_move
+from . import anim, bin_drop, tilt3d, jump_tab, pointer, rest, scale, slot_door, sort_shuffle, star_sticker, studio_move
 from .scale import px as P, pxf
 from .anim import (bounce, clamp, damped_shake, ease_in_cubic, ease_in_out, ease_out_back,
                    ease_out_cubic, span)
@@ -375,6 +375,8 @@ def draw_media(r, c, app, shelf, off) -> dict:
                 st["angle"] = -math.degrees((x - x_rest) / max(1.0, st["h"] / 2)) + app.spins.get(g.key, 0.0)
             elif i == sel and not focus:
                 st["lift"] += math.sin(rest.bob_t(app) * 2.4) * pxf(2.0) * (1 - near)    # (still while resting: rest.py)
+            if kind == "cart" and not (focus or ent) and tilt3d.wanted(g.system.media):
+                st["yaw"], st["pitch"] = tilt3d.angles(d, sel - cam)    # 3D turn from the camera's own motion
             if ent:
                 p = clamp((t - ent.start - anim.ENTER_STAGGER * min(abs(i - ent.data.get("sel", sel)), 8))
                           / anim.ENTER)
@@ -724,6 +726,9 @@ def _draw_item(r, c, g, kind, st, floor):
     surf = r.art.get(g, h, dim=st["dim"], real=st.get("real", False))
     if kind == "disc" and (abs(st["angle"]) > 0.5 or st["squash"] < 0.999):
         surf = spun(g, surf, st["angle"], st["squash"], st["smooth"])
+    flat = surf.get_size()
+    if (st.get("yaw") or st.get("pitch")) and pointer.SQUEEZE[0] is None:
+        surf = tilt3d.turned(surf, (g.key, st["dim"]), g.system.media, st.get("yaw", 0.0), st.get("pitch", 0.0))
     w_, h_ = surf.get_size()
     if "cy" in st:
         cy = st["cy"]
@@ -747,9 +752,10 @@ def _draw_item(r, c, g, kind, st, floor):
         surf.set_alpha(255)
     else:
         c.blit(surf, (st["x"] - w_ / 2, cy - h_ / 2))
+    fw_, fh_ = flat                       # stickers / seals sit on the cart's front, not the turned picture's box
     if st.get("app") is not None:
-        star_sticker.draw(c, st["app"], g, pygame.Rect(int(st["x"] - w_ / 2), int(cy - h_ / 2), w_, h_), st["alpha"], st["dim"])
-    _award_seal(c, g, pygame.Rect(int(st["x"] - w_ / 2), int(cy - h_ / 2), w_, h_), st["alpha"], st.get("app"))
+        star_sticker.draw(c, st["app"], g, pygame.Rect(int(st["x"] - fw_ / 2), int(cy - fh_ / 2), fw_, fh_), st["alpha"], st["dim"])
+    _award_seal(c, g, pygame.Rect(int(st["x"] - fw_ / 2), int(cy - fh_ / 2), fw_, fh_), st["alpha"], st.get("app"))
     if st["clip"] is not None:
         c.set_clip(None)
     if pointer.ACTIVE[0] and st["alpha"] > 0.5:       # mouse / touch (pointer.py; PC only): this cart is here

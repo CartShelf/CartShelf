@@ -552,6 +552,7 @@ def set_cart_dirs(dirs) -> None:
     global _cart_dirs
     _cart_dirs = [Path(d) for d in dirs]
     _templates.clear()
+    _overs.clear()
     _sizes.clear()
     _template_scaled.clear()
     _standins.clear()
@@ -1010,6 +1011,37 @@ def tinted_cart(media: str, height: int, rgb, finish: str, blank=None) -> pygame
     return SHELLS.get(key, make)
 
 
+_overs: dict = {}
+
+
+def _over(media: str, w: int, h: int):
+    """<media>.over.png beside the cart picture, at w x h (or None): the light on a lit cart's sticker
+    (2026-12-19, 3D-looking carts). Read once per shape, scaled once per size."""
+    key = (media, w, h)
+    if key in _overs:
+        return _overs[key]
+    base = _overs.get(media, False)
+    if base is False:
+        base = None
+        for path, _spec in _candidates(media):
+            o = path.with_name(f"{media}.over.png")
+            if o.is_file():
+                try:
+                    base = pygame.image.load(str(o))
+                    if pygame.display.get_surface():
+                        base = base.convert_alpha()
+                except (OSError, pygame.error) as exc:
+                    log.warning("sticker light %s unusable: %s", o, exc)
+            break
+        _overs[media] = base
+    out = None if base is None else shell_at(base, (w, h))
+    _overs[key] = out
+    if len(_overs) > 40:
+        for k in [k for k in _overs if isinstance(k, tuple)][:20]:
+            _overs.pop(k, None)
+    return out
+
+
 def render_from_template(media, label, title, short, height, shell=None, label_hue_=None):
     img, (fx, fy, fw, fh), mode = template(media)
     h = int(height)
@@ -1067,6 +1099,10 @@ def render_from_template(media, label, title, short, height, shell=None, label_h
         if key not in _masks:
             _masks[key] = _disc_mask((w, h), (hole or 0) * w)
         surf.blit(_masks[key], (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    over = _over(media, w, h)
+    if over is not None:            # the lit sticker (Shell Studio lit.py): gloss, edge shade, paper corners
+        surf.blit(over, (0, 0))
+        return surf
     # a hairline so the label reads as printed onto the cart
     edge = pygame.Surface(rect.size, pygame.SRCALPHA)
     pygame.draw.rect(edge, (0, 0, 0, 55), edge.get_rect(), max(1, round(_thick(h))))

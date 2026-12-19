@@ -33,8 +33,10 @@ PALETTE = [
     ("#6a48b8", "Atomic purple"), ("#c8352e", "Red"), ("#e0782c", "Orange"),
     ("#e8c21c", "Yellow"), ("#3c9a4c", "Green"), ("#1fa0a6", "Teal"),
     ("#2f6fd8", "Blue"), ("#e86fa8", "Pink"),
+    ("#c4922e", "Gold"), ("#a9aeb6", "Silver"),
 ]
-FINISHES = [("default", "Default"), ("solid", "Matte"), ("glossy", "Glossy"), ("clear", "Clear"), ("glitter", "Glitter")]
+FINISHES = [("default", "Default"), ("solid", "Matte"), ("glossy", "Glossy"), ("clear", "Clear"), ("glitter", "Glitter"),
+            ("metal", "Metallic")]          # (2026-12-19: gold / silver carts like the real gold Zelda carts)
 
 
 def parse_hex(value: str):
@@ -209,8 +211,10 @@ def _finished(img, colour, finish, label_rect, seed, board: bool):
     from . import scale, shell_finish as sf
     out = _coloured(img, colour, label_rect)
     kept = alpha_kept()
-    if finish in ("glitter", "glossy"):
+    if finish in ("glitter", "glossy", "metal"):
         out = with_alpha(out, img, OPAQUE)
+    if finish == "metal":
+        return with_alpha(sf.metal(out, img, colour), img, OPAQUE)
     elif not kept:
         out = with_alpha(out, img, SEE_THROUGH if finish == "clear" and not board else None)
     if finish == "glossy":

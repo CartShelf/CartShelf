@@ -84,6 +84,36 @@ def glossy(solid: pygame.Surface, img: pygame.Surface) -> pygame.Surface:
     return out
 
 
+def metal(solid: pygame.Surface, img: pygame.Surface, colour) -> pygame.Surface:
+    """Metallic plastic (a gold or silver cart): the shading pushed apart (dark folds, bright faces), a tinted
+    mirror-like reflection band across the upper part and bright rims. The moving highlight while a cart turns
+    is tilt3d's (glint). Matte and other finishes keep their soft sheen; only this one is shiny (owner, 2026-12-19)."""
+    w, h = img.get_size()
+    shape = shape_of(img)
+    out = solid.copy()
+    # deeper colour, more contrast: darken (x0.7) then add back a brighter copy of itself (x0.55 of the lights)
+    lights = solid.copy()
+    lights.fill((255, 255, 255), special_flags=pygame.BLEND_RGB_MULT)
+    lights.blit(solid, (0, 0), special_flags=MULT)          # squared: shadows fall away, faces stay bright
+    out.fill((110, 110, 110), special_flags=MULT)
+    out.blit(lights, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+    out.blit(lights, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+    tint_hi = tuple(min(255, int(c * 0.35 + 255 * 0.65)) for c in colour[:3])
+    band = shine(w, h, shape, top=.5, cut=(-.25, .34, 1.5, .8), strength=150)
+    band.fill((*tint_hi, 255), special_flags=RGBA_MULT)
+    out.blit(band, (0, 0))
+    low = int(h * .25)
+    glow = pygame.Surface((w, h), pygame.SRCALPHA)
+    glow.blit(_fade(w, low, (*tint_hi, 0), (*tint_hi, 70)), (0, h - low))
+    out.blit(_clip(glow, shape), (0, 0))
+    edge = pygame.mask.from_surface(img, 120).outline()
+    if len(edge) > 2:
+        rim = pygame.Surface((w, h), pygame.SRCALPHA)
+        pygame.draw.lines(rim, (*tint_hi, 150), True, edge, max(1, round(h / 130)))
+        out.blit(_clip(rim, shape), (0, 0))
+    return out
+
+
 # -- clear -------------------------------------------------------------------------------------------------------------------
 
 CHIPS = ((.04, .08, .2, .16), (.78, .1, .18, .2), (.06, .68, .26, .15), (.62, .66, .3, .18), (.4, .02, .2, .1))
