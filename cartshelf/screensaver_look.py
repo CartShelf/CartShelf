@@ -65,7 +65,8 @@ class Cache:
     def font(self, size):
         f = self.fonts.get(size)
         if f is None:
-            f = self.fonts[size] = pygame.font.Font(None, size)
+            from . import art
+            f = self.fonts[size] = art.default_font(size)   # (not Font(None): pkg_resources, art.default_font)
         return f
 
     def veil(self, size):

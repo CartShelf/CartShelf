@@ -280,9 +280,7 @@ class AfterAStart(Tmp):
         app.notify.assert_called_once()
         refresh.assert_called_once()
         self.assertFalse((self.data / "fail-update.bgrx").exists())        # not on the main thread (SP 4 2026-12-19)
-        while not app._fail_job.step():                                    # App._render_live, one a frame
-            pass
-        app._fail_job.thread.join(10)
+        app._fail_job.wait()                                               # App._render_live: a step a frame
         self.assertEqual((self.data / "fail-update.bgrx").stat().st_size, 72 * 96 * 4)
 
     def test_the_fall_back_reaches_the_log_file(self):
@@ -508,9 +506,9 @@ class FailScreens(Tmp):
         with mock.patch.object(fail_screen, "SOURCES", (src,)):
             fail_screen.prepare(self.data, geometry=geo)
             os.utime(src, ns=(1, 1))                                        # re-dated, same bytes
-            self.assertIsNone(fail_screen.start(self.data, geometry=geo))
+            self.assertIsNone(fail_screen._plan(self.data, geometry=geo))
             src.write_text("y")                                             # new bytes: drawn again
-            self.assertIsNotNone(fail_screen.start(self.data, geometry=geo))
+            self.assertIsNotNone(fail_screen._plan(self.data, geometry=geo))
 
     def test_the_app_draws_one_screen_a_frame_and_writes_on_a_thread(self):
         pygame.init()
@@ -520,22 +518,31 @@ class FailScreens(Tmp):
         drawn_on, written_on = [], []
         real_draw, real_recover, real_write = fail_screen.draw, fail_screen.draw_recover, fail_screen._write
 
-        def spy(real, where):
+        gate = threading.Event()
+
+        def spy(real, where, wait=False):
             def call(*a, **k):
+                if wait:
+                    gate.wait(10)
                 where.append(threading.current_thread())
                 return real(*a, **k)
             return call
         with mock.patch.object(fail_screen, "draw", spy(real_draw, drawn_on)), \
                 mock.patch.object(fail_screen, "draw_recover", spy(real_recover, drawn_on)), \
-                mock.patch.object(fail_screen, "_write", spy(real_write, written_on)):
-            job = fail_screen.start(self.data, geometry=geo)
-            self.assertIsNotNone(job)
+                mock.patch.object(fail_screen, "_write", spy(real_write, written_on, wait=True)):
+            with mock.patch.object(fail_screen, "_plan", wraps=fail_screen._plan) as plan:
+                job = fail_screen.start(self.data, geometry=geo)
+                self.assertIsNotNone(job)
+                job.planner.join(10)
+            self.assertIsNot(job.planner, main)
+            self.assertEqual(plan.call_count, 1)                            # the stamp: on its own thread (SP 4 2026-12-19)
             self.assertEqual(written_on, [])                                # nothing touches the disk yet
             steps = [job.step() for _ in range(4)]
             self.assertEqual(steps, [False, False, False, True])          # one screen a frame, the 4th hands it over
             self.assertEqual(len(drawn_on), 4)
             self.assertTrue(all(t is main for t in drawn_on))              # pygame stays on the main thread
             self.assertIsNone(fail_screen.start(self.data, geometry=geo))  # while it writes: no second writer
+            gate.set()
             job.thread.join(10)
         self.assertFalse(job.thread.is_alive())
         self.assertEqual(len(written_on), 5)                               # 4 screens + the README
@@ -546,18 +553,52 @@ class FailScreens(Tmp):
         s = fail_screen.draw("knulli", (72, 48))
         self.assertEqual((self.data / "fail-knulli.bgrx").read_bytes(), fail_screen.raw(s, 2))   # same bytes as the old way
         self.assertTrue((self.data / fail_screen.STAMP).is_file())
-        self.assertIsNone(fail_screen.start(self.data, geometry=geo))      # done: the next start is one small read
+        self.assertFalse(fail_screen.busy())
+        with mock.patch.object(fail_screen, "draw", side_effect=AssertionError("drawn again")):
+            job = fail_screen.start(self.data, geometry=geo)                # done: the next start only looks (on a thread)
+            job.planner.join(10)
+            self.assertIsNone(job.plan)
+            self.assertTrue(job.step())
+            self.assertTrue(job.step())                                     # (again: still nothing, no error)
+        self.assertFalse(fail_screen.busy())
         self.assertEqual(fail_screen.prepare(self.data, geometry=geo), [])
 
     def test_a_job_that_fails_lets_the_app_go_on(self):
         pygame.init()
         art._fonts.clear()
         job = fail_screen.start(self.data, geometry=(72, 48, 96))
+        job.planner.join(10)
         with mock.patch.object(fail_screen, "draw", side_effect=RuntimeError("no font")):
             self.assertTrue(job.step())                                     # dropped, no exception
-        self.assertFalse(fail_screen._busy.locked())
+        self.assertFalse(fail_screen.busy())
         self.assertFalse((self.data / fail_screen.STAMP).exists())        # tried again next start
-        self.assertIsNotNone(fail_screen.start(self.data, geometry=(72, 48, 96)))
+        with mock.patch.object(fail_screen, "_plan", side_effect=OSError("SD card gone")):
+            job = fail_screen.start(self.data, geometry=(72, 48, 96))      # the look itself fails: logged, let go
+            job.planner.join(10)
+            self.assertTrue(job.step())
+        self.assertFalse(fail_screen.busy())
+        job = fail_screen.start(self.data, geometry=(72, 48, 96))
+        job.wait()
+        self.assertTrue((self.data / fail_screen.STAMP).is_file())
+
+    def test_default_font_without_pkg_resources(self):
+        # SP 4 2026-12-19: Font(None) goes through pygame.pkgdata -> pkg_resources (+ typing): 290-480 ms frames making labels
+        import pygame.pkgdata
+        pygame.font.init()
+        art._fonts.clear()
+        with mock.patch.object(art, "_FONT_FILE", Path("/none/font.ttf")), \
+                mock.patch.object(pygame.pkgdata, "getResource", side_effect=AssertionError("pkgdata asked")) as res:
+            art.font(20, True)
+            art.font(33)
+        res.assert_not_called()
+        art._fonts.clear()
+        pygame.font.init()
+        for size in (6, 11, 17, 20, 33, 47):                                    # the same text as Font(None) at every size
+            a, b = art.default_font(size), pygame.font.Font(None, size)
+            self.assertEqual(a.get_linesize(), b.get_linesize())
+            sa, sb = a.render("CartShelf Wg|y", True, (255, 255, 255)), b.render("CartShelf Wg|y", True, (255, 255, 255))
+            self.assertEqual(sa.get_size(), sb.get_size())
+            self.assertEqual(pygame.image.tobytes(sa, "RGBA"), pygame.image.tobytes(sb, "RGBA"))
 
     def test_after_start_leaves_the_screens_to_the_job(self):
         app = SimpleNamespace(cfg=SimpleNamespace(data_dir=self.data, roms_dir=self.data / "roms", dry_run=False, profile="rg34xx-sp"),

@@ -331,59 +331,94 @@ def prepare(data_dir, roms_dir=None, geometry=None) -> list:
     return _finish(data, geo, places, want, rgbs)
 
 
-_busy = threading.Lock()   # one writer at a time (a second start while one still writes: that start leaves it be)
+_current: list = []   # [the last Job]: one at a time (a second start while one still looks or writes: that start leaves it be)
+
+
+def _low_priority() -> None:
+    try:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 19)   # (Linux: this thread only)
+    except (AttributeError, OSError):
+        pass
 
 
 class Job:
-    """The app's way (owner 2026-12-19, SP 4: one 1348 ms frame after an install): step() on the main thread draws ONE screen a
-    frame (pygame and its fonts stay on the main thread); after the last one a low-priority thread converts, reads back, hashes and
-    writes them (the slow part: SD card), then the stamp."""
+    """The app's way (owner 2026-12-19, SP 4: one 1348 ms frame after an install, then a 426 ms one in the stamp alone):
+    1. a low-priority thread works out whether anything changed (the stamp: file reads, sysfs, stats);
+    2. when something did, step() on the main thread draws ONE screen a frame (pygame and its fonts stay on the main thread);
+    3. then a low-priority thread converts, reads back, hashes and writes them (the slow part: SD card), then the stamp.
+    The usual start: step() only looks at a finished thread until it says nothing changed."""
 
-    def __init__(self, plan):
-        self.data, self.geo, self.places, self.want = plan
-        self._todo = _drawers(self.geo)
-        self._rgbs = []
-        self.thread = None
+    def __init__(self, data_dir, roms_dir=None, geometry=None):
+        self.plan = None
+        self.done = False
+        self._todo, self._rgbs = [], []
+        self.thread = None                        # the writer
+        self._args = (data_dir, roms_dir, geometry)
+        self.planner = threading.Thread(target=self._find, name="fail-screens-look", daemon=True)
+        self.planner.start()
+
+    def _find(self) -> None:
+        _low_priority()
+        try:
+            self.plan = _plan(*self._args)
+        except Exception as exc:  # noqa: BLE001 - a thread's error must not end the app
+            log.warning("fail screens not made: %s", exc)
 
     def step(self) -> bool:
-        """One screen drawn; True once everything is handed to the writer thread (or it failed): drop the job then."""
-        held = False
+        """At most one screen drawn; True once the job needs no more frames (nothing to do, handed to the writer, or it failed)."""
+        if self.done:
+            return True
+        if self.planner.is_alive():
+            return False
+        self.done = True                          # (until a screen is left to draw, below)
         try:
+            if self.plan is None:
+                return True
+            if self._rgbs == [] and not self._todo:
+                self._todo = _drawers(self.plan[1])
             if self._todo:
                 import pygame
                 name, make = self._todo.pop(0)
                 self._rgbs.append((name, pygame.image.tobytes(make(), "RGB")))
                 if self._todo:
+                    self.done = False
                     return False
-            if not _busy.acquire(blocking=False):
-                return True                  # (another writer still running: the next start looks again)
-            held = True
-            self.thread = threading.Thread(target=self._run, name="fail-screens", daemon=True)
-            self.thread.start()
+            writer = threading.Thread(target=self._run, name="fail-screens", daemon=True)
+            writer.start()
+            self.thread = writer
         except Exception as exc:  # noqa: BLE001 - never in the way of the app
             log.warning("fail screens not made: %s", exc)
             self._todo, self._rgbs = [], []
-            if held:
-                _busy.release()
         return True
+
+    def busy(self) -> bool:
+        """Its look or its writer still runs (a job the app dropped, or one that is drawing, is not)."""
+        return self.planner.is_alive() or (self.thread is not None and self.thread.is_alive())
 
     def _run(self) -> None:
         try:
-            try:
-                os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 19)   # (Linux: this thread only)
-            except (AttributeError, OSError):
-                pass
-            _finish(self.data, self.geo, self.places, self.want, self._rgbs)
+            _low_priority()
+            _finish(*self.plan, self._rgbs)
         except Exception as exc:  # noqa: BLE001 - a thread's error must not end the app
             log.warning("fail screens not made: %s", exc)
         finally:
             self._rgbs = []
-            _busy.release()
+
+    def wait(self, timeout=10) -> None:
+        """Tests: steps and waits until it is all done."""
+        while not self.step():
+            self.planner.join(timeout)
+        if self.thread is not None:
+            self.thread.join(timeout)
+
+
+def busy() -> bool:
+    return bool(_current) and _current[0].busy()
 
 
 def start(data_dir, roms_dir=None, geometry=None):
-    """A Job when the screens need making (the app calls job.step() once a frame), else None (the usual start: one small read)."""
-    if _busy.locked():
+    """A Job (the app calls job.step() once a frame until it says True); None while another job still looks or writes."""
+    if busy():
         return None
-    plan = _plan(data_dir, roms_dir, geometry)
-    return Job(plan) if plan is not None else None
+    _current[:] = [Job(data_dir, roms_dir, geometry)]
+    return _current[0]

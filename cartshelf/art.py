@@ -205,9 +205,27 @@ def font(size: int, printed: bool = False) -> pygame.font.Font:
         size = round(size * TEXT_SCALE[0])
     size = max(6, int(size))
     if size not in _fonts:
-        path = str(_FONT_FILE) if _FONT_FILE.is_file() else None
-        _fonts[size] = pygame.font.Font(path, size)
+        _fonts[size] = pygame.font.Font(str(_FONT_FILE), size) if _FONT_FILE.is_file() else default_font(size)
     return _fonts[size]
+
+
+_DEFAULT_FONT: list = []   # [path or None]: pygame's own font file, looked up once
+
+
+def default_font(size: int) -> pygame.font.Font:
+    """pygame's own font, the same as pygame.font.Font(None, size), but opened by its path (SP 4 2026-12-19: Font(None) goes through
+    pygame.pkgdata, whose first use imports setuptools' pkg_resources (and typing with it), 290-480 ms frames making cart labels and
+    asks it again for every new size). Font(None) draws the file at 0.6875 of the size asked; the same here, so text is unchanged."""
+    if not _DEFAULT_FONT:
+        try:
+            p = os.path.join(os.path.dirname(pygame.__file__), pygame.font.get_default_font())
+            _DEFAULT_FONT.append(p if os.path.isfile(p) else None)
+        except Exception:  # noqa: BLE001 - the plain way below still works
+            _DEFAULT_FONT.append(None)
+    path = _DEFAULT_FONT[0]
+    if path is None:
+        return pygame.font.Font(None, size)
+    return pygame.font.Font(path, max(1, int(size * 0.6875)))
 
 
 def mix(a, b, t):
