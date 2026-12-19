@@ -108,11 +108,100 @@ class ApplyTests(unittest.TestCase):
     def test_live_writes_the_pad_and_never_raises(self):
         self.device.live = True
         with mock.patch.object(rumble, "set_pad_gain", return_value=1) as pad:
-            rumble.apply(self.device, "high", conf=False)
+            rumble.apply(self.device, "high", conf=False).join(2)
         pad.assert_called_once_with(100)
         self.assertEqual(self.device.conf.get("global.rumble_gain"), "")     # conf=False: before a game, the pad only
         with mock.patch.object(rumble, "set_pad_gain", side_effect=RuntimeError("x")):
-            rumble.apply(self.device, "high")       # logged, not raised
+            rumble.apply(self.device, "high").join(2)       # logged, not raised
+        with mock.patch.object(rumble, "set_pad_gain_later", side_effect=RuntimeError("x")):
+            self.assertIsNone(rumble.apply(self.device, "high"))
+
+
+class GainThreadTests(unittest.TestCase):
+    """SP 4, 2026-12-19: a 1205 ms frame at a game launch, all in set_pad_gain's os.close on the main thread."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.device = SimpleNamespace(conf=BatoceraConf(Path(self.tmp.name) / "knulli.conf"), live=True)
+
+    def tearDown(self):
+        rumble.wait_for_gain(2)
+        self.tmp.cleanup()
+
+    def slow_pad(self):
+        """set_pad_gain stand-in that blocks until released, like the SP's slow close."""
+        import threading
+        release, entered, written = threading.Event(), threading.Event(), []
+
+        def slow(pct):
+            written.append(pct)
+            entered.set()
+            release.wait(5)
+            return 1
+        return slow, release, entered, written
+
+    def test_a_slow_pad_never_holds_up_the_launch(self):
+        import time
+        slow, release, entered, written = self.slow_pad()
+        with mock.patch.object(rumble, "set_pad_gain", side_effect=slow):
+            started = time.monotonic()
+            worker = rumble.apply(self.device, "low", conf=False)
+            took = time.monotonic() - started
+            self.assertTrue(entered.wait(2))
+            self.assertLess(took, 0.05)                # back at once while the pad is still busy
+            self.assertTrue(worker.is_alive())
+            self.assertNotEqual(worker, __import__("threading").current_thread())
+            self.assertTrue(worker.daemon)
+            release.set()
+            worker.join(2)
+        self.assertEqual(written, [25])
+
+    def test_requests_while_busy_fold_into_the_newest(self):
+        slow, release, entered, written = self.slow_pad()
+        with mock.patch.object(rumble, "set_pad_gain", side_effect=slow):
+            first = rumble.apply(self.device, "low", conf=False)
+            self.assertTrue(entered.wait(2))
+            again = rumble.apply(self.device, "off", conf=False)
+            last = rumble.apply(self.device, "high", conf=False)
+            self.assertIs(first, again)
+            self.assertIs(first, last)                  # one thread at a time
+            release.set()
+            first.join(2)
+        self.assertEqual(written, [25, 100])            # Off never written: High came before the pad was free
+        with mock.patch.object(rumble, "set_pad_gain", return_value=1) as pad:
+            rumble.apply(self.device, "medium", conf=False).join(2)    # a new thread once the last one ended
+        pad.assert_called_once_with(50)
+
+    def test_the_game_gets_the_gain_on_the_real_node(self):
+        fake = FakeInput(Path(self.tmp.name), {"event1": RG_SP_FF})
+        with mock.patch.object(rumble, "SYS_INPUT", fake.sys), mock.patch.object(rumble, "DEV_INPUT", fake.dev), \
+                mock.patch.object(rumble, "set_pad_gain",
+                                  side_effect=lambda pct, real=rumble.set_pad_gain: real(pct, fake.sys, fake.dev)):
+            rumble.apply(self.device, "low", conf=False).join(2)
+        self.assertEqual(struct.unpack("@llHHi", fake.written("event1"))[2:], (0x15, 0x60, 0x3FFF))
+
+    def test_retroarch_conf_is_written_before_apply_returns(self):
+        slow, release, entered, _written = self.slow_pad()
+        with mock.patch.object(rumble, "set_pad_gain", side_effect=slow):
+            worker = rumble.apply(self.device, "low")
+            self.assertEqual(self.device.conf.get("global.rumble_gain"), "25")     # RetroArch reads it at game start
+            release.set()
+            worker.join(2)
+
+    def test_the_sample_waits_for_the_new_gain(self):
+        slow, release, entered, written = self.slow_pad()
+        order = []
+        with mock.patch.object(rumble, "set_pad_gain", side_effect=lambda pct: (slow(pct), order.append("gain"))[0]), \
+                mock.patch("os.open", side_effect=lambda *a: order.append("sample") or (_ for _ in ()).throw(OSError("x"))):
+            rumble.apply(self.device, "high", conf=False)
+            self.assertTrue(entered.wait(2))
+            player = __import__("threading").Thread(target=rumble._play, args=(Path("/dev/input/event1"), 200))
+            player.start()
+            player.join(0.2)
+            self.assertEqual(order, [])                 # still waiting for the gain
+            release.set()
+            player.join(2)
+        self.assertEqual(order, ["gain", "sample"])
 
 
 class MenuTests(unittest.TestCase):

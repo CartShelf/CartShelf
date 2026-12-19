@@ -2092,7 +2092,7 @@ class App:
         part("")
         cmd = launcher.plan(self.cfg, game, launcher.pad_info(self.input.joysticks))
         part("plan")
-        if self.device.live and self.build == "lite":   # a pad that was reset is back at full rumble: set it again (rumble.py)
+        if self.device.live and self.build == "lite":   # a pad that was reset is back at full rumble: set it again, on the gain thread (rumble.py; SP 4 12-19: 1.2 s frame here)
             from . import rumble
             rumble.apply(self.device, self.cfg.vibration, conf=False)
         if self.build == "pc" and getattr(cmd, "found", None) is not None:      # found by itself only now: nothing unasked is started
