@@ -27,6 +27,14 @@
     },
     {
       "icon": "",
+      "head": "Idle on any page",
+      "line": "Left alone on any menu, a spotlight closes round your choice and the screen light dims; one press brings it back as it was.",
+      "where": "Automatic",
+      "rank": 1,
+      "importance": 45
+    },
+    {
+      "icon": "",
       "head": "Screen after a crash",
       "line": "CartShelf no longer starts on a black screen after a game crashes.",
       "where": "Automatic",
