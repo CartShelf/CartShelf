@@ -557,6 +557,7 @@ def set_cart_dirs(dirs) -> None:
     _standins.clear()
     _listed.clear()
     _stats.clear()
+    _spec_files.clear()
 
 
 def _in_folder(folder: Path, name: str) -> Path | None:
@@ -712,14 +713,42 @@ def standin(media: str, short: str, height: int | None = None, cache_dir: Path |
 BUILT_IN_CARTS = PROJECT_ROOT / "assets" / "carts"
 
 
+_spec_files: dict = {}   # folder -> its carts.json, read once (until set_cart_dirs, like _listed / _stats)
+
+
 def _specs(folder: Path) -> dict:
-    """A folder's carts.json ({shape: {"label": [...], "mode": ...}}), or {} when it is missing or unreadable."""
+    """A folder's carts.json ({shape: {"label": [...], "mode": ...}}), or {} when it is missing or unreadable. Read once:
+    SP 4 2026-12-19, every cart_spec read the file again, a 156 ms still frame (_prefetch_build) at start-up."""
+    key = str(folder)
+    got = _spec_files.get(key)
+    if got is None:
+        got = _spec_files[key] = _read_specs(folder)
+    return got
+
+
+def _read_specs(folder: Path) -> dict:
     import json
     try:
-        specs = json.loads((folder / "carts.json").read_text(encoding="utf-8-sig"))
+        specs = json.loads((Path(folder) / "carts.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {}
     return specs if isinstance(specs, dict) else {}
+
+
+def warm_specs() -> threading.Thread:
+    """Every cart folder's carts.json read on a thread (start-up), so the first carts drawn don't read it."""
+    dirs = _cart_dirs
+    folders = list(dirs) + [BUILT_IN_CARTS]
+
+    def run():
+        for folder in folders:
+            if str(folder) not in _spec_files:
+                got = _read_specs(folder)
+                if _cart_dirs is dirs:         # (other folders since: set_cart_dirs cleared the cache, leave it)
+                    _spec_files.setdefault(str(folder), got)
+    t = threading.Thread(target=run, name="cart-specs", daemon=True)
+    t.start()
+    return t
 
 
 def cart_spec(folder: Path, media: str):

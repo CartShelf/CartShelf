@@ -8,6 +8,7 @@ from __future__ import annotations
 import glob
 import logging
 import math
+import threading
 import time
 from functools import cached_property
 
@@ -354,14 +355,30 @@ class Renderer:
         return self._plank
 
     def battery(self):
+        """The battery's level, read every 30 s. The first read is made at once (the warm-up makes it, behind the start-up
+        screen); later ones on a thread, the last level shown meanwhile (SP 4 2026-12-19: the /sys glob in the first frames)."""
         now = time.monotonic()
         if now - self._battery[0] > 30:
-            if getattr(self.cfg, "profile", "") == "android":    # apps can't read /sys there; asked every 30 s too
-                from .android import battery
-                self._battery = (now, battery.read())
+            if self._battery[0] == 0.0:
+                self._battery = (now, self._read_battery())
             else:
-                self._battery = (now, _battery())
+                self._battery = (now, self._battery[1])            # (no second thread while this one reads)
+                threading.Thread(target=self._battery_later, args=(now,), name="battery", daemon=True).start()
         return self._battery[1][0]
+
+    def _read_battery(self) -> tuple:
+        if getattr(self.cfg, "profile", "") == "android":    # apps can't read /sys there; asked every 30 s too
+            from .android import battery
+            return battery.read()
+        return _battery()
+
+    def _battery_later(self, asked: float) -> None:
+        try:
+            got = self._read_battery()
+        except Exception:  # noqa: BLE001 - the last level stays
+            return
+        if self._battery[0] == asked:
+            self._battery = (asked, got)
 
     def charging(self) -> bool:
         self.battery()
@@ -530,6 +547,8 @@ class Renderer:
             self.background(None)
         self.plank()
         self.warm_board(app.shelf if shelf_mode else None)
+        if later is not None:                  # a start with a screen (headless: tests, previews, nothing is shown)
+            self.warm_first_frame(app, shelf_mode)
 
         # console photos: read once for their shapes (the Systems page sizes every console by them). Every shelf, also those
         # without a system (Favorites, Recently Played, New Games, All Games, folders): their drawings were made in the first
@@ -560,6 +579,31 @@ class Renderer:
                 job()
         else:
             later[:] = jobs
+
+    def warm_first_frame(self, app, shelf_mode: bool) -> None:
+        """What the first frame drew itself on SP 4 (2026-12-19, failfix5 + start-up frames): the fonts of the title, hints,
+        clock and battery; the bottom line's edges (its imports and texts); the battery's first read (a /sys glob); the
+        cart folders' carts.json (on a thread); on a shelf, the stand-in carts of the shapes in view (300-550 ms each when
+        made in a shelf's first frame). The same pictures: each only fills its cache sooner."""
+        from . import art as art_module
+        art_module.warm_specs()
+        for size in self.FIRST_SIZES:
+            font(P(size))
+        for size in (30, 34):                    # the title's own size (Text size above 100 %: it grows upwards)
+            font(P(size), printed=True)
+        self.battery()
+        try:
+            self._status_edges()
+        except Exception:  # noqa: BLE001 - a head start only
+            log.exception("bottom line edges not warmed")
+        if shelf_mode and app.shelf is not None and app.shelf.games:
+            games, i = app.shelf.games, max(0, min(len(app.shelf.games) - 1, app.index))
+            for g in games[max(0, i - 8):i + 9]:
+                if g.system is not None:
+                    self.art.placeholder_base(g.system.media, g.system.short)
+
+    # text sizes on the shelf and Systems page (title 34 / 30, line under it, hints 11 / 12 / 15, clock 22, battery 18...)
+    FIRST_SIZES = (11, 12, 14, 15, 16, 17, 18, 20, 21, 22, 24, 26, 28, 30, 32, 34)
 
     def warm_board(self, shelf) -> None:
         """The house wall's / desk's real shelf, made before the first frame (the first frame shows it, so also after a game):

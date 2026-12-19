@@ -1256,7 +1256,8 @@ class App:
         new, changed = quiet["result"], quiet["changed"]
         if new is None or quiet["base"] is not self.library or not changed:
             return   # failed, the library was replaced meanwhile, or nothing changed
-        log.info("background rescan: %d games changed", len(changed))
+        log.info("background rescan: %d games changed (%s%s)", len(changed), ", ".join(sorted(changed)[:5]),
+                 ", ..." if len(changed) > 5 else "")
         for key in changed:
             self.renderer.art.forget(key)
         self.library = self._quiet_lib = new

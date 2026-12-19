@@ -248,3 +248,88 @@ class AppPieces(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Round2(unittest.TestCase):
+    """SP 4 round 2 (2026-12-19): a quiet rescan that finds nothing, carts.json read once, the battery read off the frame,
+    the first frame's fonts / bottom line / stand-ins made in the warm-up."""
+
+    def test_a_game_in_a_picked_shape_is_not_a_change(self):
+        from cartshelf import library_cache
+        from cartshelf.library import Game
+        from cartshelf.systems import BY_ID
+        own = (("box", Path("/l/box.png")), ("label", Path("/l/label.png")))
+
+        def game():
+            return Game(BY_ID["ports"], Path("/r/x.sh"), "X", Path("/l/box.png"), "ports:x.sh", "box", own)
+        shown, fresh = game(), game()
+        d = shown.__dict__                       # what shapes._pictures_for leaves on a shaped game
+        d["_choices0"], d["_label0"] = tuple(shown.choices), (shown.label_kind, shown.label)
+        shown.choices = (own[1], own[0])
+        shown.label_kind, shown.label = own[1]
+        shown.__dict__["_title0"], shown.title = "X", "My X"      # and a name of the user's
+        self.assertEqual(library_cache.signature({"ports": [shown]}), library_cache.signature({"ports": [fresh]}))
+        fresh.year = 1999                                          # a real change still is one
+        self.assertNotEqual(library_cache.signature({"ports": [shown]}), library_cache.signature({"ports": [fresh]}))
+
+    def test_carts_json_is_read_once_until_the_folders_change(self):
+        from cartshelf import art
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "carts.json").write_text('{"gb": {"label": [1, 2, 3, 4]}}', encoding="utf-8")
+            was = list(art._cart_dirs)
+            self.addCleanup(art.set_cart_dirs, was)
+            art.set_cart_dirs([folder])
+            real, reads = Path.read_text, []
+
+            def counted(self, *a, **k):
+                reads.append(self)
+                return real(self, *a, **k)
+            with mock.patch.object(Path, "read_text", counted):
+                for _ in range(3):
+                    self.assertEqual(art.cart_spec(folder, "gb")["label"], [1, 2, 3, 4])
+            self.assertEqual(len(reads), 1)
+            (folder / "carts.json").write_text('{"gb": {"label": [5, 6, 7, 8]}}', encoding="utf-8")
+            art.set_cart_dirs([folder])                              # new folders: read again
+            art.warm_specs().join(5)
+            with mock.patch.object(Path, "read_text", side_effect=AssertionError("read on the main thread")):
+                self.assertEqual(art.cart_spec(folder, "gb")["label"], [5, 6, 7, 8])
+
+    def test_the_battery_after_the_first_read_is_read_on_a_thread(self):
+        from cartshelf import ui
+        r = ui.Renderer.__new__(ui.Renderer)
+        r.cfg, r._battery = SimpleNamespace(profile="rg34xx-sp"), (0.0, (None, False))
+        with mock.patch.object(ui, "_battery", return_value=(80, False)):
+            self.assertEqual(r.battery(), 80)                        # the first: at once (the warm-up's)
+        gate, read = threading.Event(), threading.Event()
+
+        def slow():
+            read.set()
+            gate.wait(5)
+            return (60, True)
+        r._battery = (time.monotonic() - 31, r._battery[1])
+        with mock.patch.object(ui, "_battery", side_effect=slow):
+            self.assertEqual(r.battery(), 80)                        # the last level while it reads
+            self.assertTrue(read.wait(5))
+            self.assertEqual(r.battery(), 80)                        # (no second read meanwhile)
+            gate.set()
+            end = time.monotonic() + 5
+            while r.battery() != 60 and time.monotonic() < end:
+                time.sleep(0.01)
+        self.assertEqual(r.battery(), 60)
+        self.assertTrue(r.charging())
+
+
+class FirstFrame(AppPieces):
+    def test_the_warm_up_makes_the_first_frames_fonts_and_stand_ins(self):
+        from cartshelf import art
+        from cartshelf.scale import px as P
+        app = self.app(quick=False)
+        app.enter_shelf([s.id for s in app.shelves].index("gb"))
+        art._fonts.clear()
+        app.renderer.art.placeholders.clear()
+        app.renderer.warm_up(app, later=[])
+        for size in app.renderer.FIRST_SIZES:
+            self.assertIn(max(6, int(round(P(size) * art.TEXT_SCALE[0]))), art._fonts)
+        self.assertIn("gb", app.renderer.art.placeholders)          # this shelf's stand-in cart
+        self.assertNotIn("nes", app.renderer.art.placeholders)      # (another shelf's: later, as before)

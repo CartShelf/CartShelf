@@ -103,8 +103,13 @@ def _video(v):
 
 
 def signature(library: dict) -> dict:
-    """What a quiet rescan compares: per game key, everything that shows on screen."""
-    return {g.key: (str(g.path), g.__dict__.get("_title0", g.title), str(g.label), g.label_kind,
-                    tuple((k, str(p)) for k, p in g.choices), g.year, str(g.video), getattr(g, "sort_name", ""))
-            + ((g.uri,) if isinstance(g, LinkGame) else ())
-            for games in library.values() for g in games}
+    """What a quiet rescan compares: per game key, everything that shows on screen. A game's OWN title, label and
+    choices, as _game_dict saves them: a game drawn in a picked cart shape (shapes.apply: _label0 / _choices0) or with
+    a name of the user's (game_names: _title0) has other ones on screen, which a fresh scan never has (SP 4 2026-12-19:
+    "background rescan: 7 games changed" at every start with nothing changed, and the whole swap each time)."""
+    def own(g):
+        kind, label = g.__dict__.get("_label0", (g.label_kind, g.label))
+        return (str(g.path), g.__dict__.get("_title0", g.title), str(label), kind,
+                tuple((k, str(p)) for k, p in g.__dict__.get("_choices0", g.choices)), g.year, str(g.video),
+                getattr(g, "sort_name", "")) + ((g.uri,) if isinstance(g, LinkGame) else ())
+    return {g.key: own(g) for games in library.values() for g in games}
