@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import colorsys
 import hashlib
+import io
 import logging
 import math
 import os
@@ -204,9 +205,25 @@ def font(size: int, printed: bool = False) -> pygame.font.Font:
     if not printed and TEXT_SCALE[0] != 1.0:
         size = round(size * TEXT_SCALE[0])
     size = max(6, int(size))
-    if size not in _fonts:
-        _fonts[size] = pygame.font.Font(str(_FONT_FILE), size) if _FONT_FILE.is_file() else default_font(size)
-    return _fonts[size]
+    f = _fonts.get(size)
+    if f is None:
+        own = _font_data(_FONT_FILE)
+        f = _fonts[size] = pygame.font.Font(io.BytesIO(own), size) if own is not None else default_font(size)
+    return f
+
+
+_FONT_DATA: dict = {}   # path -> the font file's bytes, or None (no such file): read once (SP 4 2026-12-19: fit_text tries many
+                        # sizes for the first label, and each new size opened the file again and checked is_file(): 200-320 ms)
+
+
+def _font_data(path):
+    key = str(path)
+    if key not in _FONT_DATA:
+        try:
+            _FONT_DATA[key] = Path(path).read_bytes()
+        except OSError:
+            _FONT_DATA[key] = None
+    return _FONT_DATA[key]
 
 
 _DEFAULT_FONT: list = []   # [path or None]: pygame's own font file, looked up once
@@ -222,10 +239,10 @@ def default_font(size: int) -> pygame.font.Font:
             _DEFAULT_FONT.append(p if os.path.isfile(p) else None)
         except Exception:  # noqa: BLE001 - the plain way below still works
             _DEFAULT_FONT.append(None)
-    path = _DEFAULT_FONT[0]
-    if path is None:
+    data = _font_data(_DEFAULT_FONT[0]) if _DEFAULT_FONT[0] is not None else None
+    if data is None:
         return pygame.font.Font(None, size)
-    return pygame.font.Font(path, max(1, int(size * 0.6875)))
+    return pygame.font.Font(io.BytesIO(data), max(1, int(size * 0.6875)))   # (its own BytesIO: a font reads it as it draws)
 
 
 def mix(a, b, t):

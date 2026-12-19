@@ -235,7 +235,7 @@ def _write(path: Path, data: bytes) -> bool:
 # page after an install. main.py's time used to be here, and tools/install_to_sp.py re-dates main.py at every install, so every
 # install drew, read back, hashed and wrote all four 2.7 MB screens on the main thread). A new version is in the stamp anyway
 # (__version__). Tests change it.
-SOURCES = (Path(__file__), Path(__file__).resolve().parent / "logo.py")
+SOURCES = (Path(__file__), Path(__file__).parent / "logo.py")   # (no resolve() at import: it was in a start-up frame, SP 4 12-19)
 STAMP = "fail-screens.stamp"
 
 

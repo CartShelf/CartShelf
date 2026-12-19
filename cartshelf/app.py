@@ -3693,10 +3693,16 @@ class App:
     def _render_live(self):
         if self._renders == wall_scene.START_FRAMES:   # the start-up wall is drawn: its blurs are kept, no more disk for them
             wall_scene.start_done()
-            from . import self_update
-            self_update.after_start(self)          # this version starts here: the update's ok mark, the fail screens (handheld)
-            from . import port_store_ui
-            port_store_ui.after_start(self)        # the private port store's quiet look for the UPDATE badge (key saved, 6 h)
+            from . import self_update, port_store_ui
+            self._start_chores = self_update.chores(self) + [lambda: port_store_ui.after_start(self)]
+            # (one a frame, below; SP 4 2026-12-19: all in one frame was 200-230 ms) this version starts here: the update's ok
+            # mark, the fail screens (handheld); the private port store's quiet look for the UPDATE badge (key saved, 6 h)
+        chores = getattr(self, "_start_chores", None)
+        if chores:
+            try:
+                chores.pop(0)()
+            except Exception as exc:  # noqa: BLE001 - never in the way of the app
+                log.warning("start-up chore failed: %s", exc)
         job = getattr(self, "_fail_job", None)
         if job is not None and job.step():         # the fail screens, when an install changed them: one drawn a frame, then a thread
             self._fail_job = None
