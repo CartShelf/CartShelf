@@ -444,11 +444,11 @@ def after_start(app) -> None:
     """The start-up screen is drawn (App, wall_scene.START_FRAMES), on the handheld itself: this version starts here (mark_ok), the
     one-time note after a fall-back, and the fail screens + README for a start that may not get this far (fail_screen).
     All at once (tests, tools); the App runs chores(app) one a frame instead."""
-    for chore in chores(app):
+    for chore in chores(app, threaded=False):
         chore()
 
 
-def chores(app) -> list:
+def chores(app, threaded: bool = True) -> list:
     """after_start's work as small steps, in order; the App runs one a frame (SP 4 2026-12-19: all of it in one frame was
     200-230 ms of imports and small file reads). Each one keeps its own guard: never in the way of the start itself."""
     from .config import on_device
@@ -458,13 +458,37 @@ def chores(app) -> list:
     data = app.cfg.data_dir
     after_game = bool(getattr(app, "_after", None))   # back after a handed-over game: the start before the game did the rest (2026-12-03)
 
+    marks = {}
+
+    def files():
+        """The update folder's small files: what's new (before mark_ok: the trial note / ok marks say which version ran
+        before), then this version's ok mark and a fall-back's note. On the "start-marks" thread (SP 4 2026-12-19, round 3:
+        whats_new's reads were a 148 ms frame); the card itself appears when it's ready (app.whats_new, one assignment)."""
+        try:
+            from . import whats_new
+            whats_new.start(app, data)
+            mark_ok(data)
+            marks["note"] = notes(data)    # before anything slower: the note and its log line come first
+        except Exception as exc:  # noqa: BLE001 - never in the way of the start itself
+            log.warning("update marks not written: %s", exc)
+            marks["note"] = None
+
     def news():
-        from . import whats_new
-        whats_new.start(app, data)         # before mark_ok: the trial note / ok marks say which version ran before
+        if not threaded:
+            files()
+            return
+        marks["thread"] = threading.Thread(target=files, name="start-marks", daemon=True)
+        marks["thread"].start()
 
     def ok():
-        mark_ok(data)
-        note = notes(data)                 # before anything slower: the note and its log line come first
+        if "note" not in marks:            # the thread hasn't finished: look again on a later frame, after the other chores
+            queue = getattr(app, "_start_chores", None)
+            if queue is not None and marks.get("thread") is not None and marks["thread"].is_alive():
+                queue.append(ok)
+                return
+            if marks.get("thread") is not None:
+                marks["thread"].join(5)
+        note = marks.get("note")
         if note:
             app.notify(note, 10)
         log.info("update: CartShelf %s started fine%s", __version__, " after a fall-back (note shown)" if note else "")
@@ -492,5 +516,11 @@ def chores(app) -> list:
             log.warning("fail screens not made: %s", exc)
 
     if after_game:
-        return [ok]
+        def ok_only():
+            mark_ok(data)
+            note = notes(data)
+            if note:
+                app.notify(note, 10)
+            log.info("update: CartShelf %s started fine%s", __version__, " after a fall-back (note shown)" if note else "")
+        return [ok_only]
     return [news, ok, check, scripts, screens]

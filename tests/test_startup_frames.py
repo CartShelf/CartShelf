@@ -333,3 +333,62 @@ class FirstFrame(AppPieces):
             self.assertIn(max(6, int(round(P(size) * art.TEXT_SCALE[0]))), art._fonts)
         self.assertIn("gb", app.renderer.art.placeholders)          # this shelf's stand-in cart
         self.assertNotIn("nes", app.renderer.art.placeholders)      # (another shelf's: later, as before)
+
+
+class Round3(AppPieces):
+    """SP 4 round 3 (2026-12-19): the start's quiet rescan waits for the first frame + QUIET_AFTER_S; the start-up imports wait
+    START_IMPORTS_AFTER_S; (self_update's what's new / ok marks on a thread: test_self_update)."""
+
+    def screen_app(self):
+        from cartshelf import app as app_mod
+        from cartshelf.config import load_config
+        cfg = load_config(str(self.roms), str(self.data), dry_run=True, windowed=True)
+        cfg.quick_start = True
+        with mock.patch.object(app_mod, "on_device", return_value=False):
+            a = app_mod.App(cfg, headless=False)
+        self.addCleanup(lambda: a.renderer.art.stop(10.0))
+        return a
+
+    def test_the_quiet_rescan_waits_for_the_first_frame(self):
+        from cartshelf import app as app_mod
+        self.app()                                    # the saved library
+        pygame.quit()
+        began = []
+        real = app_mod.scan
+
+        def scan(*a, **k):
+            began.append(time.monotonic())
+            return real(*a, **k)
+        with mock.patch.object(app_mod, "scan", scan), mock.patch.object(app_mod.App, "QUIET_AFTER_S", 0.2):
+            app = self.screen_app()
+            self.assertIsNotNone(app._quiet)
+            time.sleep(0.4)
+            self.assertEqual(began, [])               # no frame yet: no rescan
+            app.opening = None
+            shown = time.monotonic()
+            app.render()
+            end = time.monotonic() + 5
+            while not app._quiet["done"] and time.monotonic() < end:
+                time.sleep(0.01)
+        self.assertEqual(len(began), 1)
+        self.assertGreaterEqual(began[0] - shown, 0.19)   # QUIET_AFTER_S after the first frame
+
+    def test_a_headless_start_rescans_at_once(self):
+        self.app()
+        pygame.quit()
+        from cartshelf.app import App
+        with mock.patch.object(App, "QUIET_AFTER_S", 60.0):      # (it would never finish in time if it waited)
+            app = self.app()
+            self.done(app)
+        self.assertTrue(app._quiet["done"])
+
+    def test_the_start_imports_wait_first(self):
+        from cartshelf import app as app_mod
+        order = []
+        with mock.patch.object(app_mod.time, "sleep", side_effect=lambda s: order.append(("sleep", s))), \
+                mock.patch("importlib.import_module", side_effect=lambda n: order.append(("import", n))), \
+                mock.patch.object(app_mod.threading, "Thread") as thread:
+            app_mod._start_imports()
+            thread.call_args.kwargs["target"]()
+        self.assertEqual(order[0], ("sleep", app_mod.START_IMPORTS_AFTER_S))
+        self.assertEqual([n for k, n in order[1:]], [f"cartshelf.{m}" for m in app_mod.START_IMPORTS])

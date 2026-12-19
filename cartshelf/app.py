@@ -190,21 +190,28 @@ def _night_light_free(app) -> bool:
 START_IMPORTS = ("self_update", "whats_new", "update_check", "port_store_ui", "port_store", "fail_screen")
 
 
-def _start_imports() -> None:
+START_IMPORTS_AFTER_S = 0.4   # the first frames first: the imports wait this long (SP 4 2026-12-19, round 3: they took CPU from the first frames)
+
+
+def _start_imports():
     """The modules the start-up chores use (self_update.chores, from START_FRAMES on), imported on a thread after the first frame
     (SP 4 2026-12-19: importing them, whats_new's notes file included, was most of a 240-340 ms frame). An import the main thread
     asks for while this one runs just waits for it (Python's import lock); a failure here only means the chore imports it later."""
     def run():
         import importlib
+        time.sleep(START_IMPORTS_AFTER_S)
         for name in START_IMPORTS:
             try:
                 importlib.import_module(f"{__package__}.{name}")
             except Exception as exc:  # noqa: BLE001 - the chore imports it again and logs there
                 log.info("start imports: %s not loaded ahead: %s", name, exc)
     try:
-        threading.Thread(target=run, name="start-imports", daemon=True).start()
+        t = threading.Thread(target=run, name="start-imports", daemon=True)
+        t.start()
+        return t
     except Exception as exc:  # noqa: BLE001 - never in the way of the start
         log.info("start imports: no thread: %s", exc)
+    return None
 
 
 class App:
@@ -307,6 +314,9 @@ class App:
         self.job = None                                              # Download art's job (scraper.ScrapeJob)
         self.scanning: ScanProgress | None = None   # START > Rescan games in progress
         self._quiet = None   # the background rescan after starting from the saved library
+        self._first_frame = threading.Event()   # set by the first render; headless (no frames): set now
+        if headless:
+            self._first_frame.set()
         self._quiet_steps, self._quiet_lib = [], None   # its result swapped in a piece per update (_finish_quiet_scan)
         self.video = None          # the video snap playing (video.Player), see _update_video
         self._clip_done = None     # the game whose preview had its minute (CLIP_MAX_S): label art until another is picked
@@ -1081,7 +1091,7 @@ class App:
                 self.library = cached
                 self._library_changed(initial)
                 if not getattr(self, "_after", None):   # after a game nothing new came in: no rescan on the way back (handoff.py)
-                    self._start_quiet_scan()
+                    self._start_quiet_scan(after_first_frame=True)
                 return
         began = time.monotonic()
         self.library = scan(roms, labels, sources=self.sources, systems=self.scan_systems)
@@ -1201,8 +1211,13 @@ class App:
                     report_zip.write(data)                       # CartShelf-report.zip with this report in it (not during a game)
             report_zip.start(both, "scan-report")           # (counted: the end of run() waits for it)
 
-    def _start_quiet_scan(self):
-        """Scan again on a thread; _finish_quiet_scan swaps the result in when it differs."""
+    IMPORTS_WAIT_FRAMES = 120    # the start chores wait for the start-imports thread, at most until this frame
+    QUIET_AFTER_S = 1.0          # the start's quiet rescan begins this long after the first frame (its folder listings took CPU and
+    QUIET_WAIT_MAX_S = 10.0      # the card from the first frames: SP 4 2026-12-19, round 3); never later than this for the first frame
+
+    def _start_quiet_scan(self, after_first_frame: bool = False):
+        """Scan again on a thread; _finish_quiet_scan swaps the result in when it differs. `after_first_frame` (the start's own):
+        the thread first waits for the first frame (App.render sets _first_frame) and QUIET_AFTER_S more."""
         # the comparison and the save run on the thread too: on the main thread they were the
         # slowest frame of a start-up (signature over ~2,600 paths + JSON + write; profiling session)
         quiet = self._quiet = {"result": None, "done": False, "base": self.library, "changed": None}
@@ -1210,8 +1225,12 @@ class App:
         cache = library_cache.path_for(self.cfg.data_dir)
         sources, systems = self.sources, self.scan_systems
 
+        first = self._first_frame if after_first_frame and not self._first_frame.is_set() else None   # (headless: at once)
+
         def work():
             try:
+                if first is not None and first.wait(self.QUIET_WAIT_MAX_S):
+                    time.sleep(self.QUIET_AFTER_S)
                 began = time.monotonic()
                 new = scan(roms, labels, sources=sources, systems=systems)
                 library_cache.save(cache, new, roms, labels)
@@ -3720,8 +3739,9 @@ class App:
         self._renders += 1
         if self._renders == 1:
             from . import handoff
+            self._first_frame.set()                 # the start's quiet rescan may begin (QUIET_AFTER_S later)
             self._tell_loop()                       # the start loop stops waiting (cartshelf-loop.sh FIRST_FRAME_S)
-            _start_imports()                        # what START_FRAMES' chores need, loaded on a thread meanwhile
+            self._imports = _start_imports()        # what START_FRAMES' chores need, loaded on a thread meanwhile
             if self._after:
                 handoff.first_frame(self, self._after)
             steps = getattr(self, "_steps", None)
@@ -3754,6 +3774,9 @@ class App:
             # (one a frame, below; SP 4 2026-12-19: all in one frame was 200-230 ms) this version starts here: the update's ok
             # mark, the fail screens (handheld); the private port store's quiet look for the UPDATE badge (key saved, 6 h)
         chores = getattr(self, "_start_chores", None)
+        imports = getattr(self, "_imports", None)
+        if chores and imports is not None and imports.is_alive() and self._renders < self.IMPORTS_WAIT_FRAMES:
+            chores = None                           # their modules are still loading on the thread: not on this frame (round 3)
         if chores:
             try:
                 chores.pop(0)()

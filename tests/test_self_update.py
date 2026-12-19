@@ -604,22 +604,26 @@ class FailScreens(Tmp):
         # SP 4 2026-12-19: after_start's imports and file reads in one frame were 200-230 ms; the App runs one chore a frame
         app = SimpleNamespace(cfg=SimpleNamespace(data_dir=self.data, roms_dir=self.data / "roms", dry_run=False, profile="rg34xx-sp"),
                               notify=mock.Mock(), _after=None, whats_new=None)
-        done = []
+        done, where = [], []
         with mock.patch("cartshelf.config.on_device", return_value=True), \
                 mock.patch("cartshelf.menus.knulli_build", return_value=True), \
-                mock.patch("cartshelf.whats_new.start", side_effect=lambda *a: done.append("news")), \
+                mock.patch("cartshelf.whats_new.start", side_effect=lambda *a: done.append("news")
+                           or where.append(threading.current_thread().name)), \
                 mock.patch.object(self_update, "mark_ok", side_effect=lambda *a: done.append("ok")), \
                 mock.patch("cartshelf.update_check.after_start", side_effect=lambda *a: done.append("check")), \
                 mock.patch.object(self_update, "_refresh_quietly", side_effect=lambda: done.append("scripts")), \
                 mock.patch.object(fail_screen, "start", side_effect=lambda *a: done.append("screens")):
-            steps = self_update.chores(app)
+            steps = app._start_chores = self_update.chores(app)
             self.assertEqual(done, [])                                      # nothing yet
-            for i, chore in enumerate(steps):
-                chore()
-                if i == 0:
-                    self.assertEqual(done, ["news"])                        # one step: one thing
+            n = 0
+            while steps and n < 1000:                                       # as App._render_live: one a frame
+                steps.pop(0)()
+                n += 1
+                time.sleep(0.001)
             app._scripts_thread.join(10)
-            self.assertEqual(done, ["news", "ok", "check", "scripts", "screens"])   # what's new before the ok mark
+            self.assertEqual(sorted(done), sorted(["news", "ok", "check", "scripts", "screens"]))
+            self.assertLess(done.index("news"), done.index("ok"))          # what's new before the ok mark
+            self.assertEqual(where, ["start-marks"])                        # (its file reads off the frame: round 3)
             app._after = {"code": 0}
             self.assertEqual(len(self_update.chores(app)), 1)               # back after a game: only the ok mark
         with mock.patch("cartshelf.config.on_device", return_value=False):
