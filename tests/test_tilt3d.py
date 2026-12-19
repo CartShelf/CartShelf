@@ -29,7 +29,7 @@ class Tilt3D(unittest.TestCase):
         s.fill((60, 60, 60, 255))
         tilt3d.new_frame()
         tilt3d.turned(s, "a", "gba", 10.0, 0.0)
-        self.assertIs(tilt3d.turned(s, "b", "gba", 10.0, 0.0), s)    # over budget, nothing kept for b: flat
+        self.assertIsNone(tilt3d.turned(s, "b", "gba", 10.0, 0.0))  # over budget, nothing kept for b: drawn flat
         near = tilt3d.turned(s, "a", "gba", 20.0, 0.0)              # over budget: a's nearest kept angle
         self.assertIsNot(near, s)
         self.assertEqual(len(tilt3d._cache), 1)

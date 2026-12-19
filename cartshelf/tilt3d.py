@@ -91,11 +91,12 @@ def _outline(surf: pygame.Surface, key) -> list:
 
 def _edge_colour(surf: pygame.Surface) -> tuple:
     w, h = surf.get_size()
-    c = surf.get_at((max(0, int(w * 0.035)), int(h * 0.6)))
+    c = surf.get_at((max(0, int(w * 0.08)), int(h * 0.5)))     # the plastic beside the label (not the dark rim)
     return c[0], c[1], c[2]
 
 
-def turned(ref: pygame.Surface, key, media: str, yaw: float, pitch: float, width: float | None = None) -> pygame.Surface:
+def turned(ref: pygame.Surface, key, media: str, yaw: float, pitch: float, width: float | None = None,
+           dim: bool = False, still: bool = False) -> pygame.Surface:
     """`ref` (the cart picture at the picked cart's size, facing you) turned by yaw / pitch, cropped to what it
     covers (centred like `ref`), then scaled (nearest, cheap) by width / ref's width. Turns are made ONCE per game
     at that one size (SP 6 round 2: a turn per size bucket meant a new build on 1 frame in 5 while sliding) and
@@ -103,26 +104,33 @@ def turned(ref: pygame.Surface, key, media: str, yaw: float, pitch: float, width
     qy, qp = _q(yaw), _q(pitch)
     W = ref.get_width()
     if not qy and not qp:
+        if dim:
+            return None                                  # flat and dimmed: the caller's own picture
         out = ref
     else:
-        out = _get(ref, key, media, qy, qp)
+        out = _get(ref, key, media, qy, qp, dim=dim)
         if out is None:
-            out = ref
+            return None                                  # not made yet (frame budget): the caller draws it flat
     if width is None or abs(width - W) < 0.5:
         return out
     tw = int(round(width))
     last = _scaled.get(key)
-    if last is not None and last[0] is out and last[1] == tw:      # same picture, same size as last frame (at rest)
-        return last[2]
     k = tw / W
-    pic = pygame.transform.scale(out, (max(1, round(out.get_width() * k)), max(1, round(out.get_height() * k))))
-    _scaled[key] = (out, tw, pic)
+    size = (max(1, round(out.get_width() * k)), max(1, round(out.get_height() * k)))
+    if last is not None and last[0] is out and last[1] == tw and (last[3] or not still):   # same as last frame
+        return last[2]
+    if still:
+        pic = pygame.transform.smoothscale(out, size)              # standing still: smoothed once (clean edges)
+        _scaled[key] = (out, tw, pic, True)
+        return pic
+    pic = pygame.transform.scale(out, size)                        # moving: the plain, fast resize
+    _scaled[key] = (out, tw, pic, False)
     if len(_scaled) > 24:
         _scaled.pop(next(iter(_scaled)))
     return pic
 
 
-def _get(ref, key, media, qy, qp, build=True):
+def _get(ref, key, media, qy, qp, build=True, dim=False):
     W = ref.get_width()
     ck = (key, W, qy, qp)
     out = _cache.get(ck)
@@ -136,6 +144,8 @@ def _get(ref, key, media, qy, qp, build=True):
         return _cache.get(min(kept, key=lambda k: abs(k[2] - qy) + abs(k[3] - qp)))
     _budget[0] -= 1
     big = _turn(ref, key, media, qy, qp)
+    if dim:                                          # a neighbour: dimmed like art.ArtCache's (no dim picture needed)
+        big.fill((150, 150, 158), special_flags=pygame.BLEND_RGB_MULT)
     box = big.get_bounding_rect()
     cx, cy = big.get_width() / 2, big.get_height() / 2       # crop round the face's centre (keeps it centred)
     hw = max(cx - box.left, box.right - cx)
@@ -185,9 +195,9 @@ def prebake(gkey, d_rest: int, ref_h: float, media: str, picture) -> bool:
     for dim, yaw, pitch in move_angles(d_rest):
         if _budget[0] <= 0:
             return False
-        ref = picture(dim)
+        ref = picture()
         if (((gkey, dim), ref.get_width(), yaw, pitch)) not in _cache:
-            _get(ref, (gkey, dim), media, yaw, pitch)
+            _get(ref, (gkey, dim), media, yaw, pitch, dim=dim)
             if _budget[0] <= 0:
                 return False
     _baked[done] = True

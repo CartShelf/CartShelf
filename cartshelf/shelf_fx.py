@@ -379,6 +379,7 @@ def draw_media(r, c, app, shelf, off) -> dict:
             if kind == "cart" and ad < 1.6 and not (focus or ent) and tilt3d.wanted(g.system.media):   # the picked one + neighbours
                 st["yaw"], st["pitch"] = tilt3d.angles(d, sel - cam)    # 3D turn from the camera's own motion
                 st["ref_h"] = box_height(g.system.media, zoom, real)
+                st["still"] = abs(sel - cam) < 1e-3
             if ent:
                 p = clamp((t - ent.start - anim.ENTER_STAGGER * min(abs(i - ent.data.get("sel", sel)), 8))
                           / anim.ENTER)
@@ -423,7 +424,7 @@ def draw_media(r, c, app, shelf, off) -> dict:
                 g = games[i]
                 ref_h = box_height(g.system.media, zoom, real)
                 if not tilt3d.prebake(g.key, d_rest, ref_h, g.system.media,
-                                      lambda dim, g=g, ref_h=ref_h: r.art.get(g, ref_h, dim=dim, real=real)):
+                                      lambda g=g, ref_h=ref_h: r.art.get(g, ref_h, real=real)):
                     break                                               # one turn made this frame: the rest later
     shuffled = None
     if sort_shuffle.wanted(app) and not (focus or ent):
@@ -734,13 +735,16 @@ def _draw_item(r, c, g, kind, st, floor):
     if st["alpha"] <= 0.01:
         return
     h = st["h"] * st["zoom"]
+    surf = None
     if (st.get("yaw") or st.get("pitch")) and pointer.SQUEEZE[0] is None:
         # turns are kept at one size (the picked cart's) and scaled once: no flat picture made at this size too
-        ref = r.art.get(g, st["ref_h"], dim=st["dim"], real=st.get("real", False))
+        # (always the picked, undimmed picture: it is the one art keeps exact; a neighbour's turn is dimmed once when made)
+        ref = r.art.get(g, st["ref_h"], real=st.get("real", False))
         k = h / st["ref_h"]
         flat = (round(ref.get_width() * k), round(ref.get_height() * k))
-        surf = tilt3d.turned(ref, (g.key, st["dim"]), g.system.media, st.get("yaw", 0.0), st.get("pitch", 0.0), flat[0])
-    else:
+        surf = tilt3d.turned(ref, (g.key, st["dim"]), g.system.media, st.get("yaw", 0.0), st.get("pitch", 0.0), flat[0],
+                             dim=st["dim"], still=st.get("still", False))
+    if surf is None:
         surf = r.art.get(g, h, dim=st["dim"], real=st.get("real", False))
         if kind == "disc" and (abs(st["angle"]) > 0.5 or st["squash"] < 0.999):
             surf = spun(g, surf, st["angle"], st["squash"], st["smooth"])
