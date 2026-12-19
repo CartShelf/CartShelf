@@ -3427,8 +3427,8 @@ class App:
                     else f"Diagnostics could not run (see {_log_name()})", 5)
 
     def open_retroarch(self):
-        """START > System > RetroArch menu (retroarch_menu.py): RetroArch on its own menu, no game; CartShelf lets go of the screen
-        as for a game ("Stay open") and comes back when RetroArch quits, on the System page it was opened from (the row keeps the
+        """START > Game Settings > RetroArch menu (retroarch_menu.py): RetroArch on its own menu, no game; CartShelf lets go of the
+        screen as for a game ("Stay open") and comes back when RetroArch quits, on the page it was opened from (the row keeps the
         menu open: SP 4 2026-12-18 landed on the shelf)."""
         from . import retroarch_menu
         exe = retroarch_menu.program()

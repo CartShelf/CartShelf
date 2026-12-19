@@ -151,7 +151,7 @@
       "icon": "",
       "head": "RetroArch settings",
       "line": "RetroArch's own settings, with no game and no EmulationStation needed.",
-      "where": "START > System > RetroArch menu",
+      "where": "START > Game Settings > RetroArch menu",
       "rank": 3,
       "importance": 27
     }

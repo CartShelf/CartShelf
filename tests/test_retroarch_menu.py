@@ -1,4 +1,4 @@
-"""START > System > RetroArch menu (owner 2026-12-18, mock-up B): RetroArch's own settings, no game."""
+"""START > Game Settings > RetroArch menu (owner 2026-12-18; moved from System 2026-12-19): RetroArch's own settings, no game."""
 import os
 import sys
 import tempfile
@@ -87,17 +87,26 @@ class RowTests(unittest.TestCase):
                           windowed=True, profile=profile)
         return App(cfg, headless=True)
 
-    def test_last_row_of_the_handhelds_system_page(self):
+    def test_last_row_of_the_handhelds_game_settings(self):
         app = self.app("rg34xx-sp")
-        page = menus.system_menu(app)
-        self.assertEqual([i.label for i in page.items], ["Advanced", "Checks", "Backup & restore", retroarch_menu.LABEL])
+        page = menus.game_settings(app)
+        self.assertEqual(len(page.items), 9)
+        self.assertEqual([i.label for i in page.items][-2:], ["Per-system settings", retroarch_menu.LABEL])
         row = page.items[-1]
-        self.assertFalse(row.close)          # the menu stays: back on System after RetroArch (SP 4, 2026-12-18)
+        self.assertFalse(row.close)          # the menu stays: back on Game Settings after RetroArch (SP 4, 2026-12-18)
         self.assertIn("Quitting RetroArch saves", row.help)
+        self.assertNotIn("in Game Settings", row.help)
+
+    def test_gone_from_system(self):         # owner 2026-12-19: "I don't like that you opened RetroArch from system info"
+        app = self.app("rg34xx-sp")
+        self.assertEqual([i.label for i in menus.system_menu(app).items], ["Advanced", "Checks", "Backup & restore"])
 
     def test_not_on_the_pc(self):
-        app = self.app("pc")
-        self.assertNotIn(retroarch_menu.LABEL, [i.label for i in menus.system_menu(app).items])
+        for profile in ("pc",):            # (desktop-dev is the handheld preview: it shows the row, as it did on System)
+            app = self.app(profile)
+            self.assertNotIn(retroarch_menu.LABEL, [i.label for i in menus.system_menu(app).items])
+            self.assertNotIn(retroarch_menu.LABEL, [i.label for i in menus.game_settings(app).items])
+            pygame.quit()
 
     def test_dry_run_runs_nothing(self):
         app = self.app("rg34xx-sp")

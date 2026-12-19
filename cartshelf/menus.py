@@ -702,6 +702,7 @@ def game_settings(app) -> Menu:
         _cpu_speed(app),
         submenu("Per-system settings", lambda: pick_system(app),
                 "Override any of these, or pick the emulator, for one system."),
+        *([_retroarch_row(app)] if knulli_build(app) else []),     # 9th row, scrolls (owner 2026-12-19, mock-up A)
     ])
 
 
@@ -2082,15 +2083,17 @@ def system_menu(app) -> Menu:
     if knulli_build(app):
         page = _system_rows(app)
         advanced_row = next(i for i in page.items if i.label == "Advanced")
-        page.items = [advanced_row] + [i for i in page.items if i.label in ("Checks", "Backup & restore")] + [_retroarch_row(app)]
+        page.items = [advanced_row] + [i for i in page.items if i.label in ("Checks", "Backup & restore")]
         return page
     return _system_rows(app)
 
 
 def _retroarch_row(app) -> Item:
-    """System > RetroArch menu (owner 2026-12-18, mock-up B): RetroArch's own settings, no game (retroarch_menu.py)."""
+    """Game Settings > RetroArch menu: RetroArch's own settings, no game (retroarch_menu.py). On System 2026-12-18 (mock-up B);
+    moved here 2026-12-19 (owner: "I don't like that you opened RetroArch from system info"; card: Game Settings, beside the
+    other emulator settings, one scrolled row allowed). Handheld (Knulli) only."""
     from . import retroarch_menu
-    return Item(retroarch_menu.LABEL, action=app.open_retroarch, help=retroarch_menu.HELP)   # (menu kept: back on System after)
+    return Item(retroarch_menu.LABEL, action=app.open_retroarch, help=retroarch_menu.HELP)   # (menu kept: back on Game Settings after)
 
 
 def _system_rows(app) -> Menu:

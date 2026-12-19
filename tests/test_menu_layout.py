@@ -56,6 +56,7 @@ HANDHELD_ONLY = {
 
 EIGHT_ROW_PAGES = ("This game", "Advanced", "Game Settings", "Display & Sound",
                    "Game Boy", "Game Boy Color", "Game Boy Advance")
+NINE_ROW_PAGES = ("Game Settings",)   # the handheld's RetroArch menu row, 9th, scrolls (owner 2026-12-19)
 
 class LayoutTests(unittest.TestCase):
     def setUp(self):
@@ -109,7 +110,7 @@ class LayoutTests(unittest.TestCase):
             # only where the owner allowed it ("Allow 8 rows"): This game, System > Advanced, Game Settings (CPU speed,
             # 2026-12-16), Display & Sound (Closing the lid, 2026-12-16) and the Game Boy / Game Boy Color / Game Boy Advance
             # pages (colour rows, 2026-12-16). Every other page stays at 7.
-            limit = 12 if page.tiles else 8 if page.title in EIGHT_ROW_PAGES else 7     # (START: 12 tiles fill the 4 x 3 grid, 2026-12-18)
+            limit = 12 if page.tiles else 9 if page.title in NINE_ROW_PAGES else 8 if page.title in EIGHT_ROW_PAGES else 7     # (START: 12 tiles fill the 4 x 3 grid, 2026-12-18)
             if getattr(page, "panel", False):
                 # This game / a system's panel (game_panel.py, owner's picks 2026-12-18): every setting its emulator really reads,
                 # PS1 / N64 have 10 - 11; it scrolls like the in-game menu ("allow scrolling if we must", owner 2026-12-01)
@@ -152,7 +153,7 @@ class LayoutTests(unittest.TestCase):
                          ["This game", "Game Settings", "Display & Sound", "Controls",
                           "Look", "Games & Library", "Wi-Fi", "Storage",
                           "Accounts", "Updates", "Power", "System"])
-        self.assertEqual([i.label for i in menus.system_menu(app).items], ["Advanced", "Checks", "Backup & restore", "RetroArch menu"])   # (RetroArch menu: owner 2026-12-18, mock-up B)
+        self.assertEqual([i.label for i in menus.system_menu(app).items], ["Advanced", "Checks", "Backup & restore"])   # (RetroArch menu moved to Game Settings: owner 2026-12-19)
         with mock.patch("cartshelf.menus.on_device", return_value=True):
             self.assertEqual([i.label for i in menus.power_page(app).items],
                              ["Sleep", "Reboot", "Power off", "Exit to EmulationStation"])
