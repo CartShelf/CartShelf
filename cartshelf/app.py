@@ -11,7 +11,7 @@ from .record import field, record   # (not dataclasses: no exec() at import, 4b)
 
 import pygame
 
-from . import add_system, anim, art, rest, rest, awake, bin_drop, desk, empty_shelf, frame_times, jump_tab, lamp, launcher, library_cache, menus, motion, redraw, safe_fs, seal_stamp, sort_shuffle, sorting, star_sticker, studio_move, time_chip, video, wake, wall_scene
+from . import add_system, anim, art, rest, rest, awake, bin_drop, desk, empty_shelf, fb_layout, frame_times, jump_tab, lamp, launcher, library_cache, menus, motion, redraw, safe_fs, seal_stamp, sort_shuffle, sorting, star_sticker, studio_move, time_chip, video, wake, wall_scene
 from .anim import Effects
 from .config import ZOOMS, Config, on_device, save_setting
 from .device import Device
@@ -238,6 +238,8 @@ class App:
         if new:            # a new install starts with the built-in look (owner's theme, 2026-11-22); headless
             first_run.apply(cfg, new=True)   # runs (tests, previews, the self-test, diagnostics) keep the plain defaults
         self.state = State.load(cfg.data_dir / "state.json")
+        if not pygame.display.get_init():
+            fb_layout.before_display(on_device())   # (config.load_config has usually done it already)
         pygame.display.init()
         pygame.font.init()
         art.reset_fonts()  # fonts from an earlier pygame session are invalid
@@ -2206,6 +2208,7 @@ class App:
             self.sounds.resume()
             if self.levels:
                 self.levels.paused = False
+            fb_layout.before_display(on_device())   # a game killed mid-flip leaves fb0 panned / resized (SP 4, 2026-12-19)
             pygame.display.init()
             self._open_display()
             self.input.open_joysticks()
@@ -3399,6 +3402,7 @@ class App:
             self.sounds.resume()
             if self.levels:
                 self.levels.paused = False
+            fb_layout.before_display(on_device())   # a game killed mid-flip leaves fb0 panned / resized (SP 4, 2026-12-19)
             pygame.display.init()
             self._open_display()
             self.input.open_joysticks()
@@ -3443,6 +3447,7 @@ class App:
             self.sounds.resume()
             if self.levels:
                 self.levels.paused = False
+            fb_layout.before_display(on_device())   # a game killed mid-flip leaves fb0 panned / resized (SP 4, 2026-12-19)
             pygame.display.init()
             self._open_display()
             self.input.open_joysticks()

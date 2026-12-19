@@ -243,6 +243,8 @@ def load_config(roms: str | None = None, data: str | None = None,
     units = (prof.width, prof.height)
     profiles.NORMAL_LAYOUT[0] = prof.device   # a d-pad handheld: the normal shelf at any shape (compact_look.is_compact)
     if prof.device:   # a Knulli handheld: the canvas from its screen (owner 2026-12-15); the RG SP's 720x480 = as before
+        from . import fb_layout
+        fb_layout.before_display(on_device())   # a crashed game's framebuffer layout put back before SDL first looks (SP 4, 2026-12-19)
         screen = profiles.handheld_screen(sdl=on_device())   # (not screen_size: that one is Android's)
         if screen and tuple(screen) != profiles.HANDHELD_SCREEN:
             units, cfg.draw_scale = profiles.handheld_units(*screen)
