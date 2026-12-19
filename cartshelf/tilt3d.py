@@ -23,17 +23,19 @@ from collections import OrderedDict
 import pygame
 
 MEDIA = {"gba": 7.6 / 57.5}     # media -> thickness as a share of the cart's width (GBA: 7.6 mm / 57.5 mm)
-STEP = 2                        # degrees between kept angles
-STRIPS = 16                     # front-face column strips
-LIMIT = 48                      # turned pictures kept
+STEP = 3                        # degrees between kept angles
+STRIPS = 12                     # front-face column strips
+LIMIT = 160                     # turned pictures kept
 FOCAL = 3.2                     # camera distance in cart widths (bigger = flatter perspective)
 LEAN = 22.0                     # degrees of lean per shelf step still to travel (while sliding)
 SIDE = 9.0                      # neighbours turn this far towards the middle
 PICK = 26.0                     # the picked cart swings in from this angle as the camera arrives
 
 _cache: OrderedDict = OrderedDict()
+_scaled: dict = {}            # game -> (turned picture, width, that picture at that width): the last one drawn
+_angles: dict = {}            # (game, bucket) -> its kept cache keys (the nearest angle, without a scan)
 _outlines: OrderedDict = OrderedDict()
-BUCKET = 0.06                   # turned pictures are made at sizes 6 % apart, then scaled (nearest) to the exact size
+BUCKET = 0.04                   # turned pictures are made at sizes 4 % apart and drawn as they are (at most 2 % off)
 BUILDS_PER_FRAME = 1            # at most this many new turns a frame; others use the nearest kept angle, else stay flat
 _budget = [BUILDS_PER_FRAME]
 SP_NOTE = "SP 6 2026-12-19: per-frame builds at every size cost 80 ms draw; buckets + budget + screen-format pictures"
@@ -93,37 +95,105 @@ def _edge_colour(surf: pygame.Surface) -> tuple:
     return c[0], c[1], c[2]
 
 
-def turned(surf: pygame.Surface, key, media: str, yaw: float, pitch: float) -> pygame.Surface:
-    """`surf` (the cart picture, facing you) turned by yaw / pitch. Kept per (game, size bucket, angles)."""
+def turned(ref: pygame.Surface, key, media: str, yaw: float, pitch: float, width: float | None = None) -> pygame.Surface:
+    """`ref` (the cart picture at the picked cart's size, facing you) turned by yaw / pitch, cropped to what it
+    covers (centred like `ref`), then scaled (nearest, cheap) by width / ref's width. Turns are made ONCE per game
+    at that one size (SP 6 round 2: a turn per size bucket meant a new build on 1 frame in 5 while sliding) and
+    kept; prebake() makes the ones a one-step move needs while the shelf stands still."""
     qy, qp = _q(yaw), _q(pitch)
+    W = ref.get_width()
     if not qy and not qp:
-        return surf
-    W, H = surf.get_size()
-    bw = _bucket(W)
-    bh = max(1, round(H * bw / W))
-    ck = (key, bw, qy, qp)
-    out = _cache.get(ck)
-    if out is None:
-        if _budget[0] <= 0:                      # over budget: the nearest angle already made, else flat for now
-            near = [k for k in _cache if k[0] == key and k[1] == bw]
-            if not near:
-                return surf
-            ck = min(near, key=lambda k: abs(k[2] - qy) + abs(k[3] - qp))
-            out = _cache[ck]
-        else:
-            _budget[0] -= 1
-            src = surf if bw == W else pygame.transform.smoothscale(surf, (bw, bh))
-            out = _turn(src, key, media, qy, qp)
-            from .art import fast
-            out = fast(out)
-            _cache[ck] = out
-            while len(_cache) > LIMIT:
-                _cache.popitem(last=False)
-    _cache.move_to_end(ck)
-    if bw == W:
+        out = ref
+    else:
+        out = _get(ref, key, media, qy, qp)
+        if out is None:
+            out = ref
+    if width is None or abs(width - W) < 0.5:
         return out
-    k = W / bw
-    return pygame.transform.scale(out, (max(1, round(out.get_width() * k)), max(1, round(out.get_height() * k))))
+    tw = int(round(width))
+    last = _scaled.get(key)
+    if last is not None and last[0] is out and last[1] == tw:      # same picture, same size as last frame (at rest)
+        return last[2]
+    k = tw / W
+    pic = pygame.transform.scale(out, (max(1, round(out.get_width() * k)), max(1, round(out.get_height() * k))))
+    _scaled[key] = (out, tw, pic)
+    if len(_scaled) > 24:
+        _scaled.pop(next(iter(_scaled)))
+    return pic
+
+
+def _get(ref, key, media, qy, qp, build=True):
+    W = ref.get_width()
+    ck = (key, W, qy, qp)
+    out = _cache.get(ck)
+    if out is not None:
+        _cache.move_to_end(ck)
+        return out
+    if not build or _budget[0] <= 0:             # over budget: the nearest angle already made, else flat for now
+        kept = _angles.get((key, W))
+        if not kept or not build:
+            return None
+        return _cache.get(min(kept, key=lambda k: abs(k[2] - qy) + abs(k[3] - qp)))
+    _budget[0] -= 1
+    big = _turn(ref, key, media, qy, qp)
+    box = big.get_bounding_rect()
+    cx, cy = big.get_width() / 2, big.get_height() / 2       # crop round the face's centre (keeps it centred)
+    hw = max(cx - box.left, box.right - cx)
+    hh = max(cy - box.top, box.bottom - cy)
+    crop = pygame.Rect(int(cx - hw), int(cy - hh), int(2 * hw) + 1, int(2 * hh) + 1).clip(big.get_rect())
+    from .art import fast
+    out = fast(big.subsurface(crop).copy())
+    _cache[ck] = out
+    _angles.setdefault((key, W), []).append(ck)
+    while len(_cache) > LIMIT:
+        old, _ = _cache.popitem(last=False)
+        _baked.clear()                                   # something was dropped: check the games again
+        lst = _angles.get(old[:2])
+        if lst and old in lst:
+            lst.remove(old)
+            if not lst:
+                _angles.pop(old[:2], None)
+    return out
+
+
+def move_angles(d_rest: int) -> list:
+    """(dim, yaw, pitch) a cart `d_rest` steps from the picked one goes through in a one-step move either way."""
+    seen = []
+    for step in (1, -1):
+        for n in range(0, 21):
+            travel = step * n / 20                     # still to go after the press (1 -> 0)
+            d = d_rest - step + travel                 # its distance from the camera then
+            if abs(d) >= 1.6:
+                continue
+            yaw, pitch = angles(d, travel)
+            k = (abs(d) > 0.5, _q(yaw), _q(pitch))
+            if (k[1] or k[2]) and k not in seen:
+                seen.append(k)
+    return seen
+
+
+_baked: OrderedDict = OrderedDict()     # (game key, distance, size) whose one-step turns are all made
+
+
+def prebake(gkey, d_rest: int, ref_h: float, media: str, picture) -> bool:
+    """While the shelf stands still: make the next turn a one-step move will need for this game (`picture(dim)`
+    gives its picture at the picked size), at most the frame's budget. True = all of its turns are made (nothing
+    was built: go on to the next game); a game done once costs one set lookup a frame after that."""
+    done = (gkey, d_rest, round(ref_h))
+    if done in _baked:
+        return True
+    for dim, yaw, pitch in move_angles(d_rest):
+        if _budget[0] <= 0:
+            return False
+        ref = picture(dim)
+        if (((gkey, dim), ref.get_width(), yaw, pitch)) not in _cache:
+            _get(ref, (gkey, dim), media, yaw, pitch)
+            if _budget[0] <= 0:
+                return False
+    _baked[done] = True
+    while len(_baked) > 64:
+        _baked.popitem(last=False)
+    return True
 
 
 def _turn(surf, key, media, yaw, pitch):
@@ -176,4 +246,7 @@ def _turn(surf, key, media, yaw, pitch):
 
 def clear() -> None:
     _cache.clear()
+    _scaled.clear()
+    _baked.clear()
+    _angles.clear()
     _outlines.clear()

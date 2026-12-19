@@ -46,7 +46,7 @@ class Tilt3D(unittest.TestCase):
         a = tilt3d.turned(s, "k", "gba", 12.0, 0.0)
         self.assertEqual(len(tilt3d._cache), 1)
         tilt3d.new_frame()
-        b = tilt3d.turned(s, "k", "gba", 12.4, 0.0)          # same 2-degree step: kept, not made again
+        b = tilt3d.turned(s, "k", "gba", 13.0, 0.0)          # same 3-degree step: kept, not made again
         self.assertEqual(len(tilt3d._cache), 1)
         self.assertEqual(a.get_size(), b.get_size())
         self.assertGreater(a.get_width(), 120)
