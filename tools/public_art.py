@@ -38,6 +38,8 @@ def spec_media() -> dict:
     """media -> spec path, for every Shell Studio cart spec."""
     out = {}
     for path in sorted(SHELLS.glob("*.json")):
+        if path.name.endswith(".logo.json"):         # a shape's optional top-band logo (lit.py), not a spec
+            continue
         spec = json.loads(path.read_text(encoding="utf-8"))
         out[spec.get("media") or path.stem] = path
     return out
@@ -65,7 +67,12 @@ def stale(carts_dir=CARTS, consoles_dir=CONSOLES, only_carts=None, only_consoles
         if not png.is_file():
             problems.append(f"{png.name}: missing")
             continue
-        d = _diff(png, render.render(render.load(path)))
+        if (Path(carts_dir) / f"{media}.over.png").is_file():   # a lit cart (3D look, 2026-12-19): made by lit.py
+            from shellstudio import lit
+            fresh = lit.Cart3D(render.load(path), None).face()
+        else:
+            fresh = render.render(render.load(path))
+        d = _diff(png, fresh)
         if d is None or d > MAX_DIFF:
             problems.append(f"carts/{png.name}: doesn't match its spec {path.name} (re-export it)")
     for sid in consoles.CONSOLE_IDS:

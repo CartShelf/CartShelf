@@ -213,12 +213,12 @@ def _finished(img, colour, finish, label_rect, seed, board: bool):
     kept = alpha_kept()
     if finish in ("glitter", "glossy", "metal"):
         out = with_alpha(out, img, OPAQUE)
-    if finish == "metal":
-        return with_alpha(sf.metal(out, img, colour), img, OPAQUE)
     elif not kept:
         out = with_alpha(out, img, SEE_THROUGH if finish == "clear" and not board else None)
     if finish == "glossy":
         return with_alpha(sf.glossy(out, img), img, OPAQUE)
+    if finish == "metal":
+        return with_alpha(sf.metal(out, img, colour), img, OPAQUE)
     if finish == "clear" and board:
         grey = _grey(img)
         if not kept:

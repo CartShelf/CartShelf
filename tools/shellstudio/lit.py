@@ -39,6 +39,17 @@ def logo_wording(spec):
         return None
 
 
+def _solid_alpha(surf, lo=245):
+    """Nearly opaque edge pixels (smoothscale leaves 250-254) made fully opaque, so tinting treats them as
+    plastic whatever pygame does to alpha (shells.OPAQUE)."""
+    w, h = surf.get_size()
+    for y in range(h):
+        for x in range(w):
+            c = surf.get_at((x, y))
+            if lo <= c.a < 255:
+                surf.set_at((x, y), (c.r, c.g, c.b, 255))
+
+
 def _grey(v):
     return (v, v, v, 255)
 
@@ -58,7 +69,7 @@ def _blur(surf, k):
 
 class Cart3D:
     def __init__(self, spec, label: pygame.Surface | None, label_mode: str = "fill"):
-        from tools.shellstudio import render as R  # noqa: the spec helpers
+        from . import render as R  # the spec helpers
         self.R = R
         spec = R.normalise(spec)
         self.spec = spec
@@ -222,6 +233,7 @@ class Cart3D:
         out.blit(self.alpha, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
         fw, fh = size or self.size
         f = pygame.transform.smoothscale(out, (fw, fh))
+        _solid_alpha(f)
         self._faces[key] = f
         return f
 
@@ -356,19 +368,18 @@ class Cart3D:
 
 # -- export: the lit shell + the sticker's light layer, for the shelf's template path ---------------------
 
-def export_lit(spec, dest_dir):
-    """Writes <media>.png (the lit shell; its label area is drawn over by each game's label) and
-    <media>.over.png (what the light does to the sticker: gloss, edge shade, paper tone, rounded
-    corners), at the spec's size. art.render_from_template lays the .over.png over every label."""
-    from pathlib import Path
-    media = spec["media"]
+def over_layer(spec):
+    """The sticker light layer alone (see export_lit), in memory."""
+    return _over(spec)[0]
+
+
+def _over(spec):
     blackl = pygame.Surface((64, 32))
     blackl.fill((0, 0, 0))
     whitel = pygame.Surface((64, 32))
     whitel.fill((255, 255, 255))
     cb, cw = Cart3D(spec, blackl), Cart3D(spec, whitel)
     fb, fw_ = cb.face(), cw.face()
-    shell = Cart3D(spec, None).face()
     w, h = fb.get_size()
     k = w / cb.alpha.get_width()
     r = cb.sticker
@@ -384,6 +395,17 @@ def export_lit(spec, dest_dir):
                 continue
             col = tuple(max(0, min(255, int(round(b[i] / a)))) for i in range(3))
             over.set_at((x, y), (*col, int(round(a * 255))))
+    return over, rect
+
+
+def export_lit(spec, dest_dir):
+    """Writes <media>.png (the lit shell; its label area is drawn over by each game's label) and
+    <media>.over.png (what the light does to the sticker: gloss, edge shade, paper tone, rounded
+    corners), at the spec's size. art.render_from_template lays the .over.png over every label."""
+    from pathlib import Path
+    media = spec["media"]
+    over, rect = _over(spec)
+    shell = Cart3D(spec, None).face()
     dest = Path(dest_dir)
     pygame.image.save(shell, str(dest / f"{media}.png"))
     pygame.image.save(over, str(dest / f"{media}.over.png"))

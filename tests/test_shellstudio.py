@@ -127,6 +127,7 @@ class RenderTests(unittest.TestCase):
             self.assertNotEqual(render.brand_words(text), [], text)       # the blocklist still knows them
         specs = sorted((ROOT / "assets" / "shells").glob("*.json")) +             sorted((ROOT / "assets" / "console_shells").glob("*.json"))
         self.assertGreater(len(specs), 35)                       # carts + discs + console icons (no cases)
+        specs = [p for p in specs if not p.name.endswith(".logo.json")]   # the opt-in logo file (owner 2026-12-19)
         for path in specs:
             spec = json.loads(path.read_text(encoding="utf-8"))
             self.assertNotIn("wording_public", spec, path.name)          # one layer only
