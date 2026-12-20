@@ -298,7 +298,7 @@ class StopTests(unittest.TestCase):
         self.assertIn("PASS  your settings files: unchanged", text)
         self.assertEqual(sha(data / "config.json"), before)
         self.assertGreaterEqual(int(count.read_text()), 4)
-        self.assertLess(text.count("PASS"), 30)
+        self.assertLess(text.count("PASS"), 60)      # (stopped long before the end; This game's Controls page reads 10 rows, 2026-12-19)
 
     def follow(self, polls, events=(), kill=20.0):
         from cartshelf.app import App

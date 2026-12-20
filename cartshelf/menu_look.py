@@ -35,6 +35,7 @@ TILE_ROWS = 3                           # rows shown at once
 TILE_TOP = 84
 ROW_TOP, ROW_PITCH, ROWS = 96, 38, 8
 HELP_Y, HINT_Y = 418, 452
+HINT_RESERVE = [0]                      # px at the hint row's right end that something else uses (ui: the bottom-right status)
 HELP_SIZE = 16                          # the help line's letters (15 until 2026-12-18: owner, "a tiny bit bigger")
 STEP_FROM = 44                          # how far a page's rows step in from
 PARA, PARA_PITCH, PARA_AIR = 18, 25, 10    # a page's sentences: their letters, lines, and the air under them
@@ -207,11 +208,62 @@ def icon(name: str, col) -> pygame.Surface:
 
 # -- shared pieces -------------------------------------------------------------------------
 
-def header(c, title: str) -> None:
+def header(c, title: str, about=None) -> None:
+    """The logo and the page's name. `about` (a page about one game: This game, its Settings / Controls / Shortcuts, owner 2026-12-19
+    "so you know what game you're modifying"): () -> (its cart or disc picture, its name), shown in a small window in the top-left
+    corner in place of the logo, or the top-right one (ABOUT_CORNER)."""
+    t = text(Px(26), TITLES.get(title, title), CREAM)
+    if about is not None and ABOUT_CORNER[0] == "left":
+        win = about_window(c, about)
+        c.blit(win, (Px(16), Px(10)))
+        c.blit(t, (Px(16) + win.get_width() + Px(18), Px(44) - t.get_height() // 2))
+        return
     mark = _keep(("logo", scale.S), lambda: logo.draw(0.32))
     c.blit(mark, (Px(22), Px(16)))
-    t = text(Px(26), TITLES.get(title, title), CREAM)
     c.blit(t, (Px(136), Px(44) - t.get_height() // 2))
+    if about is not None:
+        win = about_window(c, about)
+        c.blit(win, (c.get_width() - Px(16) - win.get_width(), Px(10)))
+
+
+ABOUT_CORNER = ["right"]         # "right" (beside the logo, as This system's console picture) | "left" (in place of the logo); owner's pick 2026-12-19
+ABOUT_H, ABOUT_W = 68, 230       # the window's height and its widest (handheld units)
+
+
+def about_window(c, about) -> pygame.Surface:
+    """A small outlined box: the game's cart / disc (or the system's console) as on the shelf, and its name (two lines at most)."""
+    pic, name, *_ = about()
+    h = Px(ABOUT_H)
+    key = ("about", id(pic), name, scale.S)
+
+    def make():
+        ph = h - Px(12)
+        img = pic
+        if img is not None and img.get_height() > 0:
+            w = max(1, round(img.get_width() * ph / img.get_height()))
+            if w > Px(92):                           # a wide one (a GBA cart): by its width
+                w, ph2 = Px(92), max(1, round(img.get_height() * Px(92) / img.get_width()))
+            else:
+                ph2 = ph
+            img = pygame.transform.smoothscale(img, (w, ph2))
+        f = font(Px(16))
+        room = Px(ABOUT_W) - Px(24) - (img.get_width() + Px(10) if img is not None else 0)
+        lines = wrap(name, f, room, 2)
+        tw = max(f.size(ln)[0] for ln in lines) if lines else 0
+        width = Px(12) + (img.get_width() + Px(10) if img is not None else 0) + tw + Px(12)
+        s = pygame.Surface((width, h), pygame.SRCALPHA)
+        pygame.draw.rect(s, TILE, s.get_rect(), border_radius=Px(10))      # the outlined box stays; no white card behind the
+        pygame.draw.rect(s, LINE, s.get_rect(), Px(2), border_radius=Px(10))   # picture (owner 2026-12-19)
+        x = Px(12)
+        if img is not None:
+            s.blit(img, (x, (h - img.get_height()) // 2))
+            x += img.get_width() + Px(10)
+        lh = f.get_linesize()
+        y = (h - lh * len(lines)) // 2
+        for k, ln in enumerate(lines):
+            s.blit(text(Px(16), ln, CREAM), (x, y + k * lh))
+        return s
+    return _keep(key, make)
 
 
 def wrap(words: str, f, max_w: int, lines: int = 2) -> list:
@@ -228,14 +280,26 @@ def wrap(words: str, f, max_w: int, lines: int = 2) -> list:
     return out
 
 
+def _help_lines(c, words: str) -> tuple:
+    """(lines, pitch) of a help line: up to two lines; at Large / Largest up to three, further apart (owner 2026-12-18: the
+    bigger letters must not cut a help short, SP 4 "Hide this system")."""
+    from .art import TEXT_SCALE
+    k = TEXT_SCALE[0]
+    lines = wrap(words, font(Px(HELP_SIZE)), c.get_width() - Px(100), 3 if k > 1.0 else 2)
+    return lines, (Px(18) if k <= 1.0 else round(Px(18) * k))
+
+
 def help_line(c, words: str, y: int | None = None) -> None:
-    """The chosen item's help, centred, up to two lines (the second one under y; real pixels, None = HELP_Y)."""
+    """The chosen item's help, centred, up to two lines (the second one under y; real pixels, None = HELP_Y). A third line
+    (Large / Largest) moves the block up a line, so it never reaches the B / A hints."""
     if y is None:
         y = Px(HELP_Y)
     if words:
-        for j, ln in enumerate(wrap(words, font(Px(HELP_SIZE)), c.get_width() - Px(100))):
+        lines, pitch = _help_lines(c, words)
+        y -= max(0, len(lines) - 2) * pitch
+        for j, ln in enumerate(lines):
             t = text(Px(HELP_SIZE), ln, GREY)
-            c.blit(t, ((c.get_width() - t.get_width()) // 2, y + j * Px(18) - Px(4) - t.get_height() // 2))
+            c.blit(t, ((c.get_width() - t.get_width()) // 2, y + j * pitch - Px(4) - t.get_height() // 2))
 
 
 def hints(c, pairs, y: int | None = None) -> None:
@@ -246,9 +310,14 @@ def hints(c, pairs, y: int | None = None) -> None:
     if y is None:
         y = Px(HINT_Y)
     x = Px(24)
+
+    def wide(k):
+        return sum(max(round(Px(20) * k), text(round(Px(13) * k), hint_keys.name(key), INK, True).get_width() + round(Px(12) * k))
+                   + Px(6) + text(round(Px(15) * k), word, CREAM, True).get_width() + Px(18) for key, word in pairs) - Px(18)
+    k = hint_keys.fit_k(wide, c.get_width() - 2 * Px(24) - HINT_RESERVE[0])   # (Large / Largest: as big as the row holds)
     for key, word in pairs:
-        w = hint_keys.key(c, x, y, key, Px(13), INK, CREAM, Px(20), Px(12), Px(20))
-        label = text(Px(15), word, CREAM)
+        w = hint_keys.key(c, x, y, key, Px(13), INK, CREAM, Px(20), Px(12), Px(20), k=k)
+        label = text(round(Px(15) * k), word, CREAM, True)
         c.blit(label, (x + w + Px(6), y - label.get_height() // 2))
         pointer.hit((x, y - Px(12), w + Px(6) + label.get_width(), Px(24)), "hint", key)   # mouse / touch
         x += w + Px(6) + label.get_width() + Px(18)
@@ -372,6 +441,7 @@ def draw_tiles(c, menu) -> None:
     menu.top = max(0, min(menu.top, max(0, rows - TILE_ROWS)))
     header(c, menu.title)
     shown = []
+    menu.lit = tile_rect(menu.sel, menu.top, c.get_width()) if menu.items else None   # the idle spotlight's pool (lamp.py)
     m = motion.gliding(menu, motion.now())
     step = motion.stepping(menu, motion.now())
     for i, item in enumerate(menu.items):
@@ -404,10 +474,11 @@ def _help_middle(c, words: str, grid_bottom: int):
     under the last row). Never higher than HELP_Y (a short grid keeps it where it was)."""
     if not words or not grid_bottom:
         return None
-    n = len(wrap(words, font(Px(HELP_SIZE)), c.get_width() - Px(100)))
+    lines, pitch = _help_lines(c, words)
+    n = len(lines)
     keys_top = Px(HINT_Y) - Px(10)
-    first = (grid_bottom + keys_top) // 2 - (n - 1) * Px(18) // 2 + Px(4)      # (help_line draws each line Px(4) above its y)
-    return max(Px(HELP_Y), first)
+    first = (grid_bottom + keys_top) // 2 - (n - 1) * pitch // 2 + Px(4)      # (help_line draws each line Px(4) above its y)
+    return max(Px(HELP_Y), first + max(0, n - 2) * pitch)     # (help_line moves a third line's block up again)
 
 
 def tile_move(menu, a: str) -> bool:
@@ -558,7 +629,7 @@ def draw_rows(c, menu) -> None:
     elif can and menu.sel == can[-1] and n - fit <= menu.sel:
         menu.top = n - fit
     menu.top = max(0, min(menu.top, n - fit))                  # (rows went: the page is full from its end)
-    header(c, menu.title)
+    header(c, menu.title, getattr(menu, "about", None))
     row_top = Px(ROW_TOP) + Px(getattr(menu, "low", 0)) + Px(down)     # `low`: the rows begin that much lower (pc/background_look.py)
     for k, ln in enumerate(lines):
         c.blit(text(Px(PARA), ln, WORDS), (Px(60), Px(ROW_TOP - 14) + k * Px(PARA_PITCH)))
@@ -571,6 +642,8 @@ def draw_rows(c, menu) -> None:
         pointer.hit((x, row_top - pitch // 2 + Px(2), width, shown * pitch), "panel")
     g = motion.gliding(menu, motion.now()) if menu.sel in can else None
     step = motion.stepping(menu, motion.now())
+    menu.lit = pygame.Rect(x, row_top + (menu.sel - menu.top) * pitch - pitch // 2 + Px(2), width, pitch) \
+        if menu.sel in can and menu.top <= menu.sel < menu.top + shown else None
     for k in range(shown):
         i = menu.top + k
         y = row_top + k * pitch
@@ -669,12 +742,15 @@ def draw_form(c, menu) -> None:
     header(c, menu.title)
     x, width, y = Px(40), c.get_width() - Px(80), Px(ROW_TOP - 22)
     last = len(menu.items) - 1
+    menu.lit = None
     for i, item in enumerate(menu.items):
         on, chosen = choosable(item), i == menu.sel
         chosen = chosen and on
         if item.card is not None:
             cy = y + Px(CARD_H) // 2
             _card(c, item, i, chosen, x, cy, width)
+            if chosen:
+                menu.lit = pygame.Rect(x, y, width, Px(CARD_H))
             if on:
                 pointer.hit((x, y, width, Px(CARD_H)), "row", i)
             y += Px(CARD_H) + Px(8)
@@ -687,6 +763,8 @@ def draw_form(c, menu) -> None:
             r = pygame.Rect(0, 0, Px(ASK_W), Px(ASK_H))
             r.center = (c.get_width() // 2, y + Px(38))
             col = colour(3)
+            if chosen:
+                menu.lit = r.copy()
             pygame.draw.rect(c, col if chosen else TILE if on else (0, 0, 0), r, 0 if on else Px(2), border_radius=Px(12))
             pygame.draw.rect(c, CREAM if chosen else col if on else LINE, r, Px(3 if chosen else 2), border_radius=Px(12))
             t = text(Px(20), ellipsize(item.says() if item.says is not None else item.label, font(Px(20)), r.w - Px(24)), INK if chosen else CREAM if on else DIM)
@@ -699,6 +777,8 @@ def draw_form(c, menu) -> None:
                 s = s.copy()
                 s.set_alpha(95)
             c.blit(s, (x, y))
+            if chosen:
+                menu.lit = pygame.Rect(x, y, width, Px(ROW_PITCH))
             if on:
                 _row_hits(item, i, x, y, width, Px(ROW_PITCH))
             y += Px(ROW_PITCH)
@@ -727,6 +807,8 @@ def draw_question(c, menu) -> None:
         r.center = (c.get_width() // 2, y + i * Px(ASK_PITCH))
         words = f"{item.label}:  <  {item.shown()}  >" if item.kind == "choice" else item.label   # a choice on the question (File sharing's time)
         ask_button(c, r, words, i == menu.sel, i == len(menu.items) - 1)
+        if i == menu.sel:
+            menu.lit = r.copy()
         pointer.hit(r, "row", i)
     item = menu.items[menu.sel]
     help_line(c, item.help)
@@ -747,6 +829,7 @@ def _row_hits(item, i, x, y, width, h) -> None:
 def draw(c, menu) -> None:
     first = menu.step if getattr(menu, "step", None) is not None and menu.step.start is None else None
     began = time.perf_counter()
+    menu.lit = None                     # the chosen tile / row / button, set by the looks below: the idle spotlight's pool (lamp.py)
     if getattr(menu, "tiles", False):
         draw_tiles(c, menu)
     elif getattr(menu, "question", 0.0):

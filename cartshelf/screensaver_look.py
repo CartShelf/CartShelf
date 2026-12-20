@@ -63,9 +63,12 @@ class Cache:
         self.fonts: dict = {}
 
     def font(self, size):
+        from .art import TEXT_SCALE
+        size = max(6, round(size * TEXT_SCALE[0]))      # the captions follow the Text size too (2026-12-18)
         f = self.fonts.get(size)
         if f is None:
-            f = self.fonts[size] = pygame.font.Font(None, size)
+            from . import art
+            f = self.fonts[size] = art.default_font(size)   # (not Font(None): pkg_resources, art.default_font)
         return f
 
     def veil(self, size):

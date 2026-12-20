@@ -116,6 +116,35 @@ class BoostTests(unittest.TestCase):
         b.tick(20.0)
         b.drop()
 
+    def max(self) -> int:
+        return int((self.policy / "scaling_max_freq").read_text())
+
+    def test_hands_off_every_clock_while_a_game_runs_beside_it(self):
+        """SP 4 2026-12-19 (HK leg, 69 C stop): a game's presses reached CartShelf and pinned / lifted its clocks."""
+        (self.policy / "scaling_available_frequencies").write_text("480000 792000 1008000 1512000\n")
+        b = Boost(True, policy=self.policy, mark=self.mark, top_mark=self.dir / "top")
+        b.rest(True)
+        self.assertEqual(self.max(), 792000)                   # the rest cap on a still menu
+        b.rest(False, game=True)                               # a game is seen: ours goes back once
+        self.assertEqual(self.max(), 1512000)
+        (self.policy / "scaling_max_freq").write_text("792000\n")    # the port's own heat step
+        for t in (20.0, 20.1, 25.0, 30.0):
+            b.on_input(t)
+            b.tick(t + HOLD_S)
+            b.rest(True, game=True)
+        self.assertEqual((self.min(), self.max()), (480000, 792000))
+        b.rest(False)                                          # the game is gone: as before
+        b.on_input(40.0)
+        self.assertEqual(self.min(), 792000)                   # (the floor, never above the maximum)
+
+    def test_a_floor_raised_just_before_a_game_is_seen_goes_back_once(self):
+        b = self.boost()
+        b.on_input(10.0)
+        self.assertEqual(self.min(), FLOOR_KHZ)
+        b.rest(False, game=True)
+        self.assertEqual(self.min(), 480000)
+        self.assertFalse(self.mark.exists())
+
     def test_for_app_is_on_only_for_the_sp_on_the_device(self):
         class Cfg:
             profile = "rg34xx-sp"

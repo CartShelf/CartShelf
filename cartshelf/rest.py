@@ -22,6 +22,7 @@ What it does, on the handheld build only (the PC and Android keep their own idle
 """
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 import threading
@@ -132,6 +133,89 @@ def foreign_game(proc: str = "/proc", me: int | None = None, paths=GAME_PATHS, s
         return argv.strip()[:120]
     return None
 
+
+
+class ForeignWatch:
+    """foreign_game on its own thread (2026-12-19). It ran on the main thread, and a look stalled behind start-up I/O: SP 4's
+    perf.log, a 1093 ms frame on the Systems page just after a start (update 530 ms, in rest.py foreign_game reading
+    /proc/<pid>/cmdline). Now the main thread only asks (request(), every FOREIGN_EVERY s, from App.update as before, so nothing is
+    read while CartShelf's own game runs: update doesn't run then) and reads the last answer (found). The `seen` table and the full
+    look every FOREIGN_FULL s live here, on the thread. hold() (just before CartShelf starts a game of its own): a look already
+    running or asked for is dropped, so a look that saw our own game (emulatorlauncher's child isn't CartShelf's child) is never
+    taken as "a game outside CartShelf" when the game ends. Never raises; the thread is a daemon and ends with CartShelf."""
+
+    def __init__(self, full: float = FOREIGN_FULL, clock=time.monotonic, look=None, when_found=None):
+        self.full, self.clock = full, clock
+        self._look = look              # (tests; otherwise this module's foreign_game, looked up at each call)
+        self.when_found = when_found   # run on this thread after each look that found a game (App: video.sweep, also /proc reads:
+                                       # SP 4 2026-12-19, on the main thread it made a 723 ms frame while an outside game ran)
+        self.found = None              # the last finished look's answer (a str is replaced whole: safe to read from any thread)
+        self.looks = 0                 # finished looks (tests, perf)
+        self._seen: dict = {}
+        self._full_at = 0.0
+        self._asked = threading.Event()
+        self._lock = threading.Lock()
+        self._gen = 0
+        self._stopped = False
+        self._thread = None
+
+    def request(self) -> None:
+        """Ask for a look (the main thread; returns at once). Starts the thread the first time."""
+        if self._stopped:
+            return
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._run, name="foreign-game", daemon=True)
+            self._thread.start()
+        self._asked.set()
+
+    def hold(self) -> None:
+        """CartShelf starts its own game: a look running or asked for now is dropped (see the class)."""
+        with self._lock:
+            self._gen += 1
+            self._asked.clear()
+
+    def stop(self) -> None:
+        self._stopped = True
+        self.hold()
+        self._asked.set()              # (wakes the thread, which sees _stopped and ends)
+
+    def look_once(self, gen: int | None = None) -> bool:
+        """One look now (the thread; tests call it directly). False when hold() came after `gen` was taken (its answer dropped)."""
+        if gen is None:
+            with self._lock:
+                gen = self._gen
+        now = self.clock()
+        if now >= self._full_at:       # a full look now and then (a process can exec a game under the same pid)
+            self._full_at = now + self.full
+            self._seen.clear()
+        try:
+            found = (self._look or foreign_game)(seen=self._seen)
+        except Exception as exc:       # noqa: BLE001 - (foreign_game never raises; a stand-in might)
+            logging.getLogger(__name__).warning("foreign game look: %s", exc)
+            return False
+        with self._lock:
+            if gen != self._gen:
+                return False
+            self.found = found
+            self.looks += 1
+        if found is not None and self.when_found is not None:
+            try:
+                self.when_found()
+            except Exception as exc:   # noqa: BLE001 - (video.sweep never raises; the look's answer stands)
+                logging.getLogger(__name__).warning("foreign game look: after a find: %s", exc)
+        return True
+
+    def _run(self) -> None:
+        while True:
+            self._asked.wait()
+            if self._stopped:
+                return
+            with self._lock:
+                if not self._asked.is_set():   # hold() came between the wake and here
+                    continue
+                self._asked.clear()
+                gen = self._gen            # (taken with the ask: a hold() from here on drops this look)
+            self.look_once(gen)
 
 INTERPRETERS = ("sh", "bash", "ash", "dash", "busybox", "python", "python3")
 

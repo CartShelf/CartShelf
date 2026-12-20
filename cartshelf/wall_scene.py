@@ -100,13 +100,22 @@ def _ours(p) -> bool:
     return p.suffix == ".rsc" and len(p.stem) == 32 and all(ch in "0123456789abcdef" for ch in p.stem)
 
 
-def start_done() -> None:
+def start_done(background: bool = False) -> None:
     """The start-up wall is drawn: no more disk for blurs, and the kept files this start didn't use go (the start-up wall changed;
-    only if it used some: a start without a wall, or one drawn from memory, leaves them). Once per start; never raises."""
+    only if it used some: a start without a wall, or one drawn from memory, leaves them). Once per start; never raises.
+    `background` (the App): the folder is looked through on a thread (SP 4 2026-12-19: the iterdir was in a 240-340 ms frame)."""
     if not _START["open"]:
         return
     _START["open"] = False
-    folder, used = BLUR_DIR[0], _START["used"]
+    folder, used = BLUR_DIR[0], set(_START["used"])
+    if background:
+        import threading
+        threading.Thread(target=_tidy, args=(folder, used), name="blur-tidy", daemon=True).start()
+    else:
+        _tidy(folder, used)
+
+
+def _tidy(folder, used) -> None:
     try:
         if folder is None or not used or not folder.is_dir():   # (no blur this start: no wall, or all from memory) the files stay
             return

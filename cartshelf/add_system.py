@@ -262,6 +262,14 @@ def this_system(app, system):
     return menu
 
 
+def extra_left(r, width: int, menu):
+    """The left edge of draw_extra's picture card on a canvas `width` wide, or None when the page shows none."""
+    ids = getattr(menu, "pictures", None)
+    if not ids or not 0 <= menu.sel < len(ids) or ids[menu.sel] is None:
+        return None
+    return width - P(34) - (r.consoles.get(ids[menu.sel], P(60)).get_width() + P(24))
+
+
 def draw_extra(r, c, menu) -> None:
     """The chosen system's console on a cream card (owner's pick B, 2026-11-23: black ones hardly showed), top right on the two pages
     (menu_look; the phone's touch rows have none)."""

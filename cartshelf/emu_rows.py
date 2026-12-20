@@ -86,7 +86,7 @@ KNULLI_DEFAULT = {"nds": "advanced_drastic", "psp": "ppsspp", "pico8": "lexaloff
                   "saturn": "yabasanshiro", "ports": "sh"}
 
 
-# -- without pygame: CartShelf's panel (game_panel.py) and the in-game menu's Settings / Shortcuts tabs (the watcher) ---------------
+# -- without pygame: CartShelf's panel (game_pages.py) and the in-game menu's Settings / Shortcuts tabs (the watcher) ---------------
 
 def game_key(sid: str, file: str, key: str) -> str:
     """Knulli's per-game key: <system>["<rom file name>"].<key> (menus.game_key)."""

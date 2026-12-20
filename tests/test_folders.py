@@ -50,6 +50,8 @@ class FolderDataTests(unittest.TestCase):
 
     def test_the_picture_is_a_folder_in_its_colour(self):
         pygame.init()
+        from cartshelf import art
+        art.reset_fonts()      # (fonts an earlier test's start-up opened went with its pygame.quit)
         fid = folders.new(self.data, "Couch co-op", (200, 40, 40))
         pic = folder_look.picture(self.data, folders.shelf_id(fid), 200)
         self.assertEqual(pic.get_height(), 200)

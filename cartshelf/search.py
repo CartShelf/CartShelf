@@ -149,6 +149,9 @@ def draw(c, s: Search, backdrop=None) -> None:
         # wider than 16:9 (Android phones, flexible width 2026-11-22): the box is centred like the keyboard;
         # the SP (720) and the PC (1280) keep it beside the title exactly as before
         box.centerx = c.get_width() // 2
+    clear = P(136) + text(P(26), "Search", ml.CREAM).get_width() + P(14)     # Text size Large / Largest (2026-12-18), 640:
+    if box.x < clear:                                                       # never over the title (the box starts later)
+        box.width, box.x = box.right - clear, clear
     pygame.draw.rect(c, ml.CREAM, box, border_radius=P(10))
     shown = ellipsize(s.query, font(P(24)), box.w - P(40)) if s.query else ""
     words = text(P(24), shown + "_", ml.INK)

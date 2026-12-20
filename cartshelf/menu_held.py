@@ -84,8 +84,9 @@ def offered(app) -> bool:
 
 
 def _capturing(app) -> bool:
-    m = getattr(app, "menu", None)
-    return m is not None and getattr(m, "panel", False) and getattr(m.ctx, "capture", None) is not None
+    """A Shortcuts row waits for MENU + its new button (game_pages.py): MENU held is that, not the overlay."""
+    from . import game_pages
+    return not game_pages.night_light_free(app)
 
 
 class Held:

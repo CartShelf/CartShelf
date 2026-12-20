@@ -702,23 +702,22 @@ def game_settings(app) -> Menu:
         _cpu_speed(app),
         submenu("Per-system settings", lambda: pick_system(app),
                 "Override any of these, or pick the emulator, for one system."),
+        *([_retroarch_row(app)] if knulli_build(app) else []),     # 9th row, scrolls (owner 2026-12-19, mock-up A)
     ])
 
 
 def _game_panel(app, game) -> Menu:
-    """This game as the in-game menu's look with tabs (game_panel.py; owner 2026-12-18); the plain page on a PC build and for the PC's
-    made-up and own games."""
-    from . import game_panel
-    if game_panel.offered(app, game):
-        return game_panel.open_game(app, game)
-    return this_game(app, game)
+    """START > This game: a regular page with Settings / Controls / Shortcuts rows on the handheld (game_pages.py; owner 2026-12-19:
+    no in-game look on the shelf); the plain page on a PC build and for the PC's made-up and own games."""
+    from . import game_pages
+    return game_pages.this_game(app, game)
 
 
 def _system_panel(app, sid: str, home: bool = False) -> Menu:
-    from . import add_system, game_panel
-    if game_panel.offered(app):
-        return game_panel.open_system(app, sid, home=home)
+    from . import add_system, game_pages
     from .systems import BY_ID
+    if game_pages.offered(app):
+        return game_pages.this_system(app, BY_ID[sid]) if home else game_pages.system_page(app, sid)
     return add_system.this_hideable(app, BY_ID[sid]) if home else system_settings(app, sid)
 
 
@@ -984,6 +983,18 @@ def redraw_items(app) -> list:
 
 
 TEXT_SIZES = (80, 140)     # Text size (owner via the manager, 2026-11-25): 80 to 140 % where nothing overlaps
+# The handheld's Text size (owner 2026-12-18, "like phones have"): four steps on Look, Medium = the letters as drawn before
+HANDHELD_TEXT_SIZES = [(90, "Small"), (100, "Medium"), (110, "Large"), (120, "Largest")]
+
+
+def handheld_text_size(percent) -> int:
+    """The nearest of HANDHELD_TEXT_SIZES to `percent` (a value saved by the PC build or by hand snaps onto a step)."""
+    steps = [p for p, _ in HANDHELD_TEXT_SIZES]
+    try:
+        percent = int(percent or 100)
+    except (TypeError, ValueError):
+        percent = 100
+    return min(steps, key=lambda p: (abs(p - percent), p))
 
 
 def window_items(app) -> list:
@@ -1307,6 +1318,10 @@ def look(app) -> Menu:
              get=lambda: app.video_mode() if android else cfg.video_snaps, set=pref("video_snaps"),
              help="Four pictures from a game's clip, on its label, after resting on it for a second." if android else
              "A game's video plays after resting on it for a second: on its label, or behind the shelf."),
+        *([Item("Text size", "choice", options=HANDHELD_TEXT_SIZES,
+                get=lambda: handheld_text_size(cfg.text_size), set=app.set_text_size,
+                help="How big the words are on every page, the shelf and the in-game menu. "
+                     "Labels and box art stay as they are.")] if knulli_build(app) else []),
     ])
 
 
@@ -2082,15 +2097,17 @@ def system_menu(app) -> Menu:
     if knulli_build(app):
         page = _system_rows(app)
         advanced_row = next(i for i in page.items if i.label == "Advanced")
-        page.items = [advanced_row] + [i for i in page.items if i.label in ("Checks", "Backup & restore")] + [_retroarch_row(app)]
+        page.items = [advanced_row] + [i for i in page.items if i.label in ("Checks", "Backup & restore")]
         return page
     return _system_rows(app)
 
 
 def _retroarch_row(app) -> Item:
-    """System > RetroArch menu (owner 2026-12-18, mock-up B): RetroArch's own settings, no game (retroarch_menu.py)."""
+    """Game Settings > RetroArch menu: RetroArch's own settings, no game (retroarch_menu.py). On System 2026-12-18 (mock-up B);
+    moved here 2026-12-19 (owner: "I don't like that you opened RetroArch from system info"; card: Game Settings, beside the
+    other emulator settings, one scrolled row allowed). Handheld (Knulli) only."""
     from . import retroarch_menu
-    return Item(retroarch_menu.LABEL, action=app.open_retroarch, help=retroarch_menu.HELP)   # (menu kept: back on System after)
+    return Item(retroarch_menu.LABEL, action=app.open_retroarch, help=retroarch_menu.HELP)   # (menu kept: back on Game Settings after)
 
 
 def _system_rows(app) -> Menu:

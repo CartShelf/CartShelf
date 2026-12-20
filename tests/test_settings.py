@@ -216,7 +216,7 @@ class DiagnosticsMenuTests(unittest.TestCase):
         app = self._app()
         app.cfg.profile = "rg34xx-sp"
         labels = [i.label for i in system_menu(app).items]   # START > System (layout "A", 2026-11-21; the handheld's 12 tiles, 2026-12-18)
-        self.assertEqual(labels, ["Advanced", "Checks", "Backup & restore", "RetroArch menu"])
+        self.assertEqual(labels, ["Advanced", "Checks", "Backup & restore"])
         with mock.patch("cartshelf.menus.knulli_build", return_value=False):
             self.assertIn("System Information", [i.label for i in system_menu(app).items])
         checks = next(i for i in system_menu(app).items if i.label == "Checks").action()   # joined 2026-11-22

@@ -28,6 +28,15 @@ import pygame
 log = logging.getLogger(__name__)
 
 VOLUME = 0.5          # on top of each sound's own (already low) level
+_CLOSERS: list = []   # every "sound-close" thread started (main.quick_exit asks stuck() before running the exit handlers)
+
+
+def stuck() -> bool:
+    """A mixer close still running: SDL's audio thread is stuck, and anything that ends SDL (pygame.quit, pygame's own exit
+    handler) would wait for it for good (SP 4 2026-12-19, rc4: TERM logged exit 143, then the process never ended)."""
+    return any(t.is_alive() for t in _CLOSERS)
+
+
 MENU_SOUNDS = {"move", "change", "select", "back", "open", "close", "toggle"}
 
 
@@ -164,10 +173,21 @@ class Sounds:
         self._unsaved = None      # the format of sounds made but not kept on the card yet (_keep_made)
         self._format = None
         self.ok = False
+        self._closer = None       # the thread closing the mixer (suspend); alive past its wait = the sound device is stuck
+        self._reopen = False      # an open was skipped while it closed: the next sound tries again
         if mode != "off":
             self._open()
 
+    def closing(self) -> bool:
+        """The mixer is still closing on its thread (normally done within the suspend's wait; alive after it = stuck in ALSA).
+        Nothing touches pygame.mixer meanwhile: a second call into SDL's audio would wait on the same stuck thread."""
+        return self._closer is not None and self._closer.is_alive()
+
     def _open(self) -> None:
+        if self.closing():
+            self.ok, self._reopen = False, True
+            return
+        self._reopen = False
         try:
             if not pygame.mixer.get_init():
                 pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=512)
@@ -218,8 +238,14 @@ class Sounds:
         elif not self.ok:
             self._open()
 
+    def _ready(self) -> bool:
+        """Open, or opened now if an earlier open was skipped while the mixer was still closing."""
+        if not self.ok and self._reopen and self.mode != "off" and not self.closing():
+            self._open()
+        return self.ok
+
     def play(self, name: str) -> None:
-        if not self.ok or self.mode == "off":
+        if not self._ready() or self.mode == "off":
             return
         if self.mode == "menus" and name not in MENU_SOUNDS:
             return
@@ -231,7 +257,7 @@ class Sounds:
             self.play_any(name)
 
     def play_any(self, name: str) -> None:
-        if self.ok and self.mode != "off":
+        if self._ready() and self.mode != "off":
             self._sound(name)
 
     def _sound(self, name: str) -> None:
@@ -247,13 +273,36 @@ class Sounds:
                 return
         snd.play()
 
-    def suspend(self) -> None:
-        """Let go of the sound device (a game is starting)."""
+    CLOSE_WAIT_S = 2.0    # how long suspend waits for the mixer to close (normally ~0.2 s on the SP)
+
+    def suspend(self, wait: float | None = None) -> None:
+        """Let go of the sound device (a game is starting, or CartShelf rests). The close runs on a "sound-close" thread that
+        suspend waits for up to `wait` s (CLOSE_WAIT_S): SP 4 2026-12-19 (0.9.15 rc3), a game started outside CartShelf while
+        it went to rest left SDL's audio thread stuck writing to ALSA, and pygame.mixer.quit() on the main thread waited for it
+        for good (frozen screen, TERM ignored). Past the wait CartShelf goes on without sound; closing() keeps every other
+        mixer call away until that thread ends."""
         self._sounds = {}
         self.ok = False
+        self._reopen = False
+        wait = self.CLOSE_WAIT_S if wait is None else wait
+        if not self.closing():
+            try:
+                if not pygame.mixer.get_init():
+                    return
+            except pygame.error:
+                return
+            import threading
+            self._closer = threading.Thread(target=self._close, name="sound-close", daemon=True)
+            self._closer.start()
+            _CLOSERS[:] = [t for t in _CLOSERS if t.is_alive()] + [self._closer]
+        self._closer.join(wait)
+        if self._closer.is_alive():
+            log.warning("sound device still closing after %.1f s (its audio thread is stuck): going on without sound", wait)
+
+    @staticmethod
+    def _close() -> None:
         try:
-            if pygame.mixer.get_init():
-                pygame.mixer.quit()
+            pygame.mixer.quit()
         except pygame.error:
             pass
 

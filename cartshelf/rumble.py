@@ -15,6 +15,11 @@ So CartShelf
     this it would put it back at 100 %.
 Only on the handheld (Device.live); the PC dev run logs what it would write. Never raises: a missing pad, no
 permission or a damaged file means the games simply keep the strength they had.
+
+The pad write runs on its own thread, never the screen's (SP 4, 2026-12-19: closing the pad's event node took 1.1 s
+inside launch(), a 1205 ms frozen frame as a game started). The value lands in the kernel at os.write, before that slow
+close, so the game still starts at the chosen strength; requests that come while a write is busy fold into one (the
+newest level wins), and the sample rumble waits for the gain first.
 """
 from __future__ import annotations
 
@@ -106,19 +111,67 @@ def set_pad_gain(pct: int, sys_input: Path = SYS_INPUT, dev_input: Path = DEV_IN
     return done
 
 
-def apply(device, level: str, conf: bool = True) -> None:
-    """The level on the pad now, and (conf) in knulli.conf for RetroArch when it differs. Never raises."""
+_gain_lock = threading.Lock()
+_gain_wanted = None          # the newest percent not written yet
+_gain_worker = None          # the thread writing it, while one runs
+
+
+def _write_gains() -> None:
+    """The gain thread: writes the newest wanted percent until none is left. Never raises."""
+    global _gain_wanted, _gain_worker
+    while True:
+        with _gain_lock:
+            pct, _gain_wanted = _gain_wanted, None
+            if pct is None:
+                _gain_worker = None
+                return
+        try:
+            started = time.monotonic()
+            if not set_pad_gain(pct):
+                log.info("vibration: no pad with a strength setting found")
+            took = time.monotonic() - started
+            if took > 0.1:
+                log.info("vibration: the pad took %.0f ms (on the gain thread, not the screen's)", took * 1000)
+        except Exception:  # noqa: BLE001 - games keep the strength they had
+            log.exception("vibration strength not applied")
+
+
+def set_pad_gain_later(pct: int):
+    """set_pad_gain(pct) on the gain thread; returns that thread. A write already running takes this percent when it
+    is done (one thread at a time, newest level wins)."""
+    global _gain_wanted, _gain_worker
+    with _gain_lock:
+        _gain_wanted = pct
+        if _gain_worker is None:
+            _gain_worker = threading.Thread(target=_write_gains, name="vibration-gain", daemon=True)
+            _gain_worker.start()
+        return _gain_worker
+
+
+def wait_for_gain(timeout: float = 2.0) -> bool:
+    """Waits (at most timeout s) for the gain thread to finish; True when no write is left."""
+    with _gain_lock:
+        worker = _gain_worker
+    if worker is not None and worker is not threading.current_thread():
+        worker.join(timeout)
+        return not worker.is_alive()
+    return True
+
+
+def apply(device, level: str, conf: bool = True):
+    """The level on the pad (on the gain thread, returned; None on a PC or a failure), and (conf) in knulli.conf for
+    RetroArch when it differs (here, before the caller goes on: RetroArch reads it when the game starts). Never raises."""
     pct = percent(level)
     try:
         if conf and device.conf.get(CONF_KEY, "") != str(pct):
             device.conf.set(CONF_KEY, pct)
         if not device.live:
             log.info("(pc) would set the pad's vibration to %d %%", pct)
-            return
-        if not set_pad_gain(pct):
-            log.info("vibration: no pad with a strength setting found")
+            return None
+        return set_pad_gain_later(pct)
     except Exception:  # noqa: BLE001 - games keep the strength they had
         log.exception("vibration strength not applied")
+        return None
 
 
 def rumble_effect(ms: int = SAMPLE_MS) -> bytes:
@@ -140,7 +193,8 @@ def eviocsff(size: int) -> int:
 
 def _play(path: Path, ms: int) -> None:
     """Upload, play, wait, close: the kernel erases an effect when its file closes, so the file stays open for the
-    rumble's length (on a thread, never the screen's)."""
+    rumble's length (on a thread, never the screen's). The new strength is on the pad first (the gain thread)."""
+    wait_for_gain()
     try:
         import fcntl
     except ImportError:          # Windows: no pads of this kind

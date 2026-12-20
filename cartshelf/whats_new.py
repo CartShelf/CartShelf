@@ -19,8 +19,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections import namedtuple
 from pathlib import Path
-from typing import NamedTuple
 
 import pygame
 
@@ -29,13 +29,12 @@ from . import __version__
 log = logging.getLogger(__name__)
 
 
-class Slide(NamedTuple):
-    icon: str          # menu_look icon name ("" = a coloured dot)
-    head: str          # ~3 words
-    line: str          # one short sentence
-    where: str = ""    # where to find it, "" = nothing
-    rank: int = 2      # 1 big (most users care), 2 notable, 3 small (shown only after a one-version update)
-    importance: int = 0   # 1-100 across ALL versions (owner, 2026-12-16: a long jump shows the 6 most important); 0 = from rank
+# (collections.namedtuple, not typing.NamedTuple: the same tuple without importing typing, which was part of a 200-230 ms start-up
+# frame on SP 4 2026-12-19; as scale.py did 2026-12-05)
+# icon: menu_look icon name ("" = a coloured dot); head: ~3 words; line: one short sentence; where: where to find it, "" = nothing;
+# rank: 1 big (most users care), 2 notable, 3 small (shown only after a one-version update);
+# importance: 1-100 across ALL versions (owner, 2026-12-16: a long jump shows the 6 most important); 0 = from rank
+Slide = namedtuple("Slide", "icon head line where rank importance", defaults=("", 2, 0))
 
 
 def score(s: Slide) -> int:

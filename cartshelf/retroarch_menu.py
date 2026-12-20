@@ -1,6 +1,6 @@
-"""START > System > RetroArch menu (owner 2026-12-18: "open retroarch to mess with settings"; mock-up B picked: the System page,
-no scrolling). RetroArch starts on its own menu with no game and no core, with Knulli's config file, and CartShelf comes back when it
-quits. Handheld (Knulli) only.
+"""START > Game Settings > RetroArch menu (owner 2026-12-18: "open retroarch to mess with settings"; first on the System page,
+moved to Game Settings 2026-12-19 at the owner's request, its 9th row). RetroArch starts on its own menu with no game and no
+core, with Knulli's config file, and CartShelf comes back when it quits. Handheld (Knulli) only.
 
 What sticks (Batocera / Knulli, wiki.batocera.org/advanced_retroarch_settings): emulatorlauncher writes most RetroArch settings
 (picture, shaders, hotkeys, inputs) into retroarchcustom.cfg again at every game start, so a change to those made here is undone by
@@ -24,7 +24,7 @@ SAVE_KEY = "config_save_on_exit"
 APPEND = Path("/tmp/cartshelf-retroarch-menu.cfg")   # this launch only: save on exit
 CONFIG = Path("/userdata/system/configs/retroarch/retroarchcustom.cfg")   # the file emulatorlauncher starts RetroArch with
 HELP = ("Opens RetroArch's own settings, no game. Quitting RetroArch saves them. "
-        "Knulli resets picture, shader and hotkey settings at every game: set those in Game Settings.")
+        "Knulli resets picture, shader and hotkey settings at every game: set those with the rows above.")
 
 
 def program() -> str | None:

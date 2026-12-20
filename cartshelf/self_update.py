@@ -27,7 +27,6 @@ import os
 import re
 import shutil
 import threading
-import zipfile
 from pathlib import Path
 
 from . import __version__, safe_fs
@@ -179,6 +178,7 @@ def stage(zip_path: Path, data_dir, version: str, sha: str = "") -> Path:
         shutil.rmtree(tmp)
     tmp.mkdir(parents=True)
     try:
+        import zipfile                     # (here, not at the top: it was in the first drawn frame's imports, SP 4 12-19)
         with zipfile.ZipFile(zip_path) as z:
             names = [n for n in z.namelist() if n.startswith(PREFIX) and n != PREFIX]
             if not names:
@@ -428,35 +428,99 @@ def refresh_scripts(app_dir=None, targets=None, bash="bash") -> list:
     return done
 
 
+def _refresh_quietly() -> None:
+    """refresh_scripts on the start-scripts thread: low priority, and an error only logged."""
+    try:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 19)   # (Linux: this thread only)
+    except (AttributeError, OSError):
+        pass
+    try:
+        refresh_scripts()
+    except Exception as exc:  # noqa: BLE001 - a thread's error must not end the app
+        log.warning("start scripts not refreshed: %s", exc)
+
+
 def after_start(app) -> None:
     """The start-up screen is drawn (App, wall_scene.START_FRAMES), on the handheld itself: this version starts here (mark_ok), the
-    one-time note after a fall-back, and the fail screens + README for a start that may not get this far (fail_screen)."""
+    one-time note after a fall-back, and the fail screens + README for a start that may not get this far (fail_screen).
+    All at once (tests, tools); the App runs chores(app) one a frame instead."""
+    for chore in chores(app, threaded=False):
+        chore()
+
+
+def chores(app, threaded: bool = True) -> list:
+    """after_start's work as small steps, in order; the App runs one a frame (SP 4 2026-12-19: all of it in one frame was
+    200-230 ms of imports and small file reads). Each one keeps its own guard: never in the way of the start itself."""
     from .config import on_device
     from .menus import knulli_build
     if not (knulli_build(app) and on_device()) or app.cfg.dry_run:
-        return
+        return []
     data = app.cfg.data_dir
-    if not getattr(app, "_after", None):   # (back after a game: already shown, or closed, on the start before it)
-        from . import whats_new
-        whats_new.start(app, data)         # before mark_ok: the trial note / ok marks say which version ran before
-    mark_ok(data)
-    note = notes(data)                     # before anything slower: the note and its log line come first
-    if note:
-        app.notify(note, 10)
-    log.info("update: CartShelf %s started fine%s", __version__, " after a fall-back (note shown)" if note else "")
-    if getattr(app, "_after", None):        # back after a handed-over game: the start before the game did the rest (owner 2026-12-03)
-        return
-    try:
-        from . import update_check
-        update_check.after_start(app)       # waits for Wi-Fi on a thread, one look at the latest release, a pop-up only if newer
-    except Exception as exc:  # noqa: BLE001 - never in the way of the start itself
-        log.warning("update check not started: %s", exc)
-    try:
-        refresh_scripts()
-    except Exception as exc:  # noqa: BLE001 - never in the way of the start itself
-        log.warning("start scripts not refreshed: %s", exc)
-    try:
-        from . import fail_screen
-        fail_screen.prepare(data, app.cfg.roms_dir)
-    except Exception as exc:  # noqa: BLE001 - never in the way of the start itself
-        log.warning("fail screens not made: %s", exc)
+    after_game = bool(getattr(app, "_after", None))   # back after a handed-over game: the start before the game did the rest (2026-12-03)
+
+    marks = {}
+
+    def files():
+        """The update folder's small files: what's new (before mark_ok: the trial note / ok marks say which version ran
+        before), then this version's ok mark and a fall-back's note. On the "start-marks" thread (SP 4 2026-12-19, round 3:
+        whats_new's reads were a 148 ms frame); the card itself appears when it's ready (app.whats_new, one assignment)."""
+        try:
+            from . import whats_new
+            whats_new.start(app, data)
+            mark_ok(data)
+            marks["note"] = notes(data)    # before anything slower: the note and its log line come first
+        except Exception as exc:  # noqa: BLE001 - never in the way of the start itself
+            log.warning("update marks not written: %s", exc)
+            marks["note"] = None
+
+    def news():
+        if not threaded:
+            files()
+            return
+        marks["thread"] = threading.Thread(target=files, name="start-marks", daemon=True)
+        marks["thread"].start()
+
+    def ok():
+        if "note" not in marks:            # the thread hasn't finished: look again on a later frame, after the other chores
+            queue = getattr(app, "_start_chores", None)
+            if queue is not None and marks.get("thread") is not None and marks["thread"].is_alive():
+                queue.append(ok)
+                return
+            if marks.get("thread") is not None:
+                marks["thread"].join(5)
+        note = marks.get("note")
+        if note:
+            app.notify(note, 10)
+        log.info("update: CartShelf %s started fine%s", __version__, " after a fall-back (note shown)" if note else "")
+
+    def check():
+        try:
+            from . import update_check
+            update_check.after_start(app)   # waits for Wi-Fi on a thread, one look at the latest release, a pop-up only if newer
+        except Exception as exc:  # noqa: BLE001 - never in the way of the start itself
+            log.warning("update check not started: %s", exc)
+
+    def scripts():
+        try:   # on a thread (SP 4 2026-12-19: a 444 ms start-up frame had refresh_scripts' file reads in it; after an update it
+            # also writes and runs bash -n, up to 20 s): files only, nothing the app's frames read
+            app._scripts_thread = threading.Thread(target=_refresh_quietly, name="start-scripts", daemon=True)
+            app._scripts_thread.start()
+        except Exception as exc:  # noqa: BLE001 - never in the way of the start itself
+            log.warning("start scripts not refreshed: %s", exc)
+
+    def screens():
+        try:
+            from . import fail_screen
+            app._fail_job = fail_screen.start(data, app.cfg.roms_dir)   # (looked at and written on threads, drawn one a frame)
+        except Exception as exc:  # noqa: BLE001 - never in the way of the start itself
+            log.warning("fail screens not made: %s", exc)
+
+    if after_game:
+        def ok_only():
+            mark_ok(data)
+            note = notes(data)
+            if note:
+                app.notify(note, 10)
+            log.info("update: CartShelf %s started fine%s", __version__, " after a fall-back (note shown)" if note else "")
+        return [ok_only]
+    return [news, ok, check, scripts, screens]

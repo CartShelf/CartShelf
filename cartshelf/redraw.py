@@ -64,7 +64,7 @@ SMALL = 16               # a dict with more entries is a table or a cache: by id
 IGNORE = {
     "app": {"t", "_last_frame", "_renders", "_redraw_why", "redraw", "_frame_present",
             "_remote_checked",                             # (the remote launch's poll time, every 0.5 s: SP re-run 2026-12-05)
-            "_foreign_at", "_foreign_seen", "_foreign_full", "_sound_rested", "last_press"},                  # (rest.py's clocks: _foreign_at drew every 3 s on SP 2, 2026-12-10)                            # (the remote launch's poll time, every 0.5 s: SP re-run 2026-12-05)
+            "_foreign_at", "_foreign_watch", "_sound_rested", "last_press"},                  # (rest.py's clocks: _foreign_at drew every 3 s on SP 2, 2026-12-10)                            # (the remote launch's poll time, every 0.5 s: SP re-run 2026-12-05)
     "renderer": {"prefetch_ms", "_warmed", "_scratch", "_look_t",       # (_look_t: the Look pages' cart zoom's clock)
                  "_battery"},                              # ((read time, value): the value is in "battery" below; SP 2 2026-12-10)    # (prefetch's timing; warm_shelf's off-screen draw and its list)
     "art": {"drawn_last", "loaded_last", "built_last", "made_last", "fits_last"},
@@ -74,7 +74,7 @@ IGNORE = {
 # the volume / brightness watcher (the level card's fade), the SSH / SD watcher (its "latest" is in the key), the device
 SKIP = {"app": {"perf", "remote_cmd", "sounds", "saver", "fx", "levels", "remote", "device", "gpu_watch", "nap"}}
 # never named as a probe find's source: clocks and counters that change on every frame, drawn or not
-NOISE = {"app._foreign_at", "app._sound_rested", "app._foreign_seen", "app._foreign_full", "app.last_press", "renderer._battery", "app.t", "app._last_frame", "app._renders", "app._redraw_why", "app._frame_present", "app._remote_checked", "app.redraw",
+NOISE = {"app._foreign_at", "app._sound_rested", "app._foreign_watch", "app.last_press", "renderer._battery", "app.t", "app._last_frame", "app._renders", "app._redraw_why", "app._frame_present", "app._remote_checked", "app.redraw",
          "renderer.prefetch_ms", "renderer._look_t"}
 NOISE_IN = ("app.perf.", "app.remote_cmd.", "app.nap.", "app.gpu_watch.",     # (whole objects: their counters)
             "app.redraw.", "app.renderer.",     # (this module's own; the Renderer again: read as renderer.*)

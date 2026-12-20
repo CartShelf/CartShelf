@@ -60,13 +60,21 @@ def _backdrop(w, h, style):
 def warm(app) -> None:
     """Make the desk and logo pieces ahead (Renderer.warm_up): drawing the screen at launch is then
     ~0.1 ms on the PC (cold it was ~20 ms: the desk wood), so a launch is never slower for it."""
-    try:
-        w, h = app.renderer.w, app.renderer.h
-        _backdrop(w, h, getattr(app.cfg, "backdrop", "walnut"))
-        _logo_pieces()
-        font(P(28)), font(P(18))           # the title's and the line's type
-    except Exception:  # noqa: BLE001 - warming must never stop start-up
-        pass
+    for step in steps(app):
+        step()
+
+
+def steps(app) -> list:
+    """warm() as small steps, one per still frame (SP 4 2026-12-19: all in one was 140-179 ms): the backdrop, the logo, the type."""
+    def guarded(fn):
+        def run():
+            try:
+                fn()
+            except Exception:  # noqa: BLE001 - warming must never stop start-up
+                pass
+        return run
+    return [guarded(lambda: _backdrop(app.renderer.w, app.renderer.h, getattr(app.cfg, "backdrop", "walnut"))),
+            guarded(_logo_pieces), guarded(lambda: (font(P(28)), font(P(18))))]   # (the title's and the line's type)
 
 
 def draw(c, app, game, phase: float = 0.0, error: str | None = None) -> None:

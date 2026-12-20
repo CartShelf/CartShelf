@@ -41,8 +41,24 @@ def services(app) -> list:
     return app.device.conf.get(KEY).split()
 
 
+AHEAD_S = 2.0          # a look_ahead answer stands this long (the START menu's warm-up builds its rows right after it)
+_AHEAD = [0.0, None]   # [when, running or None]
+
+
 def running(app) -> bool:
+    if _AHEAD[1] is not None and time.monotonic() - _AHEAD[0] < AHEAD_S:
+        return _AHEAD[1]
+    return _pidof(app)
+
+
+def _pidof(app) -> bool:
     return bool((app.device.run("pidof", DAEMON) or "").split())
+
+
+def look_ahead(app) -> None:
+    """On a thread (ui.Renderer.warm_menu_steps): whether Samba runs, for the next AHEAD_S s, so building the START menu on
+    the main thread runs no program (SP 4 2026-12-19: pidof in a 300 ms still frame). Never used by turn()."""
+    _AHEAD[:] = [time.monotonic(), _pidof(app)]
 
 
 def is_on(app) -> bool:
@@ -139,6 +155,7 @@ def _keep(app, before: list) -> None:
 def turn(app, want) -> bool:
     """On a thread. `want`: "off", "never" or minutes as a string (True = never, False = off). True = it is as asked."""
     want = {True: "never", False: "off"}.get(want, want)
+    _AHEAD[1] = None                                  # (what it is now, from here on: never an answer from before)
     before, dev = services(app), app.device
     try:
         _clear_timer(app)                            # any older timer: nothing to do now

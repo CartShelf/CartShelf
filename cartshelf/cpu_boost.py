@@ -18,6 +18,12 @@ Rest cap (2026-12-17, heat guard thread: SP 1's still menu sat at 1200 MHz, ~27 
 (792 MHz on the RG SP, whose steps are 480 / 792 / 1008 ...). Two frames a second need no more. Nothing shows: the first press lifts it BEFORE the floor goes up, and every drop() (a game
 starts, exit, sleep) lifts it too. Same rules as the floor: noted in TOP_MARK first, put back from there after a crash, only ever put
 back when the value is still ours (someone else's later setting stays), any error turns it off for the run.
+
+Hands off during a game (2026-12-19, SP 4 Hollow Knight leg hit the 69 C stop): while any game runs beside a still-open CartShelf
+(one started outside it, found by rest.py), nothing here writes a clock. Before, every press the game got also reached CartShelf and
+raised the minimum to the floor (pinned at the game's own maximum when a port had stepped it lower, e.g. HK's hkmem heat steps) and
+could lift the maximum back to the top. Now: the moment a game is seen, what is still ours is put back once (the same "only if still
+ours" rule), then presses, ticks and rests do nothing until the game is gone.
 """
 from __future__ import annotations
 
@@ -53,6 +59,7 @@ class Boost:
         self.cap_on = bool(enabled) and os.environ.get(ENV, "").strip().lower() != "off"
         self.saved: int | None = None       # the min it had before ours; None = ours isn't set
         self.last_input = float("-inf")
+        self.in_game = False                # a game runs beside CartShelf: hands off every clock (rest())
         self._exit_hooked = False
         if self.enabled:
             self._recover()
@@ -63,7 +70,9 @@ class Boost:
         return self.saved is not None
 
     def on_input(self, now: float) -> None:
-        """A press (any button / key). The first after a still screen raises the floor."""
+        """A press (any button / key). The first after a still screen raises the floor. Nothing while a game runs."""
+        if self.in_game:
+            return
         self.lift()                          # first: a floor above the cap would be refused
         if not self.enabled:
             return
@@ -75,11 +84,18 @@ class Boost:
     def tick(self, now: float, busy: bool = False) -> None:
         """Every frame: drops the floor HOLD_S after the last press, once nothing moves any more (`busy`: the press's
         own motion, e.g. a long scroll, still runs)."""
-        if self.raised and not busy and now - self.last_input >= HOLD_S:
+        if self.raised and not busy and not self.in_game and now - self.last_input >= HOLD_S:
             self.drop()
 
-    def rest(self, on: bool) -> None:
-        """Every frame: `on` = the menu rests (no press for rest.REST_S, no game): the rest cap goes on; off lifts it."""
+    def rest(self, on: bool, game: bool = False) -> None:
+        """Every frame: `on` = the menu rests (no press for rest.REST_S, no game): the rest cap goes on; off lifts it.
+        `game`: a game runs beside CartShelf: what is still ours goes back once, then hands off until it ends."""
+        if game:
+            if not self.in_game:
+                self.drop()                  # (each only where the value is still ours / was ours)
+                self.in_game = True
+            return
+        self.in_game = False
         if not on:
             self.lift()
         elif self.top_saved is None and self.cap_on and self.saved is None:

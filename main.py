@@ -78,6 +78,8 @@ def main() -> int:
     # (a run's first line: pc/report_zip.py splits the log into runs at "roms=... data=..." and reads the version from it)
     logging.info("roms=%s data=%s dry_run=%s version=%s", cfg.roms_dir, cfg.data_dir, cfg.dry_run, __version__)
     logging.info("canvas %sx%s, drawn x%g, profile %s", cfg.width, cfg.height, cfg.draw_scale, cfg.profile)   # (load_config ran before the log was set up)
+    from cartshelf import fb_layout
+    fb_layout.log_held()          # a crashed game's screen layout put back during load_config (fb_layout.py)
     if pc_build:
         from cartshelf.pc import autostart, data_move
         data_move.log_last(logging)               # (the rename's one-time move of the data folder, when it did anything)
@@ -136,10 +138,22 @@ def quick_exit(code) -> None:
     elif not isinstance(code, int):
         code = 1
     try:
-        import atexit
-        atexit._run_exitfuncs()
-    except BaseException:  # noqa: BLE001 - the exit code is what the start script needs
-        pass
+        from cartshelf import sounds
+        stuck = sounds.stuck()
+    except BaseException:  # noqa: BLE001
+        stuck = False
+    if stuck:   # (SP 4 2026-12-19, rc4: pygame's exit handler waited for good on SDL's audio thread stuck in ALSA)
+        logging.warning("exit %s without the exit handlers: the sound device is stuck closing", code)
+    else:
+        try:
+            import atexit
+            atexit._run_exitfuncs()
+        except BaseException:  # noqa: BLE001 - the exit code is what the start script needs
+            pass
+    _flush_and_exit(code)
+
+
+def _flush_and_exit(code) -> None:
     try:
         logging.shutdown()
         sys.stdout.flush()
@@ -157,6 +171,9 @@ def _term_handler() -> None:
     import signal
 
     def on_term(signum, frame):
+        if _TERM[0]:                  # a second TERM: the first didn't end it (SP 4 rc4: stuck in SDL's clean-up), end now
+            logging.warning("second SIGTERM: exit 143 now")
+            _flush_and_exit(143)
         _TERM[0] = True
         try:
             import pygame

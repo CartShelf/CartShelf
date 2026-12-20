@@ -129,9 +129,14 @@ def hints(pairs) -> pygame.Surface:
     ml = _ml()
     s = pygame.Surface((406, 26), pygame.SRCALPHA)
     x = 0
+
+    def wide(k):
+        return sum(max(round(20 * k), text(round(13 * k), hint_keys.name(key), ml.INK, True).get_width() + round(12 * k))
+                   + 6 + text(round(geom.HINT_WORDS * k), word, ml.CREAM, True).get_width() + 18 for key, word in pairs) - 18
+    k = hint_keys.fit_k(wide, s.get_width())                     # (Large / Largest: as big as the row holds; 26 px high holds 120 %)
     for key, word in pairs:
-        w = hint_keys.key(s, x, 13, key, 13, ml.INK, ml.CREAM, 20, 12, 20)
-        lab = text(geom.HINT_WORDS, word, ml.CREAM)
+        w = hint_keys.key(s, x, 13, key, 13, ml.INK, ml.CREAM, 20, 12, 20, k=k)
+        lab = text(round(geom.HINT_WORDS * k), word, ml.CREAM, True)
         s.blit(lab, (x + w + 6, 13 - lab.get_height() // 2))
         x += w + 6 + lab.get_width() + 18
     return s
@@ -256,6 +261,13 @@ def note(words: str) -> pygame.Surface:
 
 # -- Controls (the button mapper, owner's pick A5 2026-12-17) ----------------------------------------------------------------------
 CHIP_SIZE = 14
+
+
+def chip_size() -> int:
+    """The chips' letters at the Text size (owner 2026-12-18: the pad picture's buttons follow it too); the chip, its ring and the
+    gaps between chips grow with them (ctl_device), so nothing overlaps at Largest."""
+    from ..art import TEXT_SCALE
+    return round(CHIP_SIZE * TEXT_SCALE[0])
 CHIP_STATES = ("n", "s", "r", "rs", "q")      # normal, chosen (cream ring), changed (orange ring), both, waiting for a press
 
 
@@ -272,7 +284,10 @@ def ctl_device() -> tuple:
     top = oy - 10
     s = pygame.Surface((screen.PANEL_W, geom.CTL_HELP_Y - 4 - top), pygame.SRCALPHA)
     s.blit(dev, (ox, oy - top))
-    chip_h = CHIP_SIZE + 10 + 8
+    size = chip_size()
+    chip_h = size + 10 + 8
+    grow = max(0, size - CHIP_SIZE)              # Text size Large / Largest: the chips a little further apart
+    left_pitch, pitch = geom.CTL_LEFT_PITCH + grow, geom.CTL_PITCH + grow   # (rings 2 px apart at every size, as at Medium)
 
     def target(name):
         x, y = mh.PLACES["DPAD" if name == "D-pad" else name]
@@ -280,9 +295,9 @@ def ctl_device() -> tuple:
 
     anchors = {}
     for i, n in enumerate(geom.CTL_LEFT):
-        anchors[n] = (ox - 6, oy + 2 + i * geom.CTL_LEFT_PITCH + chip_h // 2, "r")
+        anchors[n] = (ox - 6, oy + 2 + i * left_pitch + chip_h // 2, "r")
     for i, n in enumerate(geom.CTL_RIGHT):
-        anchors[n] = (ox + dev.get_width() + 6, oy - 6 + i * geom.CTL_PITCH + chip_h // 2, "l")
+        anchors[n] = (ox + dev.get_width() + 6, oy - 6 - grow + i * pitch + chip_h // 2, "l")
     foot = oy + dev.get_height() + 4 + chip_h // 2
     for n in geom.CTL_FOOT:
         tx, _ = target(n)
@@ -303,8 +318,9 @@ def ctl_chip(label: str, state: str = "n") -> pygame.Surface:
     from .. import menu_held as mh
     from ..art import text
     ml = _ml()
-    words = text(CHIP_SIZE, "?" if state == "q" else label, mh.CHIP_INK)
-    h = CHIP_SIZE + 10
+    size = chip_size()
+    words = text(size, "?" if state == "q" else label, mh.CHIP_INK, True)    # (size is the Text size's already)
+    h = size + 10
     chip = pygame.Surface((max(h, words.get_width() + 16), h), pygame.SRCALPHA)
     pygame.draw.rect(chip, mh.CHIP, chip.get_rect(), border_radius=h // 2)
     chip.blit(words, ((chip.get_width() - words.get_width()) // 2, (h - words.get_height()) // 2))
@@ -335,8 +351,10 @@ SCOPE_WORDS = {"game": "This game", "system": "Every game on this system"}   # "
 
 def ctl_help_words(key: str) -> str:
     from . import menu
+    if key in menu.CTL_HELP:                      # (first: "press_hold" & co. are their own sentences)
+        return menu.CTL_HELP[key]
     if key.startswith("press_"):
-        return f"Press the button that {key[6:]} should act as. The same button again: back to normal."
+        return f"Press the button {key[6:]} should act as ({key[6:]} again: back to normal). MENU cancels."
     if key.startswith("none_"):
         return f"Nothing does {key[5:]} in this game now. {menu.CTL_HELP['pick']}"
     return menu.CTL_HELP.get(key, "")
@@ -379,20 +397,81 @@ def ctl_hold_base(label: str, i: int, chosen: bool) -> pygame.Surface:
     return _ml()._row(Item(label, "action", right=" "), i, chosen, screen.PANEL_W - 48)
 
 
-def ctl_hold_words(verb: str, pointer: str) -> pygame.Surface:
-    """A hold row's words around its chip: "hold [chip] aim with Face buttons"."""
+_HOLD_LAYOUT: dict = {}
+
+
+def hold_layout(game) -> tuple:
+    """(chip x, words x, words' size, "hold" shown, two lines) of a game's hold rows at Large / Largest (owner 2026-12-18:
+    buttons and words grow, never collide, never leave the row). The chip clears the widest row name and its "hold", and the
+    words start after the widest chip a remap can make. The biggest words that fit (the shelf's hint row rule, at worst Medium's
+    size), at each size the first that fits of: one line > two lines ("aim with" over "Face buttons") > two lines without the
+    word "hold" (the section is "Hold buttons" already); past Medium's size only as a last resort (12, 11 px).
+    At Small / Medium: geom's table, as before, unless the widest chip would cover the words (Galaxy with SELECT / START,
+    owner 2026-12-18: buttons never collide): then fitted the same way at that size."""
+    from ..art import TEXT_SCALE, font, text
+    from . import controls, kit, screen
+    k = TEXT_SCALE[0]
+    x0, gap0 = geom.CTL_HOLD_AT.get(game, (geom.CTL_HOLD_CHIP_X, geom.CTL_HOLD_WORDS_GAP))
+    key = (game, k)
+    if key not in _HOLD_LAYOUT:
+        ml = _ml()
+        chip = max(ctl_chip(label).get_width() for label in kit.ctl_labels())    # (the widest a remap can make it)
+        if k <= 1.0 and gap0 >= chip + 6:                                # Small / Medium: the table, when even SELECT clears
+            _HOLD_LAYOUT[key] = (x0, x0 + gap0, round(13 * k), True, False)  # its words (Pikmin; Galaxy's 46 didn't: fitted)
+            return _HOLD_LAYOUT[key]
+        rows = controls.HOLD_ROWS.get(game, ())
+        end = screen.PANEL_W - 48 - 6                                    # the row's right edge, a little clear
+        name = max((font(ml.Px(20)).size(label)[0] for _, label, _, _ in rows), default=0) + ml.Px(20)
+
+        def place(size, with_hold, two):
+            hold = text(size, "hold", ml.DIM, True).get_width() + 6 if with_hold else 0
+            x = max(x0, name + 10 + hold) if with_hold else name + 10
+            wx = x + chip + 10
+            right = max((wx + _words_w(verb, pointer, size, two) for _, _, verb, pointer in rows), default=wx)
+            return (x, wx, size, with_hold, two), right <= end
+
+        sizes = list(dict.fromkeys(round(13 * s / 100) for s in range(round(k * 100), 99, -5))) or [round(13 * k)]
+        tries = [(n, h, two) for n in sizes for h, two in ((True, False), (True, True), (False, True))] + \
+            [(n, False, True) for n in (12, 11) if n < sizes[-1]]        # (the biggest words first: the setting's point)
+        for size, with_hold, two in tries:
+            got, fits = place(size, with_hold, two)
+            if fits:
+                break
+        _HOLD_LAYOUT[key] = got
+    return _HOLD_LAYOUT[key]
+
+
+def _words_w(verb: str, pointer: str, size: int, two: bool = False) -> int:
     from ..art import text
+
+    def w(part):
+        return sum(text(size, word, (0, 0, 0), True).get_width() + 4 for word in part.split())
+    return max(w(verb), w(pointer)) if two else w(verb) + w(pointer) + 2
+
+
+def ctl_hold_words(verb: str, pointer: str, game: str | None = None) -> pygame.Surface:
+    """A hold row's words around its chip: "hold [chip] aim with Face buttons" (Large / Largest: hold_layout)."""
+    from ..art import TEXT_SCALE, text
     from . import screen
     ml = _ml()
     w = screen.PANEL_W - 48
-    s = pygame.Surface((w, 24), pygame.SRCALPHA)
-    hold = text(13, "hold", ml.DIM)
-    s.blit(hold, (geom.CTL_HOLD_CHIP_X - 6 - hold.get_width(), 12 - hold.get_height() // 2))
-    x = geom.CTL_HOLD_CHIP_X + 46
-    for words, col in ((verb, ml.DIM), (pointer, ml.GREY)):
+    chip_x, x, size, with_hold, two = hold_layout(game)
+    printed = True                                    # (hold_layout's size is final: the Text size is in it)
+    h = 24 if not two else 2 * text(size, "Ag", ml.DIM, True).get_height() + 2
+    s = pygame.Surface((w, h), pygame.SRCALPHA)
+    mid = h // 2
+    if with_hold:
+        hold = text(size, "hold", ml.DIM, printed)
+        s.blit(hold, (chip_x - 6 - hold.get_width(), mid - hold.get_height() // 2))
+    left = x
+    lines = ((verb, ml.DIM, mid // 2 + 1), (pointer, ml.GREY, mid + mid // 2 - 1)) if two else \
+        ((verb, ml.DIM, mid), (pointer, ml.GREY, mid))
+    for words, col, y in lines:
+        if two:
+            x = left
         for word in words.split():            # (one word at a time: the small font's spaces are narrow)
-            t = text(13, word, col)
-            s.blit(t, (x, 12 - t.get_height() // 2))
+            t = text(size, word, col, printed)
+            s.blit(t, (x, y - t.get_height() // 2))
             x += t.get_width() + 4
         x += 2
     return s
@@ -413,13 +492,15 @@ def ctl_extra(c, v: dict) -> None:
     if rows:
         c.blit(ctl_extra_head(), (24, geom.CTL_EXTRA_HEAD_Y))
     y = geom.CTL_EXTRA_TOP
+    chip_x = hold_layout(v.get("hold_game"))[0]
     for i, (key, label, verb, pointer) in enumerate(rows):
         c.blit(ctl_hold_base(label, 1, sel == "hold:" + key), (24, y))
         mid = y + _ml().ROW_PITCH // 2 - 2
-        c.blit(ctl_hold_words(verb, pointer), (24, mid - 12))
+        words = ctl_hold_words(verb, pointer, v.get("hold_game"))
+        c.blit(words, (24, mid - words.get_height() // 2))
         label_now, state = controls.hold_state(v, key)
         p = ctl_chip(label_now, state)
-        c.blit(p, (24 + geom.CTL_HOLD_CHIP_X, mid - p.get_height() // 2))
+        c.blit(p, (24 + chip_x, mid - p.get_height() // 2))
         y += geom.CTL_EXTRA_PITCH
     if v.get("speed") is not None:
         c.blit(ctl_speed_row(int(v["speed"]), sel == "speed", v.get("speed_kind", "gptk")), (24, y))

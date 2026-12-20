@@ -164,11 +164,22 @@ def sdl_down(joy) -> set:
     return out
 
 
+def close_on_thread(devices) -> None:
+    """Closes the devices on a daemon thread (os.close lets go of the GIL); never blocks the caller."""
+    import threading
+
+    def run():
+        for d in devices:
+            d.close()
+    threading.Thread(target=run, name="pad-close", daemon=True).start()
+
+
 class RealPads:
     """The real state of every open pad: `down()` = the signatures down now (all pads together), or None when nothing can say."""
 
-    def __init__(self, devices: str = DEVICES, opener=None, ioctl=None):
+    def __init__(self, devices: str = DEVICES, opener=None, ioctl=None, close_later=None):
         self.devices, self.opener, self.ioctl = devices, opener, ioctl
+        self.close_later = close_later or close_on_thread   # how a reopen lets go of the old devices
         self.pads: list = []          # (pygame joystick, [Device], kinds read from the kernel)
 
     def close(self) -> None:
@@ -178,8 +189,13 @@ class RealPads:
         self.pads = []
 
     def open(self, joysticks, log=None) -> None:
-        """Pairs each pygame joystick with its event device(s) by name (Linux only; elsewhere SDL's state alone)."""
-        self.close()
+        """Pairs each pygame joystick with its event device(s) by name (Linux only; elsewhere SDL's state alone).
+        The old devices are closed off the main thread: an evdev close took 50-110 ms on the SP (12-19, the first moving
+        frame after start-up's JOYDEVICEADDED). Nothing reads them any more once they are out of self.pads."""
+        old = [d for _joy, devs, _k in self.pads for d in devs]
+        self.pads = []
+        if old:
+            self.close_later(old)
         linux = os.path.exists(self.devices)
         for joy in joysticks:
             devs, kinds = [], ""

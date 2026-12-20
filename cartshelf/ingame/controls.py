@@ -51,16 +51,24 @@ def is_galaxy(system_id: str, path: str) -> bool:
 # Only HELD modes get rows (hold a button: the others do something else); plain moves are on the drawing. The port reads them from
 # its cartshelf-controls.json (Galaxy thread's spec): {"version": 1, "map": {action: button the PORT sees}} -- the port sees the
 # buttons after our layer, so a hold on the case's L1 with L1 acting as R1 is written "r1". Polled once a second by the port.
-HOLD_ROWS = {"galaxy": (("aim_face", "Aim while running", "aim with", "Face buttons"),
+HOLD_ROWS = {"pikmin": (("cstick_face", "Direct the Pikmin", "steer with", "Face buttons"),      # (Pikmin 1 and 2: one set)
+                        ("dpad_dpad", "GameCube D-pad", "on the", "D-pad")),
+             "galaxy": (("aim_face", "Aim while running", "aim with", "Face buttons"),
                         ("aim_dpad", "Aim standing still", "aim with", "D-pad"),
                         ("camera_dpad", "Turn camera", "turn with", "D-pad"),
                         ("collect_star_bits", "Collect star bits", "", ""))}
-HOLD_DEFAULTS = {"galaxy": {"aim_face": "R1", "aim_dpad": "R2", "camera_dpad": "L2", "collect_star_bits": "NONE"}}
+HOLD_DEFAULTS = {"pikmin": {"cstick_face": "L2", "dpad_dpad": "SELECT"},
+                 "galaxy": {"aim_face": "R1", "aim_dpad": "R2", "camera_dpad": "L2", "collect_star_bits": "NONE"}}
 HOLD_CHOICES = ("L1", "R1", "L2", "R2")
-ROW_CHOICES = {"collect_star_bits": ("NONE", "R1", "R2")}      # (None: pressing its button again)
-ALL_CHOICES = HOLD_CHOICES + ("NONE",)
+PIKMIN_CHOICES = ("L1", "R1", "L2", "R2", "SELECT", "NONE")
+ROW_CHOICES = {"collect_star_bits": ("NONE", "R1", "R2"),       # (None: pressing its button again)
+               "cstick_face": PIKMIN_CHOICES, "dpad_dpad": PIKMIN_CHOICES}
+ALL_CHOICES = HOLD_CHOICES + ("SELECT", "NONE")
 PORT_FILE = "cartshelf-controls.json"
 GALAXY_DIR = "smgown"
+# our ports that read cartshelf-controls.json: (which game's rows, its folder next to the launcher) by the launcher's name. Pikmin
+# (Pikmin thread 2026-12-17): Pikmin.sh -> pikmin1, Pikmin2.sh -> pikmin2; the support file is new in Pikmin 1 v9l / Pikmin 2 17j.
+# A hold button there LOSES its own job (L2 takes it over where it can): the rows say so.
 # galaxy156+: this file next to the program lists the holds that version knows and the slider's range; none = no special rows
 SUPPORT_FILE = "cartshelf-controls-support.json"
 # the Pointer speed slider: (lowest, highest, step, unit, default). "gptk": PortMaster ports whose pointer moves with the D-pad
@@ -72,9 +80,23 @@ def choices(key: str) -> tuple:
     return ROW_CHOICES.get(key, HOLD_CHOICES)
 
 
-def _support(path: str) -> dict | None:
+def hold_port(system_id: str, path: str):
+    """(rows' game, the port's folder) for our ports that may read cartshelf-controls.json; None for every other game."""
+    if system_id != "ports":
+        return None
+    stem = os.path.splitext(os.path.basename(str(path or "")))[0].lower()
+    if is_galaxy(system_id, path):
+        return "galaxy", GALAXY_DIR
+    if stem.replace(" ", "") in ("pikmin2",) or stem.startswith("pikmin 2") or stem.startswith("pikmin2"):
+        return "pikmin", "pikmin2"
+    if stem == "pikmin" or stem.startswith("pikmin 1") or stem.startswith("pikmin1"):
+        return "pikmin", "pikmin1"
+    return None
+
+
+def _support(path: str, folder: str = GALAXY_DIR) -> dict | None:
     try:
-        with open(os.path.join(os.path.dirname(str(path)), GALAXY_DIR, SUPPORT_FILE), encoding="utf-8") as f:
+        with open(os.path.join(os.path.dirname(str(path)), folder, SUPPORT_FILE), encoding="utf-8") as f:
             got = json.load(f)
         return got if isinstance(got, dict) else {}
     except (OSError, ValueError):
@@ -111,10 +133,12 @@ def _speed_range(support: dict) -> tuple | None:
 
 
 def hold_game(system_id: str, path: str) -> str | None:
-    """"galaxy" when this is our Galaxy port and it reads the file (its support file is there); else None (no special rows)."""
-    if not is_galaxy(system_id, path):
+    """"galaxy" / "pikmin" when this is one of our ports and it reads the file (its support file is there); else None (no special
+    rows: an older port, or any other game)."""
+    got = hold_port(system_id, path)
+    if got is None:
         return None
-    return "galaxy" if _support(path) is not None else None
+    return got[0] if _support(path, got[1]) is not None else None
 
 
 def clean_holds(game: str | None, holds, known=None) -> dict:
@@ -128,7 +152,8 @@ def clean_holds(game: str | None, holds, known=None) -> dict:
 
 
 def port_file(game: str | None, path: str) -> str:
-    return os.path.join(os.path.dirname(str(path)), GALAXY_DIR, PORT_FILE) if game == "galaxy" else ""
+    got = hold_port("ports", path)
+    return os.path.join(os.path.dirname(str(path)), got[1], PORT_FILE) if game and got and got[0] == game else ""
 
 
 def write_port_file(ctl: dict) -> bool:
@@ -303,7 +328,11 @@ def for_game(data_dir, key: str, system_id: str, system_name: str, path: str) ->
     out = {"own": False, "map": mapping, "scope": scope, "key": key, "system": system_id, "system_name": system_name}
     game = hold_game(system_id, path)
     if game:
-        support = _support(path) or {}
+        from .. import private_mode
+        if not private_mode.hold_rows_allowed(game, data_dir):
+            game = None           # (a private port's rows: private mode only; then it is a port like any other)
+    if game:
+        support = _support(path, hold_port(system_id, path)[1]) or {}
         known = _known(support)
         rows = [list(r) for r in HOLD_ROWS[game] if known is None or r[0] in known]
         out.update(hold_game=game, holds=clean_holds(game, store.get("holds", {}).get(key), {r[0] for r in rows}),

@@ -151,8 +151,10 @@ CTL_HELP = {
     "dpad": "The D-pad stays as it is. Any other button can act as a D-pad way.",
     "own": "This game has its own Controls page in its menu, so its buttons are changed there.",
     "hold": "Press A, then the button to hold: L1, R1, L2 or R2. Only when the game starts from CartShelf.",
-    "press_hold": "Press L1, R1, L2 or R2. A button another row holds: the two swap.",
-    "press_hold_none": "Press R1 or R2. Its button again: none.",
+    "press_hold": "Press L1, R1, L2 or R2. A button another row holds: the two swap MENU cancels.",
+    "press_hold_none": "Press R1 or R2. Its button again: none MENU cancels.",
+    "hold_loses": "Press A, then the button to hold. In Pikmin that button stops doing its own job (L2 takes it over if it can).",
+    "press_hold_pikmin": "Press L1, R1, L2, R2 or SELECT. Its button again: none. Another row's button: the two swap MENU cancels.",
     "speed_live": "How fast the pointer moves. Left / Right changes it; the game takes it at once.",
     "speed": "How fast the pointer moves. Left / Right changes it.",
     "speed_port": "How fast the pointer moves. Left / Right changes it; the game takes it at its next start.",
@@ -479,6 +481,14 @@ class Menu(_Plain):
             return ("capture", c)
         return None
 
+    def ctl_cancel(self) -> bool:
+        """MENU while the Controls tab waits for a button: nothing changes (owner 12-19: B and the D-pad are real choices there,
+        so they can't cancel; MENU is never remapped). True when a wait was cancelled (drawn again)."""
+        if self.tab == geom.TAB_CTL and self.capture:
+            self.capture = False
+            return True
+        return False
+
     def _ctl_capture(self, code: int):
         """A button pressed after A: the chosen button now acts as it (itself = back to normal). Anything else: nothing yet."""
         name = CODE_NAMES.get(code)
@@ -521,8 +531,11 @@ class Menu(_Plain):
         c = self.csel
         if c.startswith("hold:"):
             from .controls import choices
+            pikmin = self.ctl.get("hold_game") == "pikmin"
             if not self.capture:
-                return "hold"
+                return "hold_loses" if pikmin else "hold"
+            if pikmin:
+                return "press_hold_pikmin"
             return "press_hold_none" if "NONE" in choices(c[5:]) else "press_hold"
         if c == "speed":
             return "speed_live" if self.ctl.get("speed_kind") == "galaxy" else "speed_port"
@@ -559,7 +572,7 @@ class Menu(_Plain):
                         else "main",
                         "holds": dict(self.ctl.get("holds") or {}), "hold_rows": list(self.ctl.get("hold_rows") or []),
                         "speed": self.ctl.get("speed"), "speed_default": self.ctl.get("speed_default"),
-                        "speed_kind": self.ctl.get("speed_kind", "gptk")},
+                        "speed_kind": self.ctl.get("speed_kind", "gptk"), "hold_game": self.ctl.get("hold_game")},
                 "rows": [{"key": r.key, "label": r.label, "kind": r.kind, "value": r.value, "right": r.right, "help": r.help,
                           **({"help_key": r.help_key} if r.help_key else {}),
                           "off": r.off, "words": (f"< {words_of(r)} >" if i == self.sel and r.kind == "choice" else words_of(r))}

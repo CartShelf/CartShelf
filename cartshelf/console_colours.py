@@ -512,14 +512,27 @@ def recolour(pic: pygame.Surface, sid: str, rgb, finish: str = SOLID) -> pygame.
 
 # -- what can be read on it ----------------------------------------------------------------------------------------------------
 
+def _linear(c) -> float:
+    return c / 255 / 12.92 if c / 255 <= 0.03928 else ((c / 255 + 0.055) / 1.055) ** 2.4
+
+
+_LINEAR = [_linear(c) for c in range(256)]   # the same numbers, worked out once (ink() reads ~800 pixels: SP 4 2026-12-19, ~110 ms)
+
+
 def luminance(rgb) -> float:
-    v = [c / 255 / 12.92 if c / 255 <= 0.03928 else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in rgb[:3]]
+    v = [_LINEAR[c] if type(c) is int and 0 <= c < 256 else _linear(c) for c in rgb[:3]]
     return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
 
 
-def contrast(a, b) -> float:
-    la, lb = sorted((luminance(a), luminance(b)), reverse=True)
+def _ratio(la: float, lb: float) -> float:
+    """contrast() from two luminances (the same sum)."""
+    if la < lb:
+        la, lb = lb, la
     return (la + 0.05) / (lb + 0.05)
+
+
+def contrast(a, b) -> float:
+    return _ratio(luminance(a), luminance(b))
 
 
 def under_text(layer: pygame.Surface) -> list:
@@ -536,7 +549,10 @@ def ink(layer: pygame.Surface) -> tuple:
     """(text colour, the battery's fill or None = its green): the better of near-black and white on this plastic, on average."""
     from .battery_icon import GREEN, GREEN_ON_LIGHT
     px = under_text(layer)
-    mean = [sum(contrast(t, p) for p in px) / len(px) for t in (NEAR_BLACK, WHITE)]
+    seen: dict = {}
+    lums = [seen.get(p) if p in seen else seen.setdefault(p, luminance(p)) for p in px]    # (each plastic colour once)
+    mean = [sum(_ratio(lt, lp) for lp in lums) / len(px) for lt in (luminance(NEAR_BLACK), luminance(WHITE))]
     text = NEAR_BLACK if mean[0] >= mean[1] else WHITE
     green = GREEN_ON_LIGHT if text is NEAR_BLACK else GREEN
-    return text, (text if sum(contrast(green, p) for p in px) / len(px) < DULL else None)
+    lg = luminance(green)
+    return text, (text if sum(_ratio(lg, lp) for lp in lums) / len(px) < DULL else None)
