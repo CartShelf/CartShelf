@@ -91,7 +91,7 @@ class Config:
     ingame_menu: bool = True   # the SP: a tap of MENU in a game opens CartShelf's menu in front of it (cartshelf/ingame/)
     ingame_look: str = "themed"  # its background: "themed" = the user's own wall / desk (R1), "black" = the plain dark panel (owner 2026-12-01)
     ingame_keep_running: bool = False  # the game behind the open menu: False = Pause game (frozen), True = Keep running (owner 2026-12-03; watcher.RUN_KEY)
-    gpu_carts: bool = False   # turned 3D carts drawn by the GPU (gpu_carts.py; 2026-12-20 prototype, SP test only)
+    gpu_carts: bool | None = None   # turned 3D carts drawn by the GPU (gpu_carts.py): None = on on Knulli, else off
     sleep_never: bool = False  # the SP, for testing only (System > Advanced): Knulli never puts it to sleep by itself (knulli_saver.py)
     sleep_control: bool = True  # the SP: CartShelf sets Knulli's dimming / sleep (knulli_saver.py); a new install: Off until chosen (welcome.py)
     welcome: str = ""         # the SP's first-launch page (welcome.py): "pending" on a new install until Continue, then "done"

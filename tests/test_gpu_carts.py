@@ -25,6 +25,24 @@ class GpuCartsOff(unittest.TestCase):
             if old is not None:
                 os.environ["CARTSHELF_GPU_CARTS"] = old
 
+    def test_not_set_means_on_on_knulli_only(self):
+        old = os.environ.pop("CARTSHELF_GPU_CARTS", None)
+        cfg = _Cfg()
+        cfg.gpu_carts = None
+        keep = gpu_carts.KNULLI_CONF
+        try:
+            gpu_carts.KNULLI_CONF = __file__                  # a file that is there: "Knulli"
+            self.assertTrue(gpu_carts.wanted(cfg))
+            gpu_carts.KNULLI_CONF = "/nowhere/knulli.conf"
+            self.assertFalse(gpu_carts.wanted(cfg))
+            cfg.gpu_carts = False                             # config.json's own choice wins
+            gpu_carts.KNULLI_CONF = __file__
+            self.assertFalse(gpu_carts.wanted(cfg))
+        finally:
+            gpu_carts.KNULLI_CONF = keep
+            if old is not None:
+                os.environ["CARTSHELF_GPU_CARTS"] = old
+
     def test_env_wins_over_config(self):
         cfg = _Cfg()
         cfg.gpu_carts = True

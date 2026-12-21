@@ -54,11 +54,19 @@ class _Rect(ctypes.Structure):
     _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int), ("w", ctypes.c_int), ("h", ctypes.c_int)]
 
 
+KNULLI_CONF = "/userdata/system/knulli.conf"
+
+
 def wanted(cfg) -> bool:
+    """CARTSHELF_GPU_CARTS=1/0 first, then config.json "gpu_carts": true/false; not set = on on Knulli (owner's pick
+    2026-12-21: on by default on Knulli SPs, after SP 6 g2 met 17 ms) and off elsewhere (muOS, ROCKNIX, PCs)."""
     env = os.environ.get("CARTSHELF_GPU_CARTS")
     if env is not None:
         return env == "1"
-    return bool(getattr(cfg, "gpu_carts", False))
+    v = getattr(cfg, "gpu_carts", None)
+    if v is not None:
+        return bool(v)
+    return os.path.isfile(KNULLI_CONF)
 
 
 def _sdl_path():
