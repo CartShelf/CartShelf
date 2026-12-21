@@ -417,7 +417,8 @@ def draw_media(r, c, app, shelf, off) -> dict:
                     st["x"] += math.copysign(1, i - sel) * r.w * 0.75 * (1 - others)
         items.append((ad, g, kind, st))
 
-    if animate and abs(sel - cam) < 1e-3 and not (focus or ent):       # standing still: make the next move's turns
+    from .gpu_carts import GPU
+    if animate and abs(sel - cam) < 1e-3 and not (focus or ent) and not GPU.active:   # standing still: make the next move's turns (CPU turns only)
         for d_rest in (0, 1, -1, 2, -2):
             i = sel + d_rest
             if 0 <= i < n and tilt3d.wanted(games[i].system.media):
@@ -449,6 +450,8 @@ def draw_media(r, c, app, shelf, off) -> dict:
                 continue
         if app.jump_tab is not None and g is app.game:           # the tab after a jump, behind its cart
             jump_tab.draw(c, app, g, st["x"], FLOOR - st["h"] - st["lift"])
+        if GPU.active and _on_gpu(st):
+            c = GPU.split(c)                                     # the first turned cart: the rest goes on the layer above
         _draw_item(r, c, g, kind, st, FLOOR)
     player = getattr(app, "video", None)     # video snaps on the label (video.py, 2026-11-22)
     if player is not None and move is None and not getattr(player, "behind", False):
@@ -736,6 +739,10 @@ def _draw_item(r, c, g, kind, st, floor):
         return
     h = st["h"] * st["zoom"]
     surf = None
+    from .gpu_carts import GPU
+    if GPU.split_done and _on_gpu(st):
+        _gpu_item(r, c, g, st, floor, h, GPU)
+        return
     if (st.get("yaw") or st.get("pitch")) and pointer.SQUEEZE[0] is None:
         # turns are kept at one size (the picked cart's) and scaled once: no flat picture made at this size too
         # (always the picked, undimmed picture: it is the one art keeps exact; a neighbour's turn is dimmed once when made)
@@ -780,6 +787,36 @@ def _draw_item(r, c, g, kind, st, floor):
         c.set_clip(None)
     if pointer.ACTIVE[0] and st["alpha"] > 0.5:       # mouse / touch (pointer.py; PC only): this cart is here
         pointer.hit((st["x"] - w_ / 2, cy - h_ / 2, w_, h_), "item", st.get("i"))
+
+
+def _on_gpu(st) -> bool:
+    """A turned cart the GPU draws (gpu_carts.py): turned, not clipped, not under a finger."""
+    return bool(st.get("yaw") or st.get("pitch")) and st["clip"] is None and pointer.SQUEEZE[0] is None
+
+
+def _gpu_item(r, c, g, st, floor, h, gpu) -> None:
+    """_draw_item for a turned cart on the GPU: its shadow on the canvas below, the cart queued for the GPU, its stickers
+    and seal on the layer above (`c`), on the cart's front as on the CPU path."""
+    ref = r.art.get(g, st["ref_h"], real=st.get("real", False))
+    k = h / st["ref_h"]
+    flat = (round(ref.get_width() * k), round(ref.get_height() * k))
+    cy = st["cy"] if "cy" in st else floor - st["h"] / 2 - st["lift"]
+    if st["shadow"]:
+        sw = media_size(g.system.media, st["h"])[0] * 1.1
+        lift = max(0.0, st["lift"])
+        if scale.S != 1:
+            lift /= scale.S
+        sh = shadow(int(sw), int(max(20, 110 - lift * 2.5) * st["alpha"]))
+        gpu.below.blit(sh, (st["x"] - sw / 2, floor - P(8)))
+    media = g.system.media
+    gpu.cart(g.key, ref, tilt3d.MEDIA.get(media, 0.12), tilt3d._outline(ref, (g.key, False)), tilt3d._edge_colour(ref),
+             st["x"], cy, flat[0], st.get("yaw", 0.0), st.get("pitch", 0.0), st["dim"], st["alpha"], tilt3d.FOCAL)
+    fw_, fh_ = flat
+    if st.get("app") is not None:
+        star_sticker.draw(c, st["app"], g, pygame.Rect(int(st["x"] - fw_ / 2), int(cy - fh_ / 2), fw_, fh_), st["alpha"], st["dim"])
+    _award_seal(c, g, pygame.Rect(int(st["x"] - fw_ / 2), int(cy - fh_ / 2), fw_, fh_), st["alpha"], st.get("app"))
+    if pointer.ACTIVE[0] and st["alpha"] > 0.5:
+        pointer.hit((st["x"] - fw_ / 2, cy - fh_ / 2, fw_, fh_), "item", st.get("i"))
 
 
 def _award_seal(c, g, cart: pygame.Rect, alpha: float, app=None) -> None:

@@ -91,6 +91,7 @@ class Config:
     ingame_menu: bool = True   # the SP: a tap of MENU in a game opens CartShelf's menu in front of it (cartshelf/ingame/)
     ingame_look: str = "themed"  # its background: "themed" = the user's own wall / desk (R1), "black" = the plain dark panel (owner 2026-12-01)
     ingame_keep_running: bool = False  # the game behind the open menu: False = Pause game (frozen), True = Keep running (owner 2026-12-03; watcher.RUN_KEY)
+    gpu_carts: bool = False   # turned 3D carts drawn by the GPU (gpu_carts.py; 2026-12-20 prototype, SP test only)
     sleep_never: bool = False  # the SP, for testing only (System > Advanced): Knulli never puts it to sleep by itself (knulli_saver.py)
     sleep_control: bool = True  # the SP: CartShelf sets Knulli's dimming / sleep (knulli_saver.py); a new install: Off until chosen (welcome.py)
     welcome: str = ""         # the SP's first-launch page (welcome.py): "pending" on a new install until Continue, then "done"
@@ -141,7 +142,7 @@ _JSON_KEYS = {
     "poweroff_command", "reboot_command", "clock_24h", "show_hints", "start_on", "animations", "motion",
     "sharp_scaling", "shelf_name", "sounds", "vibration", "warmth", "text_size", "cart_art", "console_art", "system_icons",
     "display_mode", "last_full_mode", "rom_setup", "games_zoom", "systems_zoom", "shelf_sorts", "quick_start", "game_memory", "game_memory_games", "ingame_menu", "ingame_look", "ingame_keep_running", "video_snaps", "demo", "systems_sort", "system_icon_colours",
-    "backdrop", "steam_trailers", "epic_covers", "pause_when", "all_games_shelf", "screensaver_minutes", "screensaver_blank_s", "sleep_never", "sleep_control", "welcome", "screensaver_style", "screensaver_dark_m", "idle_backlight", "kiosk", "kiosk_touch", "thumb_arrows", "kiosk_combo", "press_lock", "press_lock_code", "new_games_shelf", "demo_games", "shown_systems", "empty_systems", "hidden_systems", "file_names", "add_button", "shelf_filters", "ra_view", "ra_sort", "port_ach_sort",
+    "backdrop", "steam_trailers", "epic_covers", "pause_when", "all_games_shelf", "screensaver_minutes", "screensaver_blank_s", "sleep_never", "gpu_carts", "sleep_control", "welcome", "screensaver_style", "screensaver_dark_m", "idle_backlight", "kiosk", "kiosk_touch", "thumb_arrows", "kiosk_combo", "press_lock", "press_lock_code", "new_games_shelf", "demo_games", "shown_systems", "empty_systems", "hidden_systems", "file_names", "add_button", "shelf_filters", "ra_view", "ra_sort", "port_ach_sort",
 }
 
 

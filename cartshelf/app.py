@@ -627,7 +627,17 @@ class App:
             orientation.free()                 # SDL has just locked it to this shape
             pygame.mouse.set_visible(False)
         elif on_device():   # the handheld: exactly as always
-            if self.cfg.fullscreen:
+            from . import gpu_carts
+            if self.cfg.fullscreen and gpu_carts.wanted(self.cfg) and os.environ.get("CARTSHELF_GPU_CARTS_SCALED", "1") == "1":
+                # turned carts on the GPU (gpu_carts.py, prototype): the same screen through SDL's own renderer, so the
+                # carts can be drawn on it; the CPU path (pygame.display.flip) uploads the canvas exactly as SDL did before
+                try:
+                    self.window = pygame.display.set_mode((self.cfg.width, self.cfg.height), pygame.FULLSCREEN | pygame.SCALED)
+                except pygame.error as exc:
+                    log.warning("gpu carts: SCALED screen refused (%s): the plain one", exc)
+                    self.window = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+                pygame.mouse.set_visible(False)
+            elif self.cfg.fullscreen:
                 self.window = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
                 pygame.mouse.set_visible(False)
             else:
@@ -675,6 +685,9 @@ class App:
         fmt = (self.window.get_bitsize(), tuple(self.window.get_masks()))
         log.info("screen: %s, %sx%s, %s bits, masks %s", pygame.display.get_driver(),
                  *self.window.get_size(), fmt[0], fmt[1])
+        from .gpu_carts import GPU
+        GPU.attach(self.cfg)
+        log.info("gpu carts: %s%s", GPU.why, f" ({GPU.driver})" if GPU.driver else "")
         first = getattr(self, "_screen_fmt", None)
         if first is None:
             self._screen_fmt = fmt
@@ -1021,7 +1034,9 @@ class App:
             self._shown = display_mode.gpu_shown(self._gpu, low, lift)
         frame_times.cut("present_blit")
         frame_times.look(self.canvas, self)   # the region mode only (`frames regions`): this frame against the last, untimed
-        pygame.display.flip()
+        from .gpu_carts import GPU
+        if not GPU.present():                 # a frame with turned carts on the GPU is shown by gpu_carts (its own layers)
+            pygame.display.flip()
         frame_times.cut("flip")
 
     # -- library ------------------------------------------------------------

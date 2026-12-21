@@ -126,6 +126,31 @@ def where(app) -> str:
     return f"{what} data={app.cfg.data_dir} frames={'on' if frame_times.on() else 'off'}"
 
 
+@command("gpu", "turned carts on the GPU (gpu_carts.py, prototype): status | on | off (A/B in one run; the screen stays SCALED) | "
+                "reset (zero the counters)")
+def _gpu(app, args, reply):
+    import pygame
+    from .gpu_carts import GPU
+    if args == ["off"]:
+        GPU.paused = True
+        return reply("ok gpu off: turned carts on the CPU (tilt3d)")
+    if args == ["on"]:
+        if not GPU.ren:
+            return reply(f"error gpu unavailable: {GPU.why}")
+        GPU.paused = False
+        return reply("ok gpu on")
+    if args == ["reset"]:
+        GPU.stats.update(frames=0, uploads=0, ms=0.0)
+        return reply("ok gpu counters zeroed")
+    if args not in ([], ["status"]):
+        return reply("error gpu takes status, on, off or reset")
+    st = GPU.stats
+    avg = st["ms"] / st["frames"] if st["frames"] else 0.0
+    reply(f"ok gpu {'paused' if GPU.paused and GPU.ren else GPU.why} renderer={GPU.driver or '-'} frames={st['frames']} "
+          f"present_avg_ms={avg:.2f} uploads={st['uploads']} pygame={pygame.version.ver} sdl={'.'.join(map(str, pygame.get_sdl_version()))} "
+          f"video={pygame.display.get_driver()}")
+
+
 @command("restart", "restart the handheld exactly like START > Quit > Reboot")
 def _restart(app, args, reply):
     if args:

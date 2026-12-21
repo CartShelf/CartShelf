@@ -960,6 +960,8 @@ class Renderer:
 
     def draw(self, c: pygame.Surface, app) -> None:
         self._fm = {}        # this frame's bottom / bar values (_once): the same all frame, asked for ~12 times
+        from .gpu_carts import GPU
+        GPU.active = GPU.split_done = False   # only a plain shelf frame turns it on (_draw)
         try:
             self._draw(c, app)
         finally:
@@ -1081,7 +1083,11 @@ class Renderer:
             self._demo_note(c, app)
         else:
             self.wall_dy = 0                   # the normal shelf: the house wall as drawn (compact_look moves it)
+            from .gpu_carts import GPU         # turned carts on the GPU (gpu_carts.py): plain shelf frames only
+            GPU.begin(app, app.menu is None and not app.entry and not app.wizard and not getattr(app, "whats_new", None)
+                      and getattr(app, "jump_tab", None) is None)
             self._scene(c, app)
+            c = GPU.after(c)                   # (the clear layer above the GPU's carts, if this frame has any)
             self._demo_note(c, app)
             line = getattr(app, "ffmpeg_line", None)
             if line is not None and line.state is not None:
@@ -1475,6 +1481,8 @@ class Renderer:
                     self._hints(c, HOME_COLOUR_HINTS if app.console_colours_here() else HOME_HINTS, hint_mid)
             else:
                 frame = self._media(c, app, shelf, off)
+                from .gpu_carts import GPU
+                c = GPU.after(c)               # turned carts on the GPU: what follows goes on the layer above them
                 frame_times.cut("covers")
                 fade = frame.get("fade", 0.0)
                 name_alpha = self._name_alpha(app, shelf)
