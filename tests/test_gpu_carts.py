@@ -169,8 +169,49 @@ class GpuCartsDrawn(unittest.TestCase):
         self.assertIsNone(g.ren)
         self.assertFalse(g.present())
 
-    def test_vsync_on_by_default(self):
-        self.assertIn(self.g.vsync(), (True, None))     # (the software renderer may not report it)
+    def test_vsync_is_set_after_a_gpu_swap_and_off_for_cpu_frames(self):
+        g = self.g
+        g.vs_pref, g._vs_now, g._vs_tries = "gpu", None, 0
+        asked = []
+        real = g.vsync
+        g.vsync = lambda on=None: (asked.append(on), real(on))[1]
+        try:
+            self._frame(10.0, mode="decal")                     # a GPU frame: on, asked after its swap
+            self.assertEqual(asked[:1], [True])
+            if g._vs_now is None:
+                self.skipTest("this renderer doesn't report vsync")
+            self.assertTrue(g._vs_now)
+            asked.clear()
+            g.begin(type("A", (), {"mode": "home"})(), True)   # a CPU frame: pygame's flip, unsynced as before
+            self.assertFalse(g.present())
+            self.assertEqual(asked, [False])
+            self.assertFalse(g._vs_now)
+        finally:
+            del g.vsync
+            g.vs_pref = "gpu"
+
+    def test_a_refused_vsync_is_retried_a_few_times_only(self):
+        g = gpu_carts.GpuCarts()
+        g.ren, calls = 1, []
+        def refuse(on=None):
+            calls.append(on)
+            raise pygame.error("no current context")
+        g.vsync = refuse
+        for _ in range(40):
+            g._pace(True)
+        self.assertEqual(len(calls), 30)
+        self.assertIsNone(g._vs_now)
+
+    def test_the_canvas_goes_to_textures_in_turn(self):
+        g = self.g
+        g.ring = 2
+        self._frame(10.0, mode="decal")
+        self._frame(12.0, mode="decal")
+        self.assertTrue({"below0", "below1"} <= set(g._layer))
+        a, b = g._layer["below0"][0], g._layer["below1"][0]
+        self.assertNotEqual(a, b)
+        _, shot = self._frame(14.0, mode="decal")
+        self.assertEqual(shot.get_at((5, 5))[:3], (20, 30, 120))   # each turn's texture holds this frame's canvas
 
     def test_an_error_turns_it_off_for_good(self):
         class App:

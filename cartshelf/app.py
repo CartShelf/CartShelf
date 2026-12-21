@@ -993,13 +993,18 @@ class App:
             if self._gpu is not None:
                 self._gpu["renderer"].draw_color = (*edge, 255)           # what pygame's flip clears the window with
         self._shown = None               # where the canvas sits in the window (pointer.py: mouse / touch)
+        from .gpu_carts import GPU
+        skipped = False
         if win is self.canvas:
             pass                         # already drawn on the screen (PC with a GPU "direct" plan: SDL scales it)
         elif getattr(self, "_gpu", None) is not None and self._gpu["kind"] == "mid":
             from . import display_mode   # the whole-number step here, the rest on the GPU (display_mode.plan_for)
             display_mode.show(self.canvas, win, self._gpu)
         elif win.get_size() == self.canvas.get_size() and not lift:
-            win.blit(self.canvas, (0, 0))
+            if GPU.split_done:
+                skipped = True           # a GPU frame shows the canvas itself (gpu_carts.present): no copy into pygame's
+            else:
+                win.blit(self.canvas, (0, 0))
         else:
             ww, wh = win.get_size()
             wh -= lift                                    # (an auto-hiding taskbar that is out: the picture fits the height above it)
@@ -1036,8 +1041,9 @@ class App:
             self._shown = display_mode.gpu_shown(self._gpu, low, lift)
         frame_times.cut("present_blit")
         frame_times.look(self.canvas, self)   # the region mode only (`frames regions`): this frame against the last, untimed
-        from .gpu_carts import GPU
         if not GPU.present():                 # a frame with turned carts on the GPU is shown by gpu_carts (its own layers)
+            if skipped:
+                win.blit(self.canvas, (0, 0))   # (it couldn't: the copy after all)
             pygame.display.flip()
         frame_times.cut("flip")
 

@@ -123,7 +123,7 @@ def main() -> int:
     run("presses", 25 * 8, 8)
     run("held", 120, 4)
     g = gpu_carts.GPU.stats
-    print(f"gpu frames {g['frames'] - g0['frames']}, uploads {g['uploads'] - g0['uploads']}")
+    print(f"gpu frames {g['frames'] - g0['frames']}, uploads {g['uploads'] - g0['uploads']}, vsync {gpu_carts.GPU.vs_pref}:{gpu_carts.GPU._vs_now}")
     pygame.quit()
     return 0
 

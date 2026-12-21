@@ -140,6 +140,16 @@ class GpuCarts:
         self._edge_cache: dict = {}
         self._quads: dict = {}
         self.stats = dict(STATS0)
+        # vsync (g3c): SP 6 g3b showed it OFF although attach() asked for it (only a later call took, as g2's remote
+        # `gpu vsync 1` did), so present() sets it after a swap and checks SDL's answer. "gpu" (default) = on for
+        # GPU frames only, off for CPU frames (they keep today's unsynced flip); "all" = always on; "off" = never.
+        self.vs_pref = {"1": "gpu", "0": "off"}.get(os.environ.get("CARTSHELF_GPU_CARTS_VSYNC", "gpu"),
+                                                   os.environ.get("CARTSHELF_GPU_CARTS_VSYNC", "gpu"))
+        self._vs_now, self._vs_tries = None, 0
+        # the canvas upload (g3c): a ring of streaming textures, one per frame in turn, so a frame never writes into
+        # the texture the GPU may still be reading for the last one (SP 6 g3b: upload 2.0 -> 4.2 ms without vsync)
+        self.ring = max(1, min(4, int(os.environ.get("CARTSHELF_GPU_CARTS_RING", "2") or 2)))
+        self._turn = 0
         self.mode = os.environ.get("CARTSHELF_GPU_CARTS_MODE", "decal")     # "decal" (g2) / "layer" (g1)
         self.veil = 0.0
 
@@ -180,11 +190,7 @@ class GpuCarts:
                 return False
             self.ren = ren
             self.why = "on"
-            if os.environ.get("CARTSHELF_GPU_CARTS_VSYNC", "1") == "1":    # SP 6 g2: vsync on = 16.0-16.4 ms moving (off 16.6-17.2)
-                try:
-                    self.vsync(True)
-                except pygame.error as exc:
-                    log.info("gpu carts: vsync not set: %s", exc)
+            self._vs_now, self._vs_tries = None, 0      # vsync is set by present() itself, after a swap (pace)
             log.info("gpu carts: on, SDL renderer %s, max texture %sx%s", self.driver, info.max_texture_width,
                      info.max_texture_height)
             return True
@@ -200,6 +206,7 @@ class GpuCarts:
         self.split_done = self.active = False
         self._tex.clear()
         self._layer.clear()
+        self._vs_now, self._vs_tries = None, 0
 
     def _forget(self):
         if self.sdl is not None:
@@ -262,11 +269,14 @@ class GpuCarts:
     def present(self) -> bool:
         """Instead of pygame.display.flip() when this frame has GPU carts. False = nothing done (flip as usual)."""
         if not self.split_done:
+            if self.ren and self.vs_pref == "gpu" and self._vs_now:
+                self._pace(False)              # a CPU frame (menu, page, toast): pygame's flip, unsynced as before
             return False
         t0 = time.perf_counter()
         sdl, ren, st = self.sdl, self.ren, self.stats
         try:
-            below = self._upload("below", self.below)
+            self._turn = (self._turn + 1) % self.ring
+            below = self._upload(f"below{self._turn}", self.below)
             above = self._upload("above", self.above, blend=True) if self.mode == "layer" else None
             t1 = time.perf_counter()
             sdl.SDL_SetRenderDrawColor(ren, 0, 0, 0, 255)
@@ -282,6 +292,9 @@ class GpuCarts:
             t2 = time.perf_counter()
             sdl.SDL_RenderPresent(ren)
             t3 = time.perf_counter()
+            want = self.vs_pref in ("gpu", "all")
+            if self._vs_now is not want:
+                self._pace(want)                # (after a swap: the context is surely current and has shown a frame)
             st["upload_ms"] += (t1 - t0) * 1000
             st["draw_ms"] += (t2 - t1) * 1000
             st["swap_ms"] += (t3 - t2) * 1000
@@ -295,6 +308,27 @@ class GpuCarts:
         self.stats["frames"] += 1
         self.stats["ms"] += (time.perf_counter() - t0) * 1000
         return True
+
+    def _pace(self, on: bool) -> None:
+        """Ask SDL for vsync on / off and keep what it reports. A refusal or no effect is retried on later frames,
+        at most 30 times per screen, each logged once."""
+        if self._vs_tries >= 30:
+            return
+        try:
+            got = self.vsync(on)
+        except pygame.error as exc:
+            got = None
+            if not self._vs_tries:
+                log.info("gpu carts: vsync %s refused: %s (retrying)", "on" if on else "off", exc)
+        if got is on:
+            if self._vs_now is None or self._vs_tries:
+                log.info("gpu carts: vsync %s%s", "on" if on else "off",
+                         f" after {self._vs_tries + 1} tries" if self._vs_tries else "")
+            self._vs_now, self._vs_tries = on, 0
+        else:
+            self._vs_tries += 1
+            if self._vs_tries == 30:
+                log.warning("gpu carts: vsync stays %s (SDL reports %s)", "on" if not on else "off", got)
 
     def vsync(self, on=None):
         """Set SDL's present-on-vblank (remote `gpu vsync 0|1`, an A/B), then return it as SDL reports it (None: unknown)."""
