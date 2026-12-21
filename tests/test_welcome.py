@@ -111,6 +111,77 @@ class Welcome(unittest.TestCase):
                 self.assertTrue(app.cfg.sleep_control)
                 self.assertTrue(self.saved()["sleep_control"])
 
+    def test_off_again_from_display_and_sound_puts_knullis_values_back(self):
+        """2026-12-21: the welcome page says each choice can be changed later; this one could only go On. On remembers Knulli's own values
+        first, Off puts them back (the daemon restarted for the timer), the charger pause goes, and the next start syncs nothing."""
+        app = self.make()
+        app.menu = None
+        conf = app.device.conf
+        for key, value in ((ks.MODE, "dispoff"), (ks.SLEEP_MODE, "shutdown"), (ks.SLEEP_TIMER, "600")):    # the person's own Knulli values
+            conf.set(key, value)
+        pause = self.base / "cartshelf-charging.pause"
+        row = next(i for i in menus.display_sound(app).load().items if i.label == ks.CONTROL_LABEL)
+        with mock.patch.object(app.device, "live", True), mock.patch.object(app.device, "run") as ran, \
+                mock.patch.object(ks, "CHARGE_PAUSE", pause), mock.patch.object(ks, "stop_charger_watch") as stop, \
+                mock.patch.object(ks, "apply_charger"):
+            self.assertEqual(row.label, welcome.SLEEP)                       # the welcome page's own words
+            self.assertFalse(row.value)
+            row.change(True)
+            self.assertTrue(self.saved()["sleep_control"])
+            self.assertEqual(conf.get(ks.MODE), ks.DIM_OFF)                  # CartShelf's: Knulli's dim off
+            self.assertEqual(ks.before(app.cfg.data_dir), {ks.MODE: "dispoff", ks.SLEEP_MODE: "shutdown", ks.SLEEP_TIMER: "600"})
+            row.change(True)                                                 # (already On: what is remembered stays Knulli's)
+            self.assertEqual(ks.before(app.cfg.data_dir)[ks.MODE], "dispoff")
+            conf.set(ks.SLEEP_TIMER, 1800)                                   # Sleep after 30 min, chosen in CartShelf
+            pause.touch()
+            ran.reset_mock()
+            row.change(False)
+            self.assertFalse(self.saved()["sleep_control"])
+            self.assertEqual([conf.get(k) for k in (ks.MODE, ks.SLEEP_MODE, ks.SLEEP_TIMER)], ["dispoff", "shutdown", "600"])
+            ran.assert_called_once_with(ks.DAEMON, "restart")                # (it reads its timers only at start)
+            self.assertFalse(pause.exists())
+            stop.assert_called_once()
+            ks.at_start(SimpleNamespace(device=app.device, build="lite", cfg=app.cfg))
+            self.assertEqual(conf.get(ks.MODE), "dispoff")                   # Off: the start-up sync leaves it alone
+            ran.reset_mock()
+            row.change(True)                                                 # On again: CartShelf's own Sleep after (30 min) comes back
+            self.assertEqual(conf.get(ks.SLEEP_TIMER), "1800")
+            ran.assert_called_once_with(ks.DAEMON, "restart")
+            self.assertEqual(ks.before(app.cfg.data_dir), {ks.MODE: "dispoff", ks.SLEEP_MODE: "shutdown", ks.SLEEP_TIMER: "600"})
+            row.change(False)                                                # and Off again: still Knulli's own
+            self.assertEqual([conf.get(k) for k in (ks.MODE, ks.SLEEP_MODE, ks.SLEEP_TIMER)], ["dispoff", "shutdown", "600"])
+
+    def test_off_without_remembered_values_gives_knullis_defaults(self):
+        """An install that took over before the values were remembered (the owner's SP, the gift SPs): Off removes CartShelf's keys."""
+        self.data.mkdir()
+        (self.data / "config.json").write_text(json.dumps({"screensaver_minutes": 5}), encoding="utf-8")
+        app = self.make()
+        conf = app.device.conf
+        for key, value in ((ks.MODE, ks.DIM_OFF), (ks.SLEEP_MODE, "none"), (ks.SLEEP_TIMER, "1800")):
+            conf.set(key, value)
+        with mock.patch.object(app.device, "live", True), mock.patch.object(app.device, "run"), \
+                mock.patch.object(ks, "CHARGE_PAUSE", self.base / "p.pause"), mock.patch.object(ks, "stop_charger_watch"):
+            self.assertTrue(ks.control(app.cfg))
+            ks.set_control(app, False)
+        self.assertEqual([conf.get(k, "x") for k in (ks.MODE, ks.SLEEP_MODE, ks.SLEEP_TIMER)], ["x", "x", "x"])   # Knulli's defaults
+        conf.set(ks.SLEEP_TIMER, 900)                                        # (SP 4: Knulli writes its defaults back after the restart)
+        with mock.patch.object(app.device, "live", True), mock.patch.object(app.device, "run"), mock.patch.object(ks, "apply_charger"):
+            ks.set_control(app, True)
+        self.assertEqual(conf.get(ks.SLEEP_TIMER), "1800")                   # SP 4 test 2026-12-21: CartShelf's Sleep after came back
+
+    def test_the_control_row_shows_on_after_idle_after_or_sleep_after(self):
+        for row in ("Idle after", "Sleep after"):
+            with self.subTest(row=row):
+                (self.data / "config.json").unlink(missing_ok=True)
+                app = self.make()
+                items = menus.screensaver_items(app)
+                for i in items:
+                    i.load()
+                self.assertEqual(items[0].label, ks.CONTROL_LABEL)
+                self.assertFalse(items[0].value)
+                next(i for i in items if i.label == row).change(5 if row == "Idle after" else (30, False))
+                self.assertTrue(items[0].value)                              # seen at once, not only after reopening the page
+
     def test_an_existing_install_keeps_everything(self):
         self.data.mkdir()
         before = {"screensaver_minutes": 0, "games_zoom": "small"}          # the owner's SP: no new keys in it

@@ -21,6 +21,7 @@ from pathlib import Path
 import pygame
 
 from . import one_pixel  # noqa: F401 - the guard round pygame's smoothscale
+from . import logo_label  # (Logo labels: shape_pick runs for every cart every frame)
 from . import shapes  # (here, not in the function: it runs for every cart every frame; SP frame profile 2026-11-28)
 from .config import PROJECT_ROOT
 from .library import PICTURE_KINDS, SHAPE_CART, SHAPE_CART_PREFIX  # (here, not in the function: it runs for every cart every frame; SP frame profile 2026-11-28)
@@ -445,7 +446,7 @@ def image_label(path: Path, w: int, h: int, system_id: str = "",
     if img.get_width() == 0 or img.get_height() == 0:
         return None
     if logo is not None:   # "Logo on art": the logo over the hero (drawn once, then kept in the label cache)
-        return compose(img, logo, w, h, cart_label.disc)
+        return compose(img, logo, w, h, cart_label.disc, cart_label.blur, system_id)
     if small and not isinstance(cart_label, Icon):       # (an icon fills only a part of its label)
         from . import scale
         k = min(w / img.get_width(), h / img.get_height())       # also one that is shown whole keeps every pixel it has
@@ -1182,6 +1183,16 @@ def use_cart_photos(on: bool) -> None:
     CART_PHOTOS["on"] = bool(on)
 
 
+# The logo label (owner's pick B, 2026-12-19; logo_label.py): a game's logo over its blurred box art on EVERY cart, not
+# only where the box art doesn't fit. ROM games only (a PC link game's hero / logo keep the shape rule). Set by the app
+# from config logo_labels; off here so tools and tests draw as before.
+LOGO_LABELS = {"on": False}
+
+
+def use_logo_labels(on: bool) -> None:
+    LOGO_LABELS["on"] = bool(on)
+
+
 def label_choice(theme, game):
     """(kind, path) of the picture this game's label uses, or ("text", None) for a printed
     label. The studio's choice (theme.cart_games[key]["label"]: a path, or "text") wins
@@ -1308,6 +1319,10 @@ def shape_pick(game, choice, media: str | None = None):
     kind, path = choice
     if kind not in ("art", "shape") or not any(k in EXTRA_KINDS for k, _ in game.choices):
         return choice
+    if LOGO_LABELS["on"] and not getattr(game, "uri", ""):
+        hero = next((p for k, p in game.choices if k == "hero"), None)
+        if hero is not None and any(k == "logoart" for k, _ in game.choices):
+            return ("compose", hero)
     lw, lh = label_size(media or game.system.media, BASE_H)      # (only its shape counts: the same picture at every Games size)
     want = lw / lh
     cands = [choice] + [(k, p) for k, p in game.choices if k in ("art", "shape") and (k, p) != choice]
@@ -1323,7 +1338,8 @@ def shape_pick(game, choice, media: str | None = None):
     for off, _, c in scored:
         if off <= label_fit.MAX_CROP_RATIO and logo_box(game, c[1], want):
             return c
-    hero = next((p for k, p in game.choices if k == "hero"), None)
+    hero = next((p for k, p in game.choices if k == "hero"   # the logo label's box art only while Logo labels is on
+                 and (LOGO_LABELS["on"] or Path(p).stem.casefold() != logo_label.HERO)), None)
     if hero is not None and any(k == "logoart" for k, _ in game.choices):
         return ("compose", hero)
     for k, p in game.choices:
@@ -1360,7 +1376,8 @@ def fit_spec(game, kind: str, path, media: str):
         return label_fit.PORT_COVER
     if kind == "compose":
         logo = next((p for k, p in game.choices if k == "logoart"), None)
-        return label_fit.Compose(logo, media in DISC_MEDIA) if logo is not None else None
+        blur = Path(path).stem.casefold() == "herobox" if path else False      # the logo label (logo_label.py)
+        return label_fit.Compose(logo, media in DISC_MEDIA, blur) if logo is not None else None
     if kind in ("art", "shape"):   # the Scrape Helper found the logo: crop around it (never cut it off)
         lw, lh = label_size(media, BASE_H)
         return logo_box(game, path, lw / lh)

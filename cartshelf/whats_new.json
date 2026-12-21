@@ -1,5 +1,71 @@
 {
   "_about": "Made by tools/release_notes.py sync from the GitHub releases' 'Notable changes' lists: edit the release notes, not this file. Newest version first; inside a version, most important first. rank 1 = notable, 3 = smaller (shown only after a one-version update). importance 1-100 = how much a slide matters across versions (a long jump shows the 6 highest): set in the release's notes file (never shown on the page or a card), then kept here.",
+  "0.9.16": [
+    {
+      "icon": "",
+      "head": "Real cart art",
+      "line": "Sign in to ScreenScraper and your games get scans of their real labels, carts and discs, all by themselves.",
+      "where": "START > Accounts > ScreenScraper",
+      "rank": 1,
+      "importance": 85
+    },
+    {
+      "icon": "",
+      "head": "3D carts",
+      "line": "Game Boy Advance carts now look real and turn as you scroll, drawn by the graphics chip so the shelf stays quick.",
+      "where": "Automatic",
+      "rank": 1,
+      "importance": 65
+    },
+    {
+      "icon": "",
+      "head": "Art by itself",
+      "line": "New games get their art over Wi-Fi a little after start-up, and games without a label show their logo.",
+      "where": "START > Games & Library > Download art",
+      "rank": 1,
+      "importance": 60
+    },
+    {
+      "icon": "",
+      "head": "Large text",
+      "line": "Words on the handheld are now Large to start with; you can still pick another size.",
+      "where": "START > Look > Text size",
+      "rank": 1,
+      "importance": 35
+    },
+    {
+      "icon": "",
+      "head": "Idle with a menu open",
+      "line": "A menu left alone now closes, and the shelf under it dims as usual.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 30
+    },
+    {
+      "icon": "",
+      "head": "Sleep control",
+      "line": "\"Let CartShelf control dimming and sleep\" can be switched Off and back On again.",
+      "where": "START > Display & Sound",
+      "rank": 3,
+      "importance": 25
+    },
+    {
+      "icon": "",
+      "head": "Other programs",
+      "line": "CartShelf leaves the CPU clocks alone while another program is working.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 25
+    },
+    {
+      "icon": "",
+      "head": "Battery after sleep",
+      "line": "The battery level is right as soon as the handheld wakes.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 20
+    }
+  ],
   "0.9.15": [
     {
       "icon": "",
@@ -201,7 +267,7 @@
       "icon": "",
       "head": "RetroArch settings",
       "line": "RetroArch's own settings, with no game and no EmulationStation needed.",
-      "where": "START > Game Settings > RetroArch menu",
+      "where": "START > System > RetroArch menu",
       "rank": 3,
       "importance": 27
     }

@@ -174,4 +174,4 @@ class ScreensaverHookTests(unittest.TestCase):
         for value, style, blank in (("dark60", "dim", 60), ("dim", "dim", 0), ("spot", "lamp", 0)):
             look.set(value)
             self.assertEqual((self.app.cfg.screensaver_style, self.app.cfg.screensaver_blank_s, self.app.saver.blank_s), (style, blank, blank))
-        self.assertLessEqual(len(page.items), 7)
+        self.assertLessEqual(len(page.items), 8)          # (the control row, 2026-12-21; 9 with Closing the lid: test_menu_layout)

@@ -31,6 +31,8 @@ from collections import OrderedDict
 
 import pygame
 
+from . import one_pixel  # noqa: F401,E402 - the guard round pygame's smoothscale
+
 log = logging.getLogger(__name__)
 
 COLUMNS = 16          # front-face columns (yaw-only perspective is exact per column; 16 hides the affine seam)

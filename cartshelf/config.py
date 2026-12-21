@@ -52,6 +52,9 @@ class Config:
     warmth: int = 0           # night light, 0-100: CartShelf's screens tinted warm (MENU + L/R)
     sounds: str = "all"       # interface sounds: "all" (menus + shelves), "menus" or "off"
     vibration: str = "medium"  # handheld: every game's rumble strength, "off" / "low" / "medium" / "high" (rumble.py; owner 2026-12-08)
+    logo_labels: bool = True   # a game with no label scan shows its logo over its blurred box art (logo_label.py; owner's pick B 2026-12-19)
+    ss_id_only: bool = False   # test (2026-12-19): ask ScreenScraper with CartShelf's own ID even with no member sign-in
+    auto_art: bool = True      # Download art runs by itself for games without art, at start and when new games come (App._auto_art)
     cart_art: str = "skraper"  # "skraper" (shown as "Your own pictures" since 2026-11-28) = Skraper's photo of the game's real
                                # cart when there is one, else the user's own blank-cart photo <data_dir>/carts/<shape>.png, else
                                # CartShelf's drawn cart (ui.Renderer.cart_dirs); "cartshelf" = always CartShelf's own carts
@@ -140,7 +143,7 @@ _JSON_KEYS = {
     "dry_run", "fullscreen", "window_scale", "width", "height", "fps",
     "show_empty_systems", "launch_command", "launch_overrides",
     "poweroff_command", "reboot_command", "clock_24h", "show_hints", "start_on", "animations", "motion",
-    "sharp_scaling", "shelf_name", "sounds", "vibration", "warmth", "text_size", "cart_art", "console_art", "system_icons",
+    "sharp_scaling", "logo_labels", "auto_art", "ss_id_only", "shelf_name", "sounds", "vibration", "warmth", "text_size", "cart_art", "console_art", "system_icons",
     "display_mode", "last_full_mode", "rom_setup", "games_zoom", "systems_zoom", "shelf_sorts", "quick_start", "game_memory", "game_memory_games", "ingame_menu", "ingame_look", "ingame_keep_running", "video_snaps", "demo", "systems_sort", "system_icon_colours",
     "backdrop", "steam_trailers", "epic_covers", "pause_when", "all_games_shelf", "screensaver_minutes", "screensaver_blank_s", "sleep_never", "gpu_carts", "sleep_control", "welcome", "screensaver_style", "screensaver_dark_m", "idle_backlight", "kiosk", "kiosk_touch", "thumb_arrows", "kiosk_combo", "press_lock", "press_lock_code", "new_games_shelf", "demo_games", "shown_systems", "empty_systems", "hidden_systems", "file_names", "add_button", "shelf_filters", "ra_view", "ra_sort", "port_ach_sort",
 }

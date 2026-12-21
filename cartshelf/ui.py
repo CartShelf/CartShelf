@@ -66,6 +66,18 @@ def console_height(aspect: float) -> float:
     return pxf(min(CONSOLE_H, CONSOLE_W / aspect))
 
 
+def _since_boot() -> float:
+    """Seconds by a clock that keeps counting while the handheld sleeps (CLOCK_BOOTTIME on Linux), else time.monotonic().
+    time.monotonic() stops during a suspend: SP 1 (2026-12-20) slept 16 h at 41 % and woke still showing 41 % for up to 30 s
+    while Knulli's LED was already red (0 %). By this clock a sleep counts, so the first frame after a wake reads it again."""
+    if hasattr(time, "CLOCK_BOOTTIME"):
+        try:
+            return time.clock_gettime(time.CLOCK_BOOTTIME)
+        except OSError:
+            pass
+    return time.monotonic()
+
+
 def _battery() -> tuple:
     """(level 0-100 or None, charging) from the battery driver."""
     for path in glob.glob("/sys/class/power_supply/*/capacity"):
@@ -362,8 +374,9 @@ class Renderer:
 
     def battery(self):
         """The battery's level, read every 30 s. The first read is made at once (the warm-up makes it, behind the start-up
-        screen); later ones on a thread, the last level shown meanwhile (SP 4 2026-12-19: the /sys glob in the first frames)."""
-        now = time.monotonic()
+        screen); later ones on a thread, the last level shown meanwhile (SP 4 2026-12-19: the /sys glob in the first frames).
+        The 30 s count by _since_boot, which counts sleep: right after a wake the level is read again."""
+        now = _since_boot()
         if now - self._battery[0] > 30:
             if self._battery[0] == 0.0:
                 self._battery = (now, self._read_battery())

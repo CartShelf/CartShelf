@@ -27,6 +27,7 @@ _STOPS = (
     ("app name", "ScreenScraper doesn't accept this app"),
     ("thegamesdb refused", "TheGamesDB refused the API key"),
     ("monthly limit", "TheGamesDB's monthly limit is reached"),
+    ("no internet", "no internet connection"),     # (CartShelf's own art download by itself, scraper.ScrapeJob auto)
 )
 
 

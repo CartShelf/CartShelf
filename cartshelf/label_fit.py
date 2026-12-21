@@ -300,12 +300,12 @@ class Compose(tuple):
     """cart_label value: draw the game's logo over its hero art (owner, 2026-11-22, "logo over background"). Holds
     the logo file and its modified time (a new logo redraws the label: it is part of the label cache key) and
     whether the label is a disc's (the logo goes in the band above the hole)."""
-    def __new__(cls, logo, disc: bool = False):
+    def __new__(cls, logo, disc: bool = False, blur: bool = False):
         try:
             stamp = os.stat(logo).st_mtime_ns
         except OSError:
             stamp = 0
-        return super().__new__(cls, (str(logo), stamp, bool(disc)))
+        return super().__new__(cls, (str(logo), stamp, bool(disc), bool(blur)))
 
     @property
     def logo(self) -> str:
@@ -315,20 +315,44 @@ class Compose(tuple):
     def disc(self) -> bool:
         return self[2]
 
+    @property
+    def blur(self) -> bool:
+        """The hero is the game's BOX ART (logo_label.py's herobox): drawn blurred and dimmed under the logo."""
+        return len(self) > 3 and self[3]
+
     def __repr__(self):
-        return "Compose(%r,%d,%d)" % (self[0], self[1], self[2])
+        return "Compose(%r,%d,%d%s)" % (self[0], self[1], self[2], ",b" if self.blur else "")
 
 
 LOGO_ROOM = (0.08, 0.19, 0.84, 0.62)       # x, y, w, h of the label the logo may use (centred, never cut)
 DISC_LOGO_ROOM = (0.25, 0.14, 0.50, 0.20)  # on a disc: the band above the centre hole, clear of the rim (helper)
 
 
-def compose(hero: pygame.Surface, logo: pygame.Surface, w: int, h: int, disc: bool = False) -> pygame.Surface:
+BOX_GROUND = (120, 215)   # of 255: how bright the blurred box art stays under a light / a dark logo (SP 4 2026-12-19:
+                          # one dark level made Final Fantasy Tactics Advance's dark lettering unreadable)
+
+
+def box_ground(box: pygame.Surface, w: int, h: int, system_id: str = "", level: int = BOX_GROUND[0]) -> pygame.Surface:
+    """The logo label's ground (logo_label.py): the box art without its system strip and borders, blurred, dimmed."""
+    img = trim_borders(cut_system_strip(to_rgba(box), system_id))
+    cover = _crop_to(img, w / h)
+    small = pygame.transform.smoothscale(cover, (max(1, w // 12), max(1, h // 12)))
+    out = pygame.transform.smoothscale(small, (w, h))
+    out.fill((level, level, level), special_flags=pygame.BLEND_RGB_MULT)
+    return out
+
+
+def compose(hero: pygame.Surface, logo: pygame.Surface, w: int, h: int, disc: bool = False,
+            blur: bool = False, system_id: str = "") -> pygame.Surface:
     """The hero art cropped to fill the label (it has no title to lose), the logo scaled whole into its room,
-    centred, over a soft shadow."""
-    out = pygame.transform.smoothscale(_crop_to(to_rgba(hero), w / h), (w, h))
+    centred, over a soft shadow. `blur`: the hero is box art (the logo label): blurred and dimmed first."""
     logo = to_rgba(logo)
     box = logo.get_bounding_rect(min_alpha=8)
+    if blur:      # a light logo on dimmed art, a dark one on brighter art
+        light = box.w >= 2 and box.h >= 2 and _mean_lum(logo.subsurface(box)) > LIGHT_LOGO
+        out = box_ground(hero, w, h, system_id, BOX_GROUND[0] if light else BOX_GROUND[1])
+    else:
+        out = pygame.transform.smoothscale(_crop_to(to_rgba(hero), w / h), (w, h))
     if box.w < 2 or box.h < 2:
         return out
     logo = logo.subsurface(box)
@@ -352,6 +376,22 @@ def compose(hero: pygame.Surface, logo: pygame.Surface, w: int, h: int, disc: bo
     out.blit(shadow, (at[0] + off, at[1] + off))
     out.blit(mark, at)
     return out
+
+
+LIGHT_LOGO = 140   # mean brightness (0-255) of a logo's drawn pixels above which it counts as light (logo label)
+
+
+def _mean_lum(mark: pygame.Surface) -> float:
+    """Mean brightness where the logo is drawn (16 x 16 grid, transparent parts ignored); 255 when nothing is."""
+    w, h = mark.get_size()
+    total = n = 0
+    for j in range(16):
+        for i in range(16):
+            r, g, b, a = mark.get_at((i * (w - 1) // 15, j * (h - 1) // 15))
+            if a > 128:
+                total += _lum((r, g, b))
+                n += 1
+    return total / n if n else 255.0
 
 
 def _light(mark: pygame.Surface) -> bool:

@@ -84,7 +84,7 @@ class LidTests(unittest.TestCase):
             try:
                 labels = [i.label for i in menus.display_sound(app).items]
                 self.assertEqual(labels[-2:], ["Sleep after", "Closing the lid"])
-                self.assertLessEqual(len(labels), 8)
+                self.assertLessEqual(len(labels), 9)          # (the control row, 2026-12-21: test_menu_layout's NINE_ROW_PAGES)
                 app.menu = menus.display_sound(app).load()
                 app.menu.sel = len(labels) - 1
                 app.render()                       # draws, help line included

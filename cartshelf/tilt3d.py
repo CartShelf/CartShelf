@@ -22,6 +22,8 @@ from collections import OrderedDict
 
 import pygame
 
+from . import one_pixel  # noqa: F401,E402 - the guard round pygame's smoothscale
+
 MEDIA = {"gba": 7.6 / 57.5}     # media -> thickness as a share of the cart's width (GBA: 7.6 mm / 57.5 mm)
 STEP = 3                        # degrees between kept angles
 STRIPS = 12                     # front-face column strips

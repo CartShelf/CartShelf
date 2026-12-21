@@ -56,7 +56,8 @@ HANDHELD_ONLY = {
 
 EIGHT_ROW_PAGES = ("This game", "Advanced", "Game Settings", "Display & Sound",
                    "Game Boy", "Game Boy Color", "Game Boy Advance")
-NINE_ROW_PAGES = ("Game Settings",)   # the handheld's RetroArch menu row, 9th, scrolls (owner 2026-12-19)
+NINE_ROW_PAGES = ("Game Settings",    # the handheld's RetroArch menu row, 9th, scrolls (owner 2026-12-19)
+                  "Display & Sound")  # "Let CartShelf control dimming and sleep", 9th, scrolls (2026-12-21: the welcome choice, Off again)
 
 class LayoutTests(unittest.TestCase):
     def setUp(self):

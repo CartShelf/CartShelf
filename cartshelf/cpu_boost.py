@@ -24,6 +24,17 @@ Hands off during a game (2026-12-19, SP 4 Hollow Knight leg hit the 69 C stop): 
 raised the minimum to the floor (pinned at the game's own maximum when a port had stepped it lower, e.g. HK's hkmem heat steps) and
 could lift the maximum back to the top. Now: the moment a game is seen, what is still ours is put back once (the same "only if still
 ours" rule), then presses, ticks and rests do nothing until the game is gone.
+
+Busy CPU = hands off too (2026-12-20, SP 6 Fields of Mistria leg: min was 1008000 while the game ran, so the leg's heat cap could
+not lower the maximum below it). rest.py only finds a game whose command line is under /userdata/roms, every 5 s; that leg ran
+box64 from /userdata/system/mistria-test (an SSH script), so CartShelf never knew, and the game's presses raised the floor. Now,
+whatever started it, a program working the CPU beside CartShelf keeps every clock ours alone:
+- others_busy: CPU time of everything but CartShelf's own process (/proc/stat less /proc/self/stat), sampled every LOAD_EVERY s
+  while on; over BUSY_CORES of a core over the last LOAD_WINDOW s = something else runs (a still menu's others: pipewire, a video
+  snap's ffmpeg, well under it). Then no floor, no rest cap, and one already set goes back. The floor only helps a CPU idling at
+  its lowest clock; a busy CPU is already clocked up by schedutil, so nothing is lost.
+- someone else's maximum: scaling_max_freq under cpuinfo_max_freq that isn't our rest cap (a port's heat step) = no floor.
+- the floor goes back only if the minimum is still ours (as the rest cap always did): a port's own minimum stays.
 """
 from __future__ import annotations
 
@@ -41,12 +52,17 @@ REST_TOP_KHZ = 816000                    # the rest cap's ceiling: the highest l
 FLOOR_KHZ = 1008000
 STILL_S = 0.5      # a press after this long without one raises the floor
 HOLD_S = 1.5       # dropped this long after the last press
+LOAD_EVERY = 0.5   # others' CPU use sampled this often (two small reads)
+LOAD_WINDOW = 2.0  # ... and judged over about this long
+BUSY_CORES = 0.6   # others using more than this share of one core = a program works beside CartShelf: clocks hands off
+STAT = "/proc/stat"
+SELF_STAT = "/proc/self/stat"
 ENV = "CARTSHELF_CPU_BOOST"
 
 
 class Boost:
     def __init__(self, enabled: bool, policy=POLICY, mark=MARK, floor: int = FLOOR_KHZ, top_mark=TOP_MARK,
-                 rest_top: int = REST_TOP_KHZ):
+                 rest_top: int = REST_TOP_KHZ, stat=STAT, self_stat=SELF_STAT):
         self.enabled = bool(enabled) and os.environ.get(ENV, "").strip().lower() != "off"
         self.min_path = Path(policy) / "scaling_min_freq"
         self.max_path = Path(policy) / "scaling_max_freq"
@@ -60,10 +76,22 @@ class Boost:
         self.saved: int | None = None       # the min it had before ours; None = ours isn't set
         self.last_input = float("-inf")
         self.in_game = False                # a game runs beside CartShelf: hands off every clock (rest())
+        self.floor_set: int | None = None   # the minimum we wrote
+        self.stat, self.self_stat = Path(stat), Path(self_stat)
+        self.samples: list = []             # (time, everyone's busy ticks, ours) for others_busy
+        self._sampled = float("-inf")
+        self._busy_logged = False
+        self.others = 0.0                   # the last others_busy figure, in cores (log lines)
+        self.top_seen: int | None = None    # the highest maximum seen this run (not our cap): lower = someone else's
+        self._skip_why: str | None = None
         self._exit_hooked = False
         if self.enabled:
             self._recover()
             self._recover_top()
+            try:
+                self.top_seen = int(self.max_path.read_text().strip())
+            except (OSError, ValueError):
+                pass
 
     @property
     def raised(self) -> bool:
@@ -79,13 +107,22 @@ class Boost:
         still = now - self.last_input >= STILL_S
         self.last_input = now
         if still and not self.raised:
-            self._raise()
+            if self.others_busy(now):
+                self._skip(f"another program is working ({self.others:.2f} of a core)")
+            else:
+                self._raise()
 
     def tick(self, now: float, busy: bool = False) -> None:
         """Every frame: drops the floor HOLD_S after the last press, once nothing moves any more (`busy`: the press's
         own motion, e.g. a long scroll, still runs)."""
-        if self.raised and not busy and not self.in_game and now - self.last_input >= HOLD_S:
+        if self.in_game:
+            return
+        if self.raised and not busy and now - self.last_input >= HOLD_S:
             self.drop()
+        if not (self.enabled or self.cap_on):
+            return
+        if self.others_busy(now) and (self.raised or self.top_saved is not None):   # (samples every LOAD_EVERY s)
+            self.drop()                      # a program started working beside CartShelf (one rest.py can't see): ours goes back
 
     def rest(self, on: bool, game: bool = False) -> None:
         """Every frame: `on` = the menu rests (no press for rest.REST_S, no game): the rest cap goes on; off lifts it.
@@ -98,7 +135,7 @@ class Boost:
         self.in_game = False
         if not on:
             self.lift()
-        elif self.top_saved is None and self.cap_on and self.saved is None:
+        elif self.top_saved is None and self.cap_on and self.saved is None and not self.others_busy():
             self._cap()
 
     def lift(self) -> None:
@@ -119,25 +156,102 @@ class Boost:
         self.lift()
         if self.saved is None:
             return
-        saved, self.saved = self.saved, None
+        saved, ours, self.saved, self.floor_set = self.saved, self.floor_set, None, None
         try:
-            self.min_path.write_text(str(saved))
+            now_min = int(self.min_path.read_text().strip())
+            if ours is None or now_min == ours:      # someone else's later minimum (a port's) stays
+                self.min_path.write_text(str(saved))
             self.mark.unlink(missing_ok=True)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             self._off(f"putting back the CPU minimum failed: {exc}")
 
+    def others_busy(self, now: float | None = None) -> bool:
+        """True when programs other than CartShelf used over BUSY_CORES of a core over about the last LOAD_WINDOW s. Samples at
+        most every LOAD_EVERY s (`now` given: the caller's clock; None: judge on the samples there are). Unknown = False."""
+        if now is not None and now - self._sampled >= LOAD_EVERY:
+            self._sampled = now
+            got = self._read_load()
+            if got is None:
+                self.samples.clear()
+            else:
+                if self.samples and not self._sane(self.samples[-1], (now, *got)):
+                    self.samples.clear()     # a counter jump: start the window again from this sample
+                self.samples.append((now, *got))
+                while len(self.samples) > 2 and now - self.samples[1][0] >= LOAD_WINDOW:
+                    self.samples.pop(0)
+        if len(self.samples) < 2:
+            return False
+        (t0, all0, own0), (t1, all1, own1) = self.samples[0], self.samples[-1]
+        if t1 <= t0:
+            return False
+        cores = self.others = max(0, (all1 - all0) - (own1 - own0)) / self.HZ / (t1 - t0)
+        busy = cores > BUSY_CORES
+        if busy != self._busy_logged:
+            self._busy_logged = busy
+            log.info("CPU clocks: %s (others %.2f of a core)", "hands off, another program is working" if busy
+                     else "another program's work ended", cores)
+        return busy
+
+    CORES = os.cpu_count() or 4
+
+    def _sane(self, old, new) -> bool:
+        """Two samples a figure can come from: counters that only grew, and no more than every core's whole time between them.
+        (SP 6 2026-12-20, when a game died: "others 649.65 of a core". /proc/stat's "cpu" line sums the cores online, so a core
+        taken offline (a port's heat step) or brought back makes it fall or leap.)"""
+        dt = new[0] - old[0]
+        d_all, d_own = new[1] - old[1], new[2] - old[2]
+        return dt > 0 and d_all >= 0 and d_own >= 0 and d_all <= self.CORES * self.HZ * dt * 1.1 + self.HZ
+
+    HZ = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") and "SC_CLK_TCK" in getattr(os, "sysconf_names", {}) else 100
+
     # -- inside --------------------------------------------------------------------------------------------------------
+
+    def _read_load(self):
+        """(everyone's busy ticks, CartShelf's own) or None when unreadable (then nothing counts as busy)."""
+        try:
+            line = self.stat.read_text().split("\n", 1)[0].split()
+            if line[0] != "cpu":
+                return None
+            v = [int(x) for x in line[1:9]] + [0] * 8
+            busy = v[0] + v[1] + v[2] + v[5] + v[6] + v[7]      # user nice system irq softirq steal (not idle, iowait)
+            own = self.self_stat.read_text().rsplit(")", 1)[1].split()
+            return busy, int(own[11]) + int(own[12])            # utime + stime (all our threads)
+        except (OSError, ValueError, IndexError):
+            return None
+
+    def _someone_elses_top(self, top: int) -> bool:
+        """The maximum is under the highest this run has seen (not our rest cap): someone (a port's heat step) lowered it.
+        (Not the hardware's cpuinfo_max_freq: SP 6 2026-12-20, the device's normal maximum sits under it, so no press ever raised
+        the floor.)"""
+        if top == self.top_set:
+            return False
+        if self.top_seen is None or top > self.top_seen:
+            self.top_seen = top
+            return False
+        return top < self.top_seen
+
+    def _skip(self, why: str | None) -> None:
+        """Logs why a press raised no floor, once per change of reason (None = raised / nothing in the way)."""
+        if why != self._skip_why:
+            self._skip_why = why
+            if why:
+                log.info("CPU floor not raised: %s", why)
 
     def _raise(self) -> None:
         try:
             now_min = int(self.min_path.read_text().strip())
             top = int(self.max_path.read_text().strip())
+            if self._someone_elses_top(top):
+                self._skip(f"someone else lowered the maximum to {top} kHz (highest seen {self.top_seen})")
+                return
             floor = min(self.floor, top)
             if now_min >= floor:                     # already that high (someone else's setting): leave it alone
                 return
             self.mark.write_text(str(now_min))       # first: a crash after the write below can still be undone
             self.saved = now_min
+            self.floor_set = floor
             self.min_path.write_text(str(floor))
+            self._skip(None)
         except (OSError, ValueError) as exc:
             self._off(f"raising the CPU minimum failed: {exc}")
             return
@@ -205,7 +319,7 @@ class Boost:
     def _off(self, why: str) -> None:
         log.warning("CPU floor off for this run: %s", why)
         if self.saved is not None:
-            saved, self.saved = self.saved, None
+            saved, self.saved, self.floor_set = self.saved, None, None
             try:
                 self.min_path.write_text(str(saved))
                 self.mark.unlink(missing_ok=True)

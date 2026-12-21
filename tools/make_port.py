@@ -67,7 +67,7 @@ TEST_BUILD = "cartshelf/app/cartshelf/test_build.txt"     # cartshelf/self_updat
 
 def skipped(rel: Path) -> bool:
     """True for files the handheld zip leaves out."""
-    return (rel.as_posix() == "cartshelf/test_build.txt" or any(part in SKIP_DIRS for part in rel.parts) or rel.suffix == ".pyc"
+    return (rel.as_posix() == "cartshelf/test_build.txt" or any(part in SKIP_DIRS for part in rel.parts) or rel.suffix == ".pyc" or rel.name == "ss_app.key"
             or rel.as_posix().startswith(SKIP_PATHS))
 
 DESC = ("A cartridge-shelf front-end for Knulli, inspired by slot: your games as carts and "
@@ -189,6 +189,36 @@ def add(z: zipfile.ZipFile, src: Path, arc: str) -> None:
     z.writestr(info, data)
 
 
+def owner_ss_id() -> tuple:
+    """The owner's private copy of CartShelf's ScreenScraper ID, first found: $CARTSHELF_SS_DEV_FILE, then
+    Documents/Claude Test/secrets/screenscraper-dev.txt (owner, 2026-12-19), then the Scrape Helper's screenscraper-dev.json."""
+    from cartshelf import ss_app
+    files = [os.environ.get("CARTSHELF_SS_DEV_FILE", ""),
+             str(Path.home() / "Documents" / "Claude Test" / "secrets" / "screenscraper-dev.txt")]
+    for name in files:
+        if name and Path(name).is_file():
+            found = ss_app.parse_text(Path(name).read_text(encoding="utf-8", errors="replace"))
+            if all(found):
+                return found
+    from scrapehelper import devkeys
+    return devkeys.read_local()
+
+
+def add_ss_id(z: zipfile.ZipFile) -> bool:
+    """CartShelf's own ScreenScraper developer ID (cartshelf/ss_app.py), from the owner's own file, never from git."""
+    try:
+        from cartshelf import ss_app
+        did, dpw = owner_ss_id()
+    except Exception:  # noqa: BLE001 - a build without it still works (libretro)
+        return False
+    if not (did and dpw):
+        return False
+    info = zipfile.ZipInfo("cartshelf/app/cartshelf/" + ss_app.KEY_FILE.name)
+    info.external_attr = (0o100000 | 0o644) << 16
+    z.writestr(info, ss_app.pack(did, dpw))
+    return True
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Build the handheld zip.")
     kind = ap.add_mutually_exclusive_group()
@@ -227,6 +257,7 @@ def main(argv=None) -> int:
                 count += 1
         if not args.release:
             z.writestr(TEST_BUILD, args.test + "\n")
+        has_id = add_ss_id(z)
     bad = key_problems(out)
     if bad:
         out.unlink()
@@ -234,6 +265,7 @@ def main(argv=None) -> int:
             print("  PROBLEM:", line)
         print(f"NO ZIP: {out.name} would carry a key or account file (removed)")
         return 1
+    print("ScreenScraper ID: " + ("included" if has_id else "none (labels from libretro only; see tools/dev/ss_app_key.py)"))
     print(f"wrote {out}: CartShelf {__version__}{'' if args.release else ' ' + args.test + ' (a test build)'}, {count} app files, {out.stat().st_size / 1e6:.1f} MB")
     if args.release:
         print(f"release: {release(out)}")

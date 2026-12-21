@@ -214,8 +214,8 @@ class InTheApp(unittest.TestCase):
         app = self.make("rg34xx-sp")
         page = menus.display_sound(app).load()
         labels = [i.label for i in page.items]
-        self.assertEqual(labels[-3:], ["Idle after", "Idle look", "Sleep after"])
-        self.assertLessEqual(len(labels), 7)                                # the page's limit: nothing scrolls
+        self.assertEqual(labels[-4:], [ks.CONTROL_LABEL, "Idle after", "Idle look", "Sleep after"])
+        self.assertLessEqual(len(labels), 8)                                # (9 with Closing the lid: test_menu_layout's NINE_ROW_PAGES)
         row = page.items[-1]
         self.assertEqual([v for v, _ in row.options], [(m, c) for c in (False, True) for m in (5, 10, 15, 30, 60)])   # no "never"
         self.assertEqual(row.value, (15, False))                             # the default "15 min" (Knulli's own 900 s)

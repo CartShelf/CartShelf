@@ -157,6 +157,8 @@ ANDROID_EVENTS = (getattr(pygame, "WINDOWSIZECHANGED", -1001), getattr(pygame, "
                   getattr(pygame, "WINDOWFOCUSGAINED", -1005))
 
 
+AUTO_ART_DELAY = 20.0          # s after start-up (and between tries) before Download art runs by itself (App._auto_art)
+AUTO_ART_AFTER_SCAN = 2.0      # s after a scan before its new games' art is looked up
 TV_QUIET = 0.35                # s after a press in which a TV makes nothing ready (App._between_presses)
 
 
@@ -272,6 +274,7 @@ class App:
         self._mark("renderer")
         self.renderer = Renderer(cfg, self.theme)
         art.use_cart_photos(cfg.cart_art != "cartshelf")
+        art.use_logo_labels(cfg.logo_labels)
         self.library: dict = {}
         self.shelves: list = []
         self.mode = "home"
@@ -314,6 +317,10 @@ class App:
         downloads = art_download.menus()
         self.accounts = downloads.load_accounts(cfg) if downloads else None      # the picture sites' log-ins; none in the Android app (art_download.py)
         self.job = None                                              # Download art's job (scraper.ScrapeJob)
+        self._auto_art_at = None if headless else time.monotonic() + AUTO_ART_DELAY   # App._auto_art: first try after start-up
+        self._auto_art_seen = set()                                  # game keys a self-started job already went through
+        self._art_asked_keys = None                                  # App._art_asked (read on first use)
+        self._auto_art_found = 0                                     # found by self-started runs not yet told (a game stopped one)
         self.scanning: ScanProgress | None = None   # START > Rescan games in progress
         self._quiet = None   # the background rescan after starting from the saved library
         self._first_frame = threading.Event()   # set by the first render; headless (no frames): set now
@@ -376,6 +383,8 @@ class App:
         if build == "pc":
             from .pc.ffmpeg_line import Line
             self.ffmpeg_line = Line()
+        from . import game_defaults as _game_defaults
+        _game_defaults.text_at_start(self)        # Large text once per handheld, any later pick kept (owner 2026-12-20)
         from . import art as _art
         _art.set_text_scale(self.text_percent())   # Text size: the PC's slider, the handheld's four steps (Android: as drawn)
         from . import shapes as _shapes
@@ -1326,6 +1335,7 @@ class App:
             return   # failed, the library was replaced meanwhile, or nothing changed
         log.info("background rescan: %d games changed (%s%s)", len(changed), ", ".join(sorted(changed)[:5]),
                  ", ..." if len(changed) > 5 else "")
+        self._art_soon()
         for key in changed:
             self.renderer.art.forget(key)
         self.library = self._quiet_lib = new
@@ -2102,6 +2112,9 @@ class App:
 
     def launch(self, game):
         self.cpu_boost.drop()                      # never during play (games first)
+        if self.job is not None and getattr(self.job, "auto", False):
+            self.job.cancel()                      # a self-started art download never runs beside a game (App._auto_art)
+            self._auto_art_seen.clear()            # (looked up again after the game)
         from . import knulli_check
         if knulli_check.upgrading():           # Knulli's own update is writing the system card: no game now (2026-12-01)
             self.notify("Knulli is updating: games wait until it is done", 4)
@@ -2479,6 +2492,17 @@ class App:
         if self.menu is not None:
             menus.steady(self.menu)                  # (its own action may have taken rows away)
             self._menu_place = menus.place_of(self.menu)
+
+    def _idle_closes_menu(self) -> None:
+        """Idle with the START menu (or a page of it) open (owner 2026-12-21: the spotlight on a menu row "looked kind of weird"):
+        it closes as START would, and the shelf or Systems page it was opened on idles, its selection as it was. START opens
+        it again where it was (_menu_place). Not the in-game menu (its own process)."""
+        log.info("idle: the menu closes, back to the %s", "Systems page" if self.mode == "home" else "shelf")
+        self.menu = None
+        self.page = None
+        self._still = None
+        self.renderer._backdrop = None
+        self.redraw.force("idle closed the menu")
 
     def _poster_fading(self) -> bool:
         """A rotating poster is crossfading on the desk (poster_look): drawn at full speed for those two seconds."""
@@ -3071,9 +3095,80 @@ class App:
         job = self.job
         if job and job.progress.finished:
             self.job = None
+            self._remember_asked(getattr(job, "asked", ()))     # by hand too: Download art by itself won't ask again
+            if getattr(job, "auto", False):     # self-started: quiet unless it found something; no full rescan (a hitch)
+                self._auto_art_found += job.progress.found    # (a run stopped for a game goes on after it: one count)
+                if self._auto_art_found and job.progress.message != "Stopped":
+                    n, self._auto_art_found = self._auto_art_found, 0
+                    self.notify(f"Art for {n} {'game' if n == 1 else 'games'} downloaded", 3)
+                if job.progress.found and self._quiet is None and self.scanning is None:
+                    self._start_quiet_scan()
+                return
             self.notify(job.progress.message, 4.5)
             if job.progress.found:
                 self.rescan()
+        self._auto_art(time.monotonic())
+
+    def _art_asked(self) -> set:
+        """Games Download art by itself already asked about, found or not (owner 2026-12-19: one automatic pass when the
+        ROMs are found, then Download art by hand). Kept in <data_dir>/cache/art_asked.json, so a game no site has is
+        not asked again at every start (ScreenScraper counts every request); a new game is asked once."""
+        if self._art_asked_keys is None:
+            import json
+            try:
+                keys = json.loads((self.cfg.data_dir / "cache" / "art_asked.json").read_text(encoding="utf-8"))
+                self._art_asked_keys = set(keys) if isinstance(keys, list) else set()
+            except (OSError, ValueError):
+                self._art_asked_keys = set()
+        return self._art_asked_keys
+
+    def _remember_asked(self, keys) -> None:
+        import json
+        asked = self._art_asked()
+        if not keys or set(keys) <= asked:
+            return
+        asked.update(keys)
+        path = self.cfg.data_dir / "cache" / "art_asked.json"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(sorted(asked)), encoding="utf-8")
+            from . import safe_fs
+            safe_fs.replace(tmp, path)
+        except OSError as exc:
+            log.warning("art_asked.json not saved: %s", exc)
+
+    def _art_soon(self):
+        """A scan just finished: new games get their art right after it, not at the next 20 s try (owner 2026-12-19:
+        the scan stays fast, art follows in the background)."""
+        if self._auto_art_at is not None:
+            self._auto_art_at = min(self._auto_art_at, time.monotonic() + AUTO_ART_AFTER_SCAN)
+
+    def _auto_art(self, now: float):
+        """Download art by itself (owner, 2026-12-19, "download a user's labels automatically"): a while after start-up and
+        after each rescan, games not looked up yet this run are looked up in the background (only those without art cost
+        a request: ScrapeJob skips the rest). Never during a game, a scan or a Download art the user started."""
+        if self._auto_art_at is None or now < self._auto_art_at or not getattr(self.cfg, "auto_art", True):
+            return
+        if self.job is not None or self.scanning is not None or self._quiet is not None or self.pending:
+            return
+        if self.playing is not None or self.accounts is None or getattr(self.cfg, "dry_run", False):
+            return
+        asked = self._art_asked()
+        from .scraper import SS_ASKED
+        ss = self.accounts.ss_use
+        # asked again once signed in (ScrapeJob._todo: real scans for box-art games, the second scan for the rest; no request without)
+        games = [g for g in self.all_games()
+                 if g.key not in self._auto_art_seen and not getattr(g, "uri", "")
+                 and (g.key not in asked or (ss and SS_ASKED + g.key not in asked))]
+        self._auto_art_at = now + AUTO_ART_DELAY
+        if not games:
+            return
+        self._auto_art_seen.update(g.key for g in games)
+        from .scraper import ScrapeJob
+        self.job = ScrapeJob(games, self.cfg.labels_dir, self.accounts, logos=getattr(self.cfg, "logo_labels", True), auto=True,
+                             id_only=getattr(self.cfg, "ss_id_only", False), ss_asked=asked)
+        self.job.start()
 
     def rescan_now(self):
         """START > Rescan games: scan on a thread while a progress bar shows (scan_look.py);
@@ -3109,6 +3204,7 @@ class App:
         self._quiet = None   # this scan is newer than a background one still running
         self._library_changed()
         self.notify(f"Found {sum(len(v) for v in self.library.values())} games")
+        self._art_soon()
         if self.build == "android":
             from .android import first_run
             first_run.after_scan(self)      # only after Look again / a new ROM folder
@@ -3690,6 +3786,8 @@ class App:
                                     or getattr(self, "game_running", False) or self.playing is not None or self._bg is not None
                                     or self.back is not None and self.back.on
                                     or getattr(self, "port_store", None) is not None and self.port_store.busy))
+        if self.saver.active and (self.menu is not None or getattr(self, "page", None) is not None):
+            self._idle_closes_menu()
         lamp.tick(self)
         if self.idle_light is not None and self.idle_light.rise:
             self.idle_light.tick(time.monotonic())

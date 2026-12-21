@@ -28,9 +28,20 @@ class BoostTests(unittest.TestCase):
         env = mock.patch.dict(os.environ, {cpu_boost.ENV: ""})
         env.start()
         self.addCleanup(env.stop)
+        self.stat = self.dir / "stat"
+        self.self_stat = self.dir / "self_stat"
+        self.load(0, 0)
+
+    def load(self, busy: int, own: int):
+        """The fake /proc/stat (everyone's busy ticks) and /proc/self/stat (CartShelf's utime + stime)."""
+        self.stat.write_text(f"cpu  {busy} 0 0 999999 0 0 0 0 0 0\ncpu0 0 0 0 0 0 0 0 0 0 0\n")
+        self.self_stat.write_text(f"123 (python3 x) S 1 1 1 0 -1 0 0 0 0 0 {own} 0 0 0 20 0 9 0 1 1 1\n")
 
     def boost(self, enabled=True, **kw):
-        return Boost(enabled, policy=self.policy, mark=self.mark, **kw)
+        kw.setdefault("stat", self.stat)
+        kw.setdefault("self_stat", self.self_stat)
+        kw.setdefault("policy", self.policy)
+        return Boost(enabled, mark=self.mark, **kw)
 
     def min(self) -> int:
         return int((self.policy / "scaling_min_freq").read_text())
@@ -107,7 +118,7 @@ class BoostTests(unittest.TestCase):
         self.assertFalse(self.mark.exists())
 
     def test_an_unwritable_minimum_turns_it_off_quietly(self):
-        b = Boost(True, policy=self.dir / "missing", mark=self.mark)
+        b = self.boost(policy=self.dir / "missing")
         with self.assertLogs("cartshelf.cpu_boost", "WARNING"):
             b.on_input(5.0)
         self.assertFalse(b.enabled)
@@ -122,7 +133,7 @@ class BoostTests(unittest.TestCase):
     def test_hands_off_every_clock_while_a_game_runs_beside_it(self):
         """SP 4 2026-12-19 (HK leg, 69 C stop): a game's presses reached CartShelf and pinned / lifted its clocks."""
         (self.policy / "scaling_available_frequencies").write_text("480000 792000 1008000 1512000\n")
-        b = Boost(True, policy=self.policy, mark=self.mark, top_mark=self.dir / "top")
+        b = self.boost(top_mark=self.dir / "top")
         b.rest(True)
         self.assertEqual(self.max(), 792000)                   # the rest cap on a still menu
         b.rest(False, game=True)                               # a game is seen: ours goes back once
@@ -133,9 +144,12 @@ class BoostTests(unittest.TestCase):
             b.tick(t + HOLD_S)
             b.rest(True, game=True)
         self.assertEqual((self.min(), self.max()), (480000, 792000))
-        b.rest(False)                                          # the game is gone: as before
+        b.rest(False)                                          # the game is gone ...
         b.on_input(40.0)
-        self.assertEqual(self.min(), 792000)                   # (the floor, never above the maximum)
+        self.assertEqual(self.min(), 480000)                   # ... but the maximum it lowered is someone else's: no floor
+        (self.policy / "scaling_max_freq").write_text("1512000\n")
+        b.on_input(50.0)
+        self.assertEqual(self.min(), FLOOR_KHZ)
 
     def test_a_floor_raised_just_before_a_game_is_seen_goes_back_once(self):
         b = self.boost()
@@ -144,6 +158,130 @@ class BoostTests(unittest.TestCase):
         b.rest(False, game=True)
         self.assertEqual(self.min(), 480000)
         self.assertFalse(self.mark.exists())
+
+    # -- 2026-12-20, SP 6 Fields of Mistria leg: a game rest.py can't see (box64 from /userdata/system, an SSH script) ----------
+
+    def busy_for(self, b, start: float, cores: float, own_cores: float = 0.0, secs: float = 2.0):
+        """Ticks b through `secs` while others use `cores` of a core (and CartShelf `own_cores` more)."""
+        hz = cpu_boost.Boost.HZ
+        t = start
+        busy = int(self.stat.read_text().split()[1])             # (carries on from the counters there now)
+        own = int(self.self_stat.read_text().rsplit(")", 1)[1].split()[11])
+        while t <= start + secs + 1e-9:
+            self.load(busy, own)
+            b.tick(t)
+            t += cpu_boost.LOAD_EVERY
+            busy += int((cores + own_cores) * hz * cpu_boost.LOAD_EVERY)
+            own += int(own_cores * hz * cpu_boost.LOAD_EVERY)
+        self.load(busy, own)
+        return t
+
+    def test_no_floor_while_another_program_works_the_cpu(self):
+        b = self.boost()
+        t = self.busy_for(b, 0.0, cores=1.5)
+        b.on_input(t)
+        self.assertFalse(b.raised)
+        self.busy_for(b, t, cores=1.5)                           # (still working) a later press after a still screen
+        b.on_input(t + 2 + STILL_S)
+        self.assertFalse(b.raised)
+        self.assertEqual(self.min(), 480000)
+
+    def test_cartshelf_own_work_and_a_quiet_system_still_get_the_floor(self):
+        b = self.boost()
+        t = self.busy_for(b, 0.0, cores=0.2, own_cores=1.0)      # pipewire etc. + our own frames
+        b.on_input(t)
+        self.assertEqual(self.min(), FLOOR_KHZ)
+
+    def test_a_floor_goes_back_when_a_program_starts_working_after_the_press(self):
+        b = self.boost()
+        b.on_input(0.0)
+        self.assertEqual(self.min(), FLOOR_KHZ)
+        for i in range(4):                                       # held presses (the game's, reaching CartShelf too)
+            self.load(i * 100, 0)
+            b.on_input(i * 0.5)
+            b.tick(i * 0.5)
+        self.assertEqual(self.min(), 480000)
+        self.assertFalse(self.mark.exists())
+
+    def test_no_rest_cap_beside_a_working_program_and_one_set_is_lifted(self):
+        (self.policy / "scaling_available_frequencies").write_text("480000 792000 1008000 1512000\n")
+        b = self.boost(top_mark=self.dir / "top")
+        self.busy_for(b, 0.0, cores=1.0)
+        b.rest(True)
+        self.assertEqual(self.max(), 1512000)
+        b2 = self.boost(top_mark=self.dir / "top2")
+        self.load(0, 0)
+        b2.rest(True)
+        self.assertEqual(self.max(), 792000)
+        self.busy_for(b2, 10.0, cores=1.0)
+        self.assertEqual(self.max(), 1512000)
+
+    def test_no_floor_under_someone_elses_maximum(self):
+        (self.policy / "cpuinfo_max_freq").write_text("1512000\n")
+        b = self.boost()
+        (self.policy / "scaling_max_freq").write_text("1200000\n")     # a port's heat step, after CartShelf started
+        with self.assertLogs("cartshelf.cpu_boost", "INFO") as logs:
+            b.on_input(5.0)
+        self.assertEqual(self.min(), 480000)
+        self.assertIn("lowered the maximum to 1200000", logs.output[0])
+        (self.policy / "scaling_max_freq").write_text("1512000\n")
+        b.on_input(10.0)
+        self.assertEqual(self.min(), FLOOR_KHZ)
+
+    def test_a_device_whose_normal_maximum_is_under_the_hardwares_still_gets_the_floor(self):
+        """SP 6 2026-12-20: scaling_max_freq sits under cpuinfo_max_freq on its own; no press raised the floor."""
+        (self.policy / "cpuinfo_max_freq").write_text("1800000\n")
+        (self.policy / "scaling_max_freq").write_text("1512000\n")
+        b = self.boost()
+        b.on_input(5.0)
+        self.assertEqual(self.min(), FLOOR_KHZ)
+
+    def test_why_a_press_raised_nothing_is_logged(self):
+        b = self.boost()
+        t = self.busy_for(b, 0.0, cores=1.5)
+        with self.assertLogs("cartshelf.cpu_boost", "INFO") as logs:
+            b.on_input(t)
+        self.assertTrue(any("another program is working" in line for line in logs.output))
+
+    def test_our_own_rest_cap_does_not_block_the_floor(self):
+        (self.policy / "cpuinfo_max_freq").write_text("1512000\n")
+        (self.policy / "scaling_available_frequencies").write_text("480000 792000 1008000 1512000\n")
+        b = self.boost(top_mark=self.dir / "top")
+        b.rest(True)
+        self.assertEqual(self.max(), 792000)
+        b.on_input(5.0)                                          # lifts the cap first, then the floor
+        self.assertEqual((self.min(), self.max()), (FLOOR_KHZ, 1512000))
+
+    def test_drop_leaves_a_minimum_someone_else_set_later(self):
+        b = self.boost()
+        b.on_input(5.0)
+        (self.policy / "scaling_min_freq").write_text("792000\n")     # a port's own launcher wrote it
+        b.drop()
+        self.assertEqual(self.min(), 792000)
+        self.assertFalse(self.mark.exists())
+        self.assertFalse(b.raised)
+
+    def test_counter_jumps_are_not_counted(self):
+        """SP 6 2026-12-20: "others 649.65 of a core" when a game died (cores going offline / online move /proc/stat's sum)."""
+        b = self.boost()
+        t = self.busy_for(b, 0.0, cores=0.1)
+        self.load(10 ** 7, 0)                                    # a leap
+        b.tick(t)
+        self.assertFalse(b.others_busy())
+        self.assertLess(b.others, 4)
+        self.load(100, 0)                                        # a fall
+        b.tick(t + 0.5)
+        self.assertFalse(b.others_busy())
+        t = self.busy_for(b, t + 1.0, cores=0.1)
+        b.on_input(t)
+        self.assertEqual(self.min(), FLOOR_KHZ)
+
+    def test_unreadable_load_counts_as_quiet(self):
+        b = self.boost(stat=self.dir / "nope")
+        b.tick(0.0)
+        b.tick(1.0)
+        b.on_input(2.0)
+        self.assertEqual(self.min(), FLOOR_KHZ)
 
     def test_for_app_is_on_only_for_the_sp_on_the_device(self):
         class Cfg:
