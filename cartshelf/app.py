@@ -2226,6 +2226,8 @@ class App:
         from .ingame import setting as ingame
         ingame.end_old_games(self.cfg)      # nothing of an old game left drawing beside this one (gift SP 3, 2026-12-14)
         ingame.prepare(self, game)          # the in-game menu's name line and pre-drawn pieces (SP; owner 2026-12-01)
+        from . import gamelog
+        cmd = gamelog.wrap(self.cfg, game, cmd)   # every game's own log, temperatures, kernel lines, crash report (gamelog.py, 2026-12-21)
         if handoff.mode(self.cfg, game=game) == "exit":   # "Close CartShelf while playing" (owner 2026-11-29; per game 2026-12-01): the start loop runs it
             why = handoff.busy(self)
             if why:
@@ -2332,7 +2334,15 @@ class App:
         elif not ok:   # the loading screen turns into the reason, until a button is pressed
             self.loading = {"game": game, "start": time.monotonic(), "error": message, "wait": False}
             log.info("launch failed: %s", message)
+        self._crash_note()
         self.build_shelves()
+
+    def _crash_note(self) -> None:
+        """A crash's report zip (gamelog.py / crash_report.py): where it is, once, so a tester can send it."""
+        from . import gamelog
+        note = gamelog.take_note(self.cfg)
+        if note:
+            self.notify(gamelog.crash_message(note), 8)
 
     def _playing_tick(self) -> None:
         """PC: the game has ended: as after a launch that was waited for. Its time is the process's own, not when we looked."""
@@ -3612,7 +3622,10 @@ class App:
         self._foreign_hold()
         before = retroarch_menu.saved_line()   # Knulli's config_save_on_exit line, put back after the save on quit
         try:
-            ok, message = launcher.run(retroarch_menu.command(exe))
+            from types import SimpleNamespace
+            from . import gamelog                 # RetroArch's own menu gets a log too (gamelog.py)
+            ok, message = launcher.run(gamelog.wrap(self.cfg, SimpleNamespace(title="RetroArch menu", system=None, path=""),
+                                                    retroarch_menu.command(exe)))
         finally:
             retroarch_menu.restore(before)
             self.game_running = False
@@ -3926,6 +3939,8 @@ class App:
             self._imports = _start_imports()        # what START_FRAMES' chores need, loaded on a thread meanwhile
             if self._after:
                 handoff.first_frame(self, self._after)
+            else:
+                self._crash_note()                  # CartShelf's own crash last time (main.py _fault_log wrote its report)
             steps = getattr(self, "_steps", None)
             if steps is not None:
                 steps.mark("first frame")

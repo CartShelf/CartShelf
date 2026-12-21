@@ -35,6 +35,14 @@
     },
     {
       "icon": "",
+      "head": "Crash reports",
+      "line": "Every game keeps a short log, and a crash saves one report you can send to help fix it.",
+      "where": "START > System > Checks > Game logs",
+      "rank": 3,
+      "importance": 30
+    },
+    {
+      "icon": "",
       "head": "Reset in Cart Editor",
       "line": "Reset puts back the system's own colour, finish and shape.",
       "where": "Cart Editor > Reset",
@@ -48,14 +56,6 @@
       "where": "Cart Editor > Finish",
       "rank": 3,
       "importance": 20
-    },
-    {
-      "icon": "",
-      "head": "Crash records",
-      "line": "If CartShelf ever crashes, it keeps a short record so the cause can be found.",
-      "where": "Automatic",
-      "rank": 3,
-      "importance": 15
     }
   ],
   "0.9.16": [
