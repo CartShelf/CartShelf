@@ -38,8 +38,9 @@ class PcShapeTests(unittest.TestCase):
             self.assertEqual(art.template(media)[2], "ring")   # a disc scan prints on the face
             self.assertIn(media, art.RINGS)
             self.assertIn(media, art.HOLES)
-        self.assertLess(art.RINGS["dvd"][0], art.RINGS["disc"][0])   # dvd: smaller hub than the PS1 disc (owner, 2026-11-22)
-        self.assertEqual(art.RINGS["dvd"][1], art.RINGS["disc"][1])  # same rim
+        # one real-disc look for PS1, Wii (dvd) and GameCube (owner, 2026-12-19)
+        self.assertEqual(art.RINGS["dvd"], art.RINGS["disc"])
+        self.assertEqual(art.RINGS["gcdisc"], art.RINGS["disc"])
 
     def test_gamecube_disc_smaller_true_to_life(self):
         self.assertAlmostEqual(art.SHELF_SCALE["gcdisc"], 0.67)

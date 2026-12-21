@@ -3104,6 +3104,16 @@ class App:
                 if job.progress.found and self._quiet is None and self.scanning is None:
                     self._start_quiet_scan()
                 return
+            one = getattr(job, "one", None)
+            if one is not None:                 # This game > Download art: named, and no full rescan for one picture
+                p = job.progress
+                self.notify(p.message if p.message.startswith(("ScreenScraper", "No internet", "Stopped")) else
+                            f"New art for {one.title}" if p.found else f"No art found for {one.title}", 4)
+                if p.found:
+                    self.renderer.art.forget(one.key)        # (same file name, new picture: the quiet scan sees no change)
+                    if self._quiet is None and self.scanning is None:
+                        self._start_quiet_scan()
+                return
             self.notify(job.progress.message, 4.5)
             if job.progress.found:
                 self.rescan()

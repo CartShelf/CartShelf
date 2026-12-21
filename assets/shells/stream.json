@@ -41,7 +41,14 @@
   }
  },
  "recess": {
-  "rect": []
+  "rect": [
+   7.53,
+   32.85,
+   46.95,
+   54.31
+  ],
+  "r": 2.31,
+  "depth": 0
  },
  "label": {
   "rect": [
@@ -133,5 +140,6 @@
  ],
  "wording": [],
  "slot": "the label window in the lower middle",
- "mode": "rect"
+ "mode": "rect",
+ "thick_mm": 10.0
 }

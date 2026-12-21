@@ -1,0 +1,20 @@
+{
+ "name": "5.25in floppy disk (C64 and other disk systems; first drawn by tools/draw_floppy.py 2026-11-22, owner's pick A; same size and label, now as a spec)",
+ "media": "floppy",
+ "size_mm": [133.35, 133.35],
+ "px_per_mm": 3.42,
+ "thick_mm": 1.8,
+ "colour": "#232327",
+ "style": "moulded",
+ "corners": {"tl": {"type": "round", "r": 1.6}, "tr": {"type": "round", "r": 1.6},
+             "bl": {"type": "round", "r": 1.6}, "br": {"type": "round", "r": 1.6}},
+ "side_steps": [],
+ "grips": [],
+ "panels": [],
+ "marks": [{"type": "hole", "x": 66.68, "y": 74.68, "r": 9.78, "through": true},
+           {"type": "notch", "rect": [128.9, 23.1, 4.5, 8.0], "r": 0}],
+ "recess": {"rect": [0, 0, 0.1, 0.1], "r": 0, "depth": 0},
+ "label": {"rect": [13.34, 8.89, 106.68, 45.34]},
+ "slot": "the paper label at the top of the sleeve",
+ "wording": []
+}

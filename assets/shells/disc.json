@@ -1,5 +1,5 @@
 {
- "name": "PS1 disc (measured from the owner's disc picture, New folder/PSX_Disc.png; print area = art.RINGS['disc']); ring = art.RINGS disc (hub, rim) as fractions of the width, for previews",
+ "name": "PS1 disc: the owner's real-disc look (2026-12-19, his blank printable disc picture, cleaned: plain white hub with one stacking ring, thin silver rim, no writing), same proportions on every disc; drawn in code; ring = art.RINGS (hub, print edge) as fractions of the width",
  "media": "disc",
  "shape": "circle",
  "size_mm": [
@@ -7,11 +7,11 @@
   120
  ],
  "px_per_mm": 4.266666666666667,
- "colour": "#ececee",
+ "colour": "#f7f7f7",
  "style": "flat",
  "outline": {
-  "width": 1.15,
-  "k": 0.63
+  "width": 0.45,
+  "k": 0.7
  },
  "recess": {
   "rect": []
@@ -27,32 +27,56 @@
  "marks": [
   {
    "type": "ring",
-   "x": 60,
-   "y": 60,
-   "r": 11.8,
-   "width": 0.45,
-   "colour": "#959595"
+   "x": 60.0,
+   "y": 60.0,
+   "r": 58.86,
+   "width": 1.0,
+   "colour": "#c4c7cb"
   },
   {
    "type": "ring",
-   "x": 60,
-   "y": 60,
-   "r": 7.6,
+   "x": 60.0,
+   "y": 60.0,
+   "r": 16.5,
+   "width": 0.3,
+   "colour": "#d4d5d8"
+  },
+  {
+   "type": "ring",
+   "x": 60.0,
+   "y": 60.0,
+   "r": 11.6,
    "width": 0.35,
-   "colour": "#b4b4b6"
+   "colour": "#dcdde0"
+  },
+  {
+   "type": "ring",
+   "x": 60.0,
+   "y": 60.0,
+   "r": 11.2,
+   "width": 0.25,
+   "colour": "#ffffff"
+  },
+  {
+   "type": "ring",
+   "x": 60.0,
+   "y": 60.0,
+   "r": 7.6499999999999995,
+   "width": 0.45,
+   "colour": "#bfc2c6"
   },
   {
    "type": "hole",
-   "x": 60,
-   "y": 60,
-   "r": 7.03,
+   "x": 60.0,
+   "y": 60.0,
+   "r": 7.3,
    "through": true
   }
  ],
  "slot": "printed on the disc face (ring mode: hub and rim stay plain)",
  "mode": "ring",
  "ring": [
-  0.16796875,
-  0.45703125
+  0.1375,
+  0.486
  ]
 }

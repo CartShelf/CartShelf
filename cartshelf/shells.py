@@ -182,7 +182,7 @@ def tint(img: pygame.Surface, colour, finish: str = "solid",
     will cover it. `media` (its shape): the parts of it that aren't shell stay as drawn (shell_finish.py)."""
     from . import shell_finish as sf
     shell, parts = sf.shell_only(media, img, label_rect)
-    out = _finished(shell, colour, finish, label_rect, seed, media not in sf.NO_BOARD)
+    out = _finished(shell, colour, finish, label_rect, seed, media not in sf.NO_BOARD, media)
     if parts is not None:
         out.blit(parts, (0, 0))
     return out
@@ -207,7 +207,7 @@ def _big_specks(out, rng, light, k: float) -> None:
                 speck(x + 1, y)
 
 
-def _finished(img, colour, finish, label_rect, seed, board: bool):
+def _finished(img, colour, finish, label_rect, seed, board: bool, media: str = ""):
     from . import scale, shell_finish as sf
     out = _coloured(img, colour, label_rect)
     kept = alpha_kept()
@@ -218,7 +218,7 @@ def _finished(img, colour, finish, label_rect, seed, board: bool):
     if finish == "glossy":
         return with_alpha(sf.glossy(out, img), img, OPAQUE)
     if finish == "metal":
-        return with_alpha(sf.metal(out, img, colour), img, OPAQUE)
+        return with_alpha(sf.metal(out, img, colour, media), img, OPAQUE)
     if finish == "clear" and board:
         grey = _grey(img)
         if not kept:

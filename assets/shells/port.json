@@ -1,0 +1,20 @@
+{
+ "name": "Ports cartridge (our own Deck-style shell, first drawn by tools/draw_port.py 2026-11-20; same size and window, now as a spec)",
+ "media": "port",
+ "size_mm": [60.0, 90.0],
+ "px_per_mm": 10,
+ "thick_mm": 8.0,
+ "colour": "#2a2a2e",
+ "style": "moulded",
+ "corners": {"tl": {"type": "round", "r": 4.4}, "tr": {"type": "round", "r": 4.4},
+             "bl": {"type": "round", "r": 4.4}, "br": {"type": "round", "r": 4.4}},
+ "side_steps": [],
+ "grips": [{"x0": 4.2, "x1": 8.2, "ys": [83.0, 84.2, 85.4, 86.6], "width": 0.35},
+           {"x0": 51.8, "x1": 55.8, "ys": [83.0, 84.2, 85.4, 86.6], "width": 0.35}],
+ "panels": [{"rect": [19.6, 3.6, 20.8, 2.8], "r": 0.9, "depth": 0.5}],
+ "marks": [{"type": "arrow", "x": 30.0, "y": 83.2, "w": 6.4, "h": 3.0, "dir": "down", "width": 0.3, "filled": false}],
+ "recess": {"rect": [3.6, 6.2, 52.8, 74.0], "r": 3.0, "depth": 0.5},
+ "label": {"rect": [6.2, 8.4, 47.6, 70.0]},
+ "slot": "the cover window of the shell (62,84,476,700 of 600x900)",
+ "wording": []
+}

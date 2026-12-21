@@ -182,7 +182,8 @@
    "colour": "#e8e6e2",
    "font": "plain",
    "bold": true,
-   "italic": true
+   "italic": true,
+   "print": true
   }
  ]
 }

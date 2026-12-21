@@ -194,9 +194,12 @@ def _fault_log(data_dir) -> None:
     """The handheld: a hard crash (a segfault in pygame / SDL / a driver) writes every thread's Python stack into fault.log (SP 1
     2026-12-10: exit 139 with no traceback, ~8 s after a test's port ended). Kept small: a file over 256 KB starts again. Costs
     nothing while CartShelf runs."""
+    from cartshelf import core_dump
     try:
         import faulthandler
         path = data_dir / "fault.log"
+        if core_dump.last_run_crashed(path):
+            logging.info(core_dump.after_crash(data_dir))   # the kernel log's end, before a hard reset loses it
         if path.exists() and path.stat().st_size > 256 * 1024:
             path.unlink()
         f = open(path, "a", encoding="utf-8")
@@ -206,6 +209,10 @@ def _fault_log(data_dir) -> None:
         faulthandler.enable(file=f, all_threads=True)
     except Exception as exc:  # noqa: BLE001 - never stops a start
         logging.warning("fault log not set up: %s", exc)
+    for line in (core_dump.use_helper(data_dir), core_dump.tidy()):    # cores where the kernel can't write them; only the newest
+        if line:
+            logging.info(line)
+    logging.info(core_dump.enable(data_dir))     # a native crash's core too (on unless the card is low or core_dumps says off)
 
 
 _FAULT = [None]

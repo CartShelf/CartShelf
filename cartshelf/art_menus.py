@@ -136,7 +136,9 @@ def test_signin(app) -> None:
     threading.Thread(target=work, daemon=True).start()
 
 
-def start_art(app, games, force: bool = False) -> None:
+def start_art(app, games, force: bool = False, one=None) -> None:
+    """Download art in the background (ScrapeJob). `one`: just this game, looked up again (This game > Download art): App's poll
+    then names it, forgets its old picture and swaps the shelf in quietly instead of a full rescan."""
     from .scraper import ScrapeJob
     if not games:
         app.notify("No games to look up")
@@ -145,5 +147,26 @@ def start_art(app, games, force: bool = False) -> None:
         app.job.cancel()
     app.job = ScrapeJob(games, app.cfg.labels_dir, app.accounts, force=force, logos=getattr(app.cfg, "logo_labels", True),
                         id_only=getattr(app.cfg, "ss_id_only", False), ss_asked=getattr(app, "_art_asked", tuple)())
+    app.job.one = one
     app.job.start()
-    app.notify(f"Looking up art for {len(games)} games")
+    app.notify(f"Looking up art for {one.title}" if one is not None
+               else f"Looking up art for {len(games)} {'game' if len(games) == 1 else 'games'}")
+
+
+def game_row(app, game):
+    """This game > Download art (owner 2026-12-21: "go to one individual game and just hit scrape on it"): one press, this game
+    looked up again over Wi-Fi in the background (the best picture: real label / cart scan when signed in, else box art)."""
+    from .menus import Item
+    busy = app.job is not None and not app.job.progress.finished and not getattr(app.job, "auto", False)
+    return Item("Download art", close=True, action=lambda: start_art(app, [game], True, one=game),
+                help="Busy with another download: this one replaces it." if busy else
+                f"Looks {game.title} up again over Wi-Fi and puts the new picture on its cart.")
+
+
+def system_row(app, system):
+    """The Systems page > START > This system > Download art (owner 2026-12-21: "and also for a whole system"): its games that
+    have no art yet (and box-art games a sign-in can upgrade to real scans), in the background. Replace all art redoes them all."""
+    from .menus import Item
+    games = list(app.library.get(system.id, []))
+    return Item("Download art", close=True, action=lambda: start_art(app, games),
+                help=f"Over Wi-Fi, art for the {system.short} games that have none yet.")

@@ -38,7 +38,7 @@ from collections import OrderedDict
 
 import pygame
 
-from . import anim, bin_drop, tilt3d, jump_tab, pointer, rest, scale, slot_door, sort_shuffle, star_sticker, studio_move
+from . import anim, bin_drop, gpu_discs, tilt3d, jump_tab, pointer, rest, scale, slot_door, sort_shuffle, star_sticker, studio_move
 from .scale import px as P, pxf
 from .anim import (bounce, clamp, damped_shake, ease_in_cubic, ease_in_out, ease_out_back,
                    ease_out_cubic, span)
@@ -374,9 +374,14 @@ def draw_media(r, c, app, shelf, off) -> dict:
                 else:
                     x_rest = cx + math.copysign(s1 * min(abs(dt_), 1) + s2 * max(abs(dt_) - 1, 0), dt_)
                 st["angle"] = -math.degrees((x - x_rest) / max(1.0, st["h"] / 2)) + app.spins.get(g.key, 0.0)
+                if not (focus or ent) and gpu_discs.wanted(g.system.media):     # 3D discs (gpu_discs.py, 0.9.17)
+                    st["disc3d"] = True
+                    st["ref_h"] = box_height(g.system.media, zoom, real)      # the GPU's one picture per game
+                    if ad < 1.6:
+                        st["yaw"], st["pitch"] = tilt3d.angles(d, sel - cam)
             elif i == sel and not focus:
                 st["lift"] += math.sin(rest.bob_t(app) * 2.4) * pxf(2.0) * (1 - near)    # (still while resting: rest.py)
-            if kind == "cart" and ad < 1.6 and not (focus or ent) and tilt3d.wanted(g.system.media):   # the picked one + neighbours
+            if kind == "cart" and ad < (1.6 if tilt3d.NEIGHBOURS[0] else 0.5) and not (focus or ent) and tilt3d.wanted(g.system.media):   # the picked one + neighbours
                 st["yaw"], st["pitch"] = tilt3d.angles(d, sel - cam)    # 3D turn from the camera's own motion
                 st["ref_h"] = box_height(g.system.media, zoom, real)
                 st["still"] = abs(sel - cam) < 1e-3
@@ -418,15 +423,6 @@ def draw_media(r, c, app, shelf, off) -> dict:
         items.append((ad, g, kind, st))
 
     from .gpu_carts import GPU
-    if animate and abs(sel - cam) < 1e-3 and not (focus or ent) and not GPU.active:   # standing still: make the next move's turns (CPU turns only)
-        for d_rest in (0, 1, -1, 2, -2):
-            i = sel + d_rest
-            if 0 <= i < n and tilt3d.wanted(games[i].system.media):
-                g = games[i]
-                ref_h = box_height(g.system.media, zoom, real)
-                if not tilt3d.prebake(g.key, d_rest, ref_h, g.system.media,
-                                      lambda g=g, ref_h=ref_h: r.art.get(g, ref_h, real=real)):
-                    break                                               # one turn made this frame: the rest later
     shuffled = None
     if sort_shuffle.wanted(app) and not (focus or ent):
         sort_shuffle.rest(app, {g.key: (st["x"] - cx, st["lift"], st["h"], g) for _, g, _, st in items})
@@ -438,6 +434,9 @@ def draw_media(r, c, app, shelf, off) -> dict:
     if r.theme.real_shelf() != "off":            # the real shelf: the board and the games' shadows first (wall_scene.py)
         from . import wall_scene
         wall_scene.games(r, c, app, shelf, order, cx, zoom, real, FLOOR, focused)
+    if GPU.active and order:                  # the rows above every cart (and a jump tab over it) don't change this frame
+        GPU.band_top(min((st["cy"] if "cy" in st else FLOOR - st["h"] / 2 - st["lift"]) - st["h"] * st["zoom"] / 2
+                         for _, _, _, st in order) - P(jump_tab.TALL + 24 if app.jump_tab is not None else 24))
     if real and focused is None:
         _finger_hits(r, c, app, items, FLOOR)
     move = studio_move.on_shelf(app)
@@ -453,6 +452,18 @@ def draw_media(r, c, app, shelf, off) -> dict:
         if GPU.active and _on_gpu(st):
             c = GPU.split(c)                                     # the first turned cart: the rest goes on the layer above
         _draw_item(r, c, g, kind, st, FLOOR)
+    # Standing still: make the next move's turns (CPU turns only). AFTER the games are drawn, so the turns on screen
+    # now (the neighbours' resting turn) get the frame's build budget first; before, a fresh shelf showed its
+    # neighbours flat until every prebake was done, then they snapped to their turn (2026-12-21, test_slot_door).
+    if animate and abs(sel - cam) < 1e-3 and not (focus or ent) and not GPU.active:
+        for d_rest in (0, 1, -1, 2, -2):
+            i = sel + d_rest
+            if 0 <= i < n and tilt3d.wanted(games[i].system.media):
+                g = games[i]
+                ref_h = box_height(g.system.media, zoom, real)
+                if not tilt3d.prebake(g.key, d_rest, ref_h, g.system.media,
+                                      lambda g=g, ref_h=ref_h: r.art.get(g, ref_h, real=real)):
+                    break                                               # one turn made this frame: the rest later
     player = getattr(app, "video", None)     # video snaps on the label (video.py, 2026-11-22)
     if player is not None and move is None and not getattr(player, "behind", False):
         for _, g, kind, st in order:
@@ -519,9 +530,8 @@ def _label_video(r, c, g, st, floor, player, kind="cart"):
         box = _visible(g, surf) if art.label_choice(r.theme, g)[0] == "cart" else pygame.Rect(0, 0, w_, h_)
         fx, fy, fw, fh = t[1]
         # where the picture lands (a blit cuts its position to whole pixels) and the label inside it as render_from_template
-        # prints it (whole pixels cut too): the video is the printed label to the pixel at every size (2026-11-30)
-        rect = pygame.Rect(int(x) + box.x + int(fx * box.w), int(y) + box.y + int(fy * box.h),
-                           max(1, int(fw * box.w)), max(1, int(fh * box.h)))
+        # prints it (art.label_box: every pixel the window touches): the video is the printed label to the pixel at every size (2026-11-30)
+        rect = art.label_box(fx, fy, fw, fh, box.w, box.h).move(int(x) + box.x, int(y) + box.y)
         if g.system.media in art.WINDOWS:        # a round window (PSP UMD): a round video, as big as its print
             outer = art.WINDOWS[g.system.media][1]
             d = max(1, round(2 * outer * rect.w))
@@ -741,9 +751,14 @@ def _draw_item(r, c, g, kind, st, floor):
     surf = None
     from .gpu_carts import GPU
     if GPU.split_done and _on_gpu(st):
-        _gpu_item(r, c, g, st, floor, h, GPU)
+        if st.get("disc3d") and kind == "disc":
+            _gpu_disc(r, c, g, st, floor, h, GPU)
+        else:
+            _gpu_item(r, c, g, st, floor, h, GPU)
         return
-    if (st.get("yaw") or st.get("pitch")) and pointer.SQUEEZE[0] is None:
+    if st.get("disc3d") and kind == "disc":
+        surf, flat = _cpu_disc(r, g, st, h)
+    elif (st.get("yaw") or st.get("pitch")) and pointer.SQUEEZE[0] is None:
         # turns are kept at one size (the picked cart's) and scaled once: no flat picture made at this size too
         # (always the picked, undimmed picture: it is the one art keeps exact; a neighbour's turn is dimmed once when made)
         ref = r.art.get(g, st["ref_h"], real=st.get("real", False))
@@ -790,8 +805,66 @@ def _draw_item(r, c, g, kind, st, floor):
 
 
 def _on_gpu(st) -> bool:
-    """A turned cart the GPU draws (gpu_carts.py): turned, not clipped, not under a finger."""
-    return bool(st.get("yaw") or st.get("pitch")) and st["clip"] is None and pointer.SQUEEZE[0] is None
+    """A turned cart the GPU draws (gpu_carts.py): turned, not clipped, not under a finger. A 3D disc also while it
+    rolls (gpu_discs.py: the roll costs nothing there)."""
+    moved = st.get("yaw") or st.get("pitch") or (st.get("disc3d") and abs(st["angle"]) > 0.5
+                                                    and gpu_discs.SET["gpu_far"])
+    return bool(moved) and st["clip"] is None and pointer.SQUEEZE[0] is None
+
+
+_disc_geos = weakref.WeakKeyDictionary()     # picture -> its round part (worked out once per picture, not per frame)
+
+
+def _disc_geo(r, g, st, ref):
+    """The round part of a disc picture (gpu_discs.geometry): a user's whole disc photo by its opaque box."""
+    try:
+        return _disc_geos[ref]
+    except KeyError:
+        pass
+    from . import art
+    photo = art.label_choice(r.theme, g)[0] == "cart"
+    geo = _disc_geos[ref] = gpu_discs.geometry(ref, _visible(g, ref) if photo else None)
+    return geo
+
+
+def _cpu_disc(r, g, st, h):
+    """A 3D disc without a GPU: rolled as always (spun), then turned by gpu_discs.cpu_turned while it turns."""
+    surf = r.art.get(g, h, dim=st["dim"], real=st.get("real", False))
+    flat = surf.get_size()
+    geo = _disc_geo(r, g, st, surf)
+    if abs(st["angle"]) > 0.5 or st["squash"] < 0.999:
+        surf = spun(g, surf, st["angle"] if geo is not None else 0.0, st["squash"], st["smooth"])
+    if geo is not None and (st.get("yaw") or st.get("pitch")) and pointer.SQUEEZE[0] is None:
+        surf = gpu_discs.cpu_turned(surf, round(2 * geo[2]), g.system.media, st.get("yaw", 0.0), st.get("pitch", 0.0),
+                                    st["dim"], gpu_discs.ring_of(g.system.media))
+    return surf, flat
+
+
+def _gpu_disc(r, c, g, st, floor, h, gpu) -> None:
+    """_gpu_item for a 3D disc: shadow below, the disc queued for the GPU (gpu_discs.DiscJob)."""
+    ref_h = st.get("ref_h", h)
+    ref = r.art.get(g, ref_h, real=st.get("real", False))     # one picture (texture) per game: the GPU sizes it
+    kept = getattr(r.art, "scaled", {}).get((g.key, max(8, int(round(ref_h / 4)) * 4), False))
+    ref = gpu_discs.stable_ref(g.key, ref, kept)               # (not a new stand-in uploaded every moving frame)
+    k = h / ref_h
+    fw_, fh_ = round(ref.get_width() * k), round(ref.get_height() * k)
+    cy = st["cy"] if "cy" in st else floor - st["h"] / 2 - st["lift"]
+    if st["shadow"]:
+        sw = media_size(g.system.media, st["h"])[0] * 1.1
+        lift = max(0.0, st["lift"])
+        if scale.S != 1:
+            lift /= scale.S
+        sh = shadow(int(sw), int(max(20, 110 - lift * 2.5) * st["alpha"]))
+        gpu.below.blit(sh, (st["x"] - sw / 2, floor - P(8)))
+    geo = _disc_geo(r, g, st, ref)
+    roll = st["angle"]
+    if geo is None:                                    # not round (a photo of a case?): turns flat, no roll
+        geo, roll = (ref.get_width() / 2, ref.get_height() / 2, max(ref.get_size()) / 2), 0.0
+    gpu.jobs.append(gpu_discs.DiscJob(g.key, ref, g.system.media, st["x"], cy, fw_, st.get("yaw", 0.0),
+                                      st.get("pitch", 0.0), roll, st["dim"], st["alpha"], tilt3d.FOCAL, geo,
+                                      gpu_discs.ring_of(g.system.media), _decal(g, st, fw_, fh_)))
+    if pointer.ACTIVE[0] and st["alpha"] > 0.5:
+        pointer.hit((st["x"] - fw_ / 2, cy - fh_ / 2, fw_, fh_), "item", st.get("i"))
 
 
 def _gpu_item(r, c, g, st, floor, h, gpu) -> None:
@@ -811,7 +884,7 @@ def _gpu_item(r, c, g, st, floor, h, gpu) -> None:
     media = g.system.media
     fw_, fh_ = flat
     decal = _decal(g, st, fw_, fh_)        # stickers / seal on the cart's front: turned with it on the GPU
-    gpu.cart(g.key, ref, tilt3d.MEDIA.get(media, 0.12), tilt3d._outline(ref, (g.key, False)), tilt3d._edge_colour(ref),
+    gpu.cart(g.key, ref, tilt3d.MEDIA.get(media, 0.12), tilt3d._outline(ref, (g.key, False)), tilt3d._edge_colour(ref, media),
              st["x"], cy, fw_, st.get("yaw", 0.0), st.get("pitch", 0.0), st["dim"], st["alpha"], tilt3d.FOCAL, decal)
     if pointer.ACTIVE[0] and st["alpha"] > 0.5:
         pointer.hit((st["x"] - fw_ / 2, cy - fh_ / 2, fw_, fh_), "item", st.get("i"))

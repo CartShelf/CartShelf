@@ -326,6 +326,8 @@ def this_game(app, game) -> Menu:
         achievements = port_menus.game_row(app, game)
     # (no Cart colour row: Y on the shelf opens the Cart Editor, and Theme > Cart & console colours has the sliders; owner's pick A2, 2026-11-28)
     items = [favorite] + ([achievements] if achievements else []) + [info_row]
+    if (art_rows := _art()) is not None and not getattr(game, "uri", "") and game.system.id != "ports":
+        items.append(art_rows.game_row(app, game))       # one game looked up again (owner 2026-12-21; ports keep their own art)
     from . import game_memory, handoff       # While playing for this game only (owner 2026-12-01), where the global row is: the handheld itself
     if knulli_build(app) and game_memory.handheld(app.cfg) and on_device():
         items.append(handoff.game_item(app, game))
@@ -349,7 +351,8 @@ def this_game(app, game) -> Menu:
     from . import trash_pages        # ... and, last: Move to trash... / Move to Recycle Bin...
     rest = folder_items(app, game) + [hide_item(app, game)] + leave + trash_pages.row(app, game)
     shape = shelf_shape_items(app, game)
-    if launch is not None and len(items) + len(shape) + len(rest) > THIS_GAME_ROWS:
+    rows = len(items) + len(shape) + len(rest)
+    if rows > THIS_GAME_ROWS + 1 or (launch is not None and rows > THIS_GAME_ROWS):
         shape = []                      # the shelf-wide shape row gives way (Y on the shelf still opens the Cart Editor's shapes)
     page = Menu("This game", items + shape + rest)
     if game.system.id == "ports":

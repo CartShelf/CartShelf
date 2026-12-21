@@ -53,6 +53,7 @@ def _thick(h: float) -> float:
 MEDIA = {
     "nes":   (0.86, (0.10, 0.07, 0.80, 0.55), (142, 142, 146)),
     "snes":  (1.04, (0.15, 0.10, 0.70, 0.56), (170, 170, 176)),
+    "sfc":   (1.477, (0.1055, 0.0674, 0.789, 0.4163), (180, 180, 184)),   # Super Famicom / PAL SNES (Shell Studio spec sfc.json; 0.9.17)
     "md":    (0.74, (0.10, 0.16, 0.80, 0.64), (34, 34, 38)),
     "sms":   (0.72, (0.09, 0.08, 0.82, 0.60), (38, 38, 42)),
     "gb":    (0.90, (0.12, 0.22, 0.76, 0.52), (174, 174, 178)),
@@ -75,9 +76,9 @@ MEDIA = {
     "n3dscard":   (0.911, (0.1048, 0.0944, 0.8061, 0.7864), (154, 157, 162)),   # 3DS game card (Shell Studio spec)
     "cd":    (1.00, (0.10, 0.03, 0.87, 0.94), (200, 202, 208)),   # silver CD (tools/draw_cd.py)
     "umd":   (0.96, (0.08, 0.14, 0.84, 0.81), (44, 44, 50)),      # PSP UMD (tools/draw_umd.py)
-    "floppy": (1.00, (0.10, 0.07, 0.80, 0.34), (40, 40, 46)),   # C64 5.25in floppy (tools/draw_floppy.py)
-    "hucard": (0.79, (0.07, 0.15, 0.86, 0.49), (236, 234, 228)),   # PC Engine (tools/draw_hucard.py)
-    "pcb":    (1.412, (0.2583, 0.1412, 0.4833, 0.5647), (28, 96, 58)),   # arcade game board, owner's pick A (tools/draw_arcade.py)
+    "floppy": (1.00, (0.10, 0.07, 0.80, 0.34), (40, 40, 46)),   # C64 5.25in floppy (assets/shells/floppy.json, lit)
+    "hucard": (0.79, (0.0943, 0.1493, 0.8114, 0.4844), (236, 234, 228)),   # PC Engine (assets/shells/hucard.json, lit)
+    "pcb":    (1.412, (0.2583, 0.1412, 0.4833, 0.5647), (28, 96, 58)),   # arcade game board, owner's pick A (assets/shells/pcb.json, lit)
     "atari":  (0.769, (0.0750, 0.2981, 0.8500, 0.5385), (27, 27, 30)),   # Atari 2600 / 7800 cart, owner's pick A 2026-11-30 (Shell Studio spec)
     "s32x":   (1.3625, (0.2106, 0.0125, 0.6690, 0.8139), (30, 31, 35)),   # 32X cart, owner's pick A 2026-12-01 (Shell Studio spec)
     "ngpc":   (0.8148, (0.0955, 0.2167, 0.8091, 0.5741), (42, 42, 48)),   # Neo Geo Pocket Color cart, owner's pick A 2026-12-01 (Shell Studio spec)
@@ -824,6 +825,16 @@ def picture_size(media: str) -> tuple | None:
     return found
 
 
+def label_box(fx: float, fy: float, fw: float, fh: float, w: int, h: int) -> pygame.Rect:
+    """The label's rectangle on a w x h cart: every pixel the window touches, even in part (owner 2026-12-21: a light line
+    showed along the right and bottom of dark art). Cutting x, y, width and height down each (int) put the label up to
+    2 px short on the right and bottom, so the shell's plastic / light frame showed there and nowhere else; the shell's
+    own edge pixel is half plastic, so the label covers it on all four sides alike."""
+    x0, y0 = math.floor(fx * w + 1e-6), math.floor(fy * h + 1e-6)
+    x1, y1 = math.ceil((fx + fw) * w - 1e-6), math.ceil((fy + fh) * h - 1e-6)
+    return pygame.Rect(x0, y0, max(1, x1 - x0), max(1, y1 - y0))
+
+
 def template(media: str):
     """(picture, label fractions, mode) for a cart picture, or None to draw the cart."""
     if media in _templates:
@@ -870,9 +881,12 @@ _masks: dict = {}
 # through (owner's request, 2026-11-19). 2026-11-20: new AI-made disc (assets/carts/
 # disc.png, 512 px square): hole radius 30 px; the printable face is the ring between
 # the hub (86 px) and the silver rim (234 px), label mode "ring".
-HOLES = {"disc": 30 / 512, "cd": 30 / 512, "dvd": 0.0625, "gcdisc": 0.0950}
-RINGS = {"disc": (86 / 512, 234 / 512), "cd": (80 / 512, 248 / 512),   # cd: full-face print
-         "dvd": (0.14, 234 / 512), "gcdisc": (0.135, 0.493)}           # dvd: smaller hub than the PS1 disc (owner, 2026-11-22)
+# 2026-12-19 (owner): PS1, Wii (dvd) and GameCube share one real-disc look, his blank printable disc cleaned up: a
+# plain white hub with one stacking ring, the print almost to the edge, a thin silver rim (assets/shells/*.json).
+REAL_DISC_HOLE, REAL_DISC_RING = 7.3 / 120, (16.5 / 120, 0.486)
+HOLES = {"disc": REAL_DISC_HOLE, "cd": 30 / 512, "dvd": REAL_DISC_HOLE, "gcdisc": REAL_DISC_HOLE}
+RINGS = {"disc": REAL_DISC_RING, "cd": (80 / 512, 248 / 512),          # cd: full-face print
+         "dvd": REAL_DISC_RING, "gcdisc": REAL_DISC_RING}
 
 # Shapes drawn smaller than the rest on the shelf, true to life (owner's pick, 2026-11-22): the GameCube's
 # 8 cm mini-disc next to 12 cm discs. Every other shape (all of the handheld's) is 1.0. Used by ui.box_height.
@@ -882,7 +896,7 @@ SHELF_SCALE = {"gcdisc": 0.67, "plain": 0.72}        # plain: as on the owner's 
 # pages, retrocmp.de (floppy); details in the cart session's mixed-shelf-scale-sizes note.
 REAL_MM = {
     "disc": (120, 120), "cd": (120, 120), "dvd": (120, 120), "gcdisc": (80, 80),
-    "nes": (120, 133), "snes": (136, 88), "n64": (116, 76.6),
+    "nes": (120, 133), "snes": (136, 88), "sfc": (127, 86), "n64": (116, 76.6),
     "gb": (57, 65.5), "gbc": (57, 65.5), "gba": (57, 35),
     "nds": (33, 35), "n3dscard": (33, 35), "switchcard": (21, 31), "floppy": (133, 133),
     "md": (109, 72), "sms": (108, 69), "hucard": (53, 84), "umd": (65, 64),        # UNSURE_MM
@@ -991,7 +1005,7 @@ def blank_cart(media: str, height: int) -> tuple:
         cached = _template_scaled[tkey] = shell_at(img, (w, h))
         while len(_template_scaled) > 24:
             _template_scaled.pop(next(iter(_template_scaled)))
-    return cached, pygame.Rect(int(fx * w), int(fy * h), max(1, int(fw * w)), max(1, int(fh * h)))
+    return cached, label_box(fx, fy, fw, fh, w, h)
 
 
 def tinted_cart(media: str, height: int, rgb, finish: str, blank=None) -> pygame.Surface:
@@ -1047,7 +1061,7 @@ def render_from_template(media, label, title, short, height, shell=None, label_h
     img, (fx, fy, fw, fh), mode = template(media)
     h = int(height)
     w = int(round(h * img.get_width() / img.get_height()))
-    rect = pygame.Rect(int(fx * w), int(fy * h), max(1, int(fw * w)), max(1, int(fh * h)))
+    rect = label_box(fx, fy, fw, fh, w, h)
     if shell and shell[0]:
         surf = tinted_cart(media, h, *shell).copy()
     else:
@@ -1438,8 +1452,7 @@ def render_media(media: str, label: pygame.Surface | None, title: str, short: st
 
     _details(media, surf, colour, w, h)
 
-    lx, ly, lw, lh = (int(lrect[0] * w), int(lrect[1] * h),
-                      int(lrect[2] * w), int(lrect[3] * h))
+    lx, ly, lw, lh = label_box(*lrect, w, h)
     if shell and shell[0]:
         from .shells import seed_of, tint
         surf = tint(surf, shell[0], shell[1], pygame.Rect(lx, ly, lw, lh), seed=seed_of(media), media=media)
@@ -1477,7 +1490,7 @@ def label_size(media: str, height: int | None = None) -> tuple:
     t = template(media)
     lrect = t[1] if t else MEDIA.get(media, MEDIA["port"])[1]
     w = round(height * media_aspect(media))
-    return max(1, int(lrect[2] * w)), max(1, int(lrect[3] * height))
+    return label_box(*lrect, w, int(height)).size
 
 
 class LabelLoader:

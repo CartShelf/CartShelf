@@ -51,7 +51,8 @@ class Tilt3D(unittest.TestCase):
         self.assertEqual(a.get_size(), b.get_size())
         self.assertGreater(a.get_width(), 120)
         self.assertTrue(tilt3d.wanted("gba"))
-        self.assertFalse(tilt3d.wanted("snes"))
+        self.assertTrue(tilt3d.wanted("snes") and tilt3d.wanted("sfc") and tilt3d.wanted("nes"))   # 0.9.17
+        self.assertFalse(tilt3d.wanted("no-such-shape"))
 
 
 if __name__ == "__main__":

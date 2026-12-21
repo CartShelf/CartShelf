@@ -1,0 +1,6 @@
+{
+ "_note": "Optional printed wording down the Genesis cart's red stripe (owner OK'd system logos 2026-12-19). Our own type, printed white (print: true), not embossed. Delete this file to go back to the spec's own wording (CartShelf).",
+ "wording": [
+  {"text": "GENESIS", "x": 17.67, "y": 33.81, "size": 5.0, "colour": "#f4f2ee", "font": "plain", "bold": true, "angle": 90, "spacing": 0.5, "print": true}
+ ]
+}

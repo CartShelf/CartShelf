@@ -50,7 +50,7 @@ from .jobs import NOT_GAMES, QUERY, _Job, search_name
 # helper's build doesn't carry the cart pictures, so it keeps the numbers (a test checks them in the repo)
 LABEL_ASPECT = {"nes": 0.63, "port": 0.68, "stream": 0.86, "n64": 0.88, "nds": 0.93, "switchcard": 0.99,
                 "pico8": 1.0, "disc": 1.0, "cd": 1.0, "dvd": 1.0, "gcdisc": 1.0, "umd": 1.0, "md": 1.12,
-                "gb": 1.17, "gbc": 1.17, "hucard": 1.39, "gba": 1.96, "snes": 2.29, "floppy": 2.35, "sms": 2.43}
+                "gb": 1.17, "gbc": 1.17, "hucard": 1.33, "gba": 1.96, "snes": 2.29, "floppy": 2.35, "sms": 2.43}
 MAX_CROP = 1.3                  # label_fit.MAX_CROP_RATIO
 LOGO_FROM = 1.1                 # crops gentler than this can't lose a logo worth protecting
 LOGO_SURE = 0.45                # tuned 2026-11-22 on 32 of the owner's covers: every wrong or partial box

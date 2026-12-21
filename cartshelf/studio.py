@@ -33,7 +33,7 @@ from . import anim, logo, motion, shells, studio_move
 from .scale import px as P
 from . import pointer
 from . import menu_look as ml
-from .art import (MEDIA, base_h, plain_picture, plain_source, RINGS, WINDOWS, disc_label, ellipsize, fast, font, generated_label, image_label, label_choice, fit_spec, shape_pick, pick_applies,
+from .art import (MEDIA, label_box, base_h, plain_picture, plain_source, RINGS, WINDOWS, disc_label, ellipsize, fast, font, generated_label, image_label, label_choice, fit_spec, shape_pick, pick_applies,
                   label_hue, label_size, media_aspect, media_size, other_shape, render_media, template, text,
                   real_choice, whole_photo, without_photo, CART_PHOTOS)
 
@@ -117,7 +117,7 @@ def label_choices(game) -> list:
 def label_rect(media: str, w: int, h: int) -> pygame.Rect:
     t = template(media)
     fx, fy, fw, fh = t[1] if t else MEDIA.get(media, MEDIA["port"])[1]
-    return pygame.Rect(int(fx * w), int(fy * h), max(1, int(fw * w)), max(1, int(fh * h)))
+    return label_box(fx, fy, fw, fh, w, h)
 
 
 UP_AGAIN = 0.4                      # s between two presses of Up on the Shell colour page's top row; less = it is held down
@@ -291,23 +291,51 @@ class Studio:
         return tuple(k for k in STYLE if not (hidden and k in COLOURS))
 
     def styled(self) -> bool:
-        """This game has a style of its own ("Default" picked is none)."""
+        """This game's look isn't its system's default ("Default" picked is none)."""
+        def plain(entry):
+            return {k: v for k, v in entry.items() if v not in (None, False, "default")}
+        own = self._own()
+        return plain(own) != plain(self._default(own))
+
+    def _pins(self) -> dict:
+        """What this game needs of its own to look as its system draws it while its shelf has another colour, finish or
+        shape (owner 2026-12-21: Reset = "the default style ... its system shape ... and default color of that system")."""
+        from . import shapes
+        th, key = self.theme, self.game.key
+        games, systems = th.cart_games, th.cart_systems
+        try:
+            th.cart_games = {k: v for k, v in (games or {}).items() if k != key}
+            shelf = shells.resolve(th, self.game), shapes.auto_shape(th, self.game)
+            th.cart_systems = {}
+            bare = shells.resolve(th, self.game), shapes.auto_shape(th, self.game)
+        finally:
+            th.cart_games, th.cart_systems = games, systems
+        pins = {}
+        if shelf[1] != bare[1]:
+            pins["shape"] = bare[1]
+        if shelf[0] != bare[0]:
+            pins["colour"], pins["finish"] = "original", "solid"
+        return pins
+
+    def _default(self, was: dict) -> dict:
+        """Its entry after Reset: what Reset doesn't take, plus the pins to its system's own look."""
         takes = self._takes()
-        return any(v not in (None, False, "default") for k, v in self._own().items() if k in takes)
+        return {**{k: v for k, v in was.items() if k not in takes}, **{k: v for k, v in self._pins().items() if k in takes}}
 
     def reset(self) -> None:
-        """Its label, colours, finish and shape as its shelf and its system have them, a shuffle's too. Its bottom bar stays, and what is set for
-        the whole shelf or system (the shuffle of all systems with its list of games: cart_shuffle)."""
-        was, takes = dict(self._own()), self._takes()
-        self._style({k: v for k, v in was.items() if k not in takes})
+        """Its label, colours, finish and shape as its system draws them, also when its shelf has a colour or shape of its own
+        (2026-12-21; a shuffle of this game goes too). Its bottom bar stays, and the shuffle of all systems (cart_shuffle)."""
+        was = dict(self._own())
+        self._style(self._default(was))
         self.undo = was
 
     def undo_reset(self) -> None:
-        was, now, takes = self.undo, self._own(), self._takes()
-        if now == {k: v for k, v in was.items() if k not in takes}:
+        was, now = self.undo, self._own()
+        if now == self._default(was):
             self._style(was)
         else:                                      # (its bottom bar was changed since)
-            self._style({**{k: v for k, v in was.items() if k in takes}, **now})
+            takes = self._takes()
+            self._style({**{k: v for k, v in now.items() if k not in takes}, **{k: v for k, v in was.items() if k in takes}})
         self.undo = None
 
     def _style(self, own: dict) -> None:
@@ -1016,7 +1044,7 @@ HELP = {"printer": "Pick the picture printed on this cart's label.",
         "shape": "Any cart or disc for this game, or for its whole shelf.",
         "bottom": "The bottom bar under this game: its shape's console, or any other.",
         "bar": "The colour of the bar under this game, and of every game with that bar.",
-        "reset": "Its label, colours, finish and shape as its shelf has them. The bottom bar stays."}
+        "reset": "Its label, colours, finish and shape as its system draws them. The bottom bar stays."}
 SHAPE_COLS, SHAPE_W, SHAPE_H, SHAPE_GAP = 4, 66, 64, 6
 # the handheld's shape grid (owner's B, 2026-11-23: four columns were "too tiny to see"): big, the chosen one's name on top, a bar for what follows
 LITE_COLS, LITE_ROWS, LITE_W, LITE_H, LITE_GAP, LITE_NAME = 2, 3, 128, 78, 12, 14

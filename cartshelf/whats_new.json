@@ -1,5 +1,63 @@
 {
   "_about": "Made by tools/release_notes.py sync from the GitHub releases' 'Notable changes' lists: edit the release notes, not this file. Newest version first; inside a version, most important first. rank 1 = notable, 3 = smaller (shown only after a one-version update). importance 1-100 = how much a slide matters across versions (a long jump shows the 6 highest): set in the release's notes file (never shown on the page or a card), then kept here.",
+  "0.9.17": [
+    {
+      "icon": "",
+      "head": "Every cart in 3D",
+      "line": "Game Boy, SNES, NES, N64, Genesis, DS, PC Engine, PICO-8, Ports and the rest now look real and turn as you scroll.",
+      "where": "Automatic",
+      "rank": 1,
+      "importance": 70
+    },
+    {
+      "icon": "",
+      "head": "Discs in 3D",
+      "line": "PlayStation, GameCube, Wii, CD and PSP discs shine, roll and turn as you scroll.",
+      "where": "Automatic",
+      "rank": 1,
+      "importance": 55
+    },
+    {
+      "icon": "",
+      "head": "Art for one game",
+      "line": "Look up the art for just one game, or for one whole system.",
+      "where": "START > This game > Download art",
+      "rank": 1,
+      "importance": 45
+    },
+    {
+      "icon": "",
+      "head": "Super Famicom carts",
+      "line": "European and Japanese SNES games get the Super Famicom cart by themselves.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 35
+    },
+    {
+      "icon": "",
+      "head": "Reset in Cart Editor",
+      "line": "Reset puts back the system's own colour, finish and shape.",
+      "where": "Cart Editor > Reset",
+      "rank": 3,
+      "importance": 25
+    },
+    {
+      "icon": "",
+      "head": "Metallic shells",
+      "line": "Metallic SNES and NES carts now shine like metal.",
+      "where": "Cart Editor > Finish",
+      "rank": 3,
+      "importance": 20
+    },
+    {
+      "icon": "",
+      "head": "Crash records",
+      "line": "If CartShelf ever crashes, it keeps a short record so the cause can be found.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 15
+    }
+  ],
   "0.9.16": [
     {
       "icon": "",

@@ -127,7 +127,8 @@ def where(app) -> str:
 
 
 @command("gpu", "turned carts on the GPU (gpu_carts.py, prototype): status | on | off (A/B in one run; the screen stays SCALED) | "
-                "reset (zero the counters) | mode decal|layer | vsync gpu|all|off (1 = gpu, 0 = off)")
+                "reset (zero the counters) | mode decal|layer | vsync gpu|all|off (1 = gpu, 0 = off) | band 0|1 (upload only the "
+                "rows from the carts down) | side 0|1 (0 = only the picked cart turns; A/B for speed)")
 def _gpu(app, args, reply):
     import pygame
     from .gpu_carts import GPU, STATS0
@@ -149,8 +150,18 @@ def _gpu(app, args, reply):
         GPU.vs_pref = {"1": "gpu", "0": "off"}.get(args[1], args[1])
         GPU._vs_now, GPU._vs_tries = None, 0          # (set by the next frames, after their swap)
         return reply(f"ok gpu vsync {GPU.vs_pref}")
+    if len(args) == 2 and args[0] == "band" and args[1] in ("0", "1"):
+        from . import gpu_carts
+        gpu_carts.BAND = args[1] == "1"
+        GPU._band.clear()
+        return reply(f"ok gpu band {args[1]}")
+    if len(args) == 2 and args[0] == "side" and args[1] in ("0", "1"):
+        from . import tilt3d
+        tilt3d.NEIGHBOURS[0] = args[1] == "1"
+        return reply(f"ok gpu side {args[1]}")
     if args not in ([], ["status"]):
-        return reply("error gpu takes status, on, off, reset, mode decal|layer or vsync gpu|all|off")
+        return reply("error gpu takes status, on, off, reset, mode decal|layer, vsync gpu|all|off, band 0|1 or side 0|1")
+    from . import gpu_carts, tilt3d
     st = GPU.stats
     n = st["frames"] or 1
     try:
@@ -159,7 +170,9 @@ def _gpu(app, args, reply):
         vs = None
     reply(f"ok gpu {'paused' if GPU.paused and GPU.ren else GPU.why} mode={GPU.mode} renderer={GPU.driver or '-'} vsync={GPU.vs_pref}:{vs} ring={GPU.ring} "
           f"frames={st['frames']} present_avg_ms={st['ms'] / n:.2f} (upload {st['upload_ms'] / n:.2f} draw {st['draw_ms'] / n:.2f} "
-          f"swap {st['swap_ms'] / n:.2f}) uploads={st['uploads']} decals={st['decals']} pygame={pygame.version.ver} "
+          f"swap {st['swap_ms'] / n:.2f}) uploads={st['uploads']} decals={st['decals']} "
+          f"band={'on' if gpu_carts.BAND else 'off'}:{st.get('band_rows', 0) / n:.0f}rows "
+          f"side={'on' if tilt3d.NEIGHBOURS[0] else 'off'} pygame={pygame.version.ver} "
           f"sdl={'.'.join(map(str, pygame.get_sdl_version()))} video={pygame.display.get_driver()}")
 
 

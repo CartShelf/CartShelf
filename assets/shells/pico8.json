@@ -51,7 +51,7 @@
    32.5
   ],
   "r": 0,
-  "depth": 0
+  "depth": 0.3
  },
  "label": {
   "rect": [
@@ -66,25 +66,13 @@
    "type": "window",
    "rect": [
     3.75,
-    5.75,
-    32.5,
-    32.5
-   ],
-   "r": 0,
-   "colour": "#000408",
-   "depth": 0
-  },
-  {
-   "type": "window",
-   "rect": [
-    3.75,
     40.75,
     32.75,
     8.0
    ],
    "r": 0,
    "colour": "#343434",
-   "depth": 0
+   "depth": 0.15
   }
  ],
  "slot": "the black-framed square screen",
@@ -97,7 +85,9 @@
    "size": 2.25,
    "colour": "#f2f0ea",
    "font": "pixel",
-   "align": "left"
+   "align": "left",
+   "print": true
   }
- ]
+ ],
+ "thick_mm": 8.0
 }

@@ -19,13 +19,13 @@ from .bars import CONSOLE_BARS  # (here, not in shape_console: it runs for every
 from .systems import MOONLIGHT_SYSTEM, PC_EMU_SYSTEMS, SYSTEMS
 
 FLEXIBLE = {"ports", "steam", "epic", "minecraft", "riot"}
-NAMES = {"port": "Deck (default)", "snes": "SNES", "nes": "NES", "n64": "N64", "md": "Genesis",
+NAMES = {"port": "Deck (default)", "snes": "SNES", "sfc": "Super Famicom / PAL SNES", "nes": "NES", "n64": "N64", "md": "Genesis",
          "sms": "Master System", "gb": "Game Boy", "gbc": "Game Boy Color", "gba": "GBA", "nds": "DS",
          "hucard": "HuCard", "pico8": "PICO-8", "disc": "PS1 disc", "cd": "CD", "umd": "UMD", "floppy": "Floppy",
          # the PC build's newer consoles (cart session, 2026-11-22; their art.MEDIA entries: PC/Lite session)
          "switchcard": "Switch game card", "dvd": "DVD / Blu-ray disc", "gcdisc": "GameCube mini-disc",
          "n3dscard": "3DS game card", "pcb": "Arcade board", "atari": "Atari cart", "neogeo": "Neo Geo cart", "s32x": "32X cart", "ngpc": "NGPC cart", "lynx": "Lynx card", "wsc": "WonderSwan cart", "vb": "Virtual Boy cart"}
-ORDER = ("port", "snes", "nes", "n64", "md", "sms", "gb", "gbc", "gba", "nds", "hucard", "pico8", "switchcard",
+ORDER = ("port", "snes", "sfc", "nes", "n64", "md", "sms", "gb", "gbc", "gba", "nds", "hucard", "pico8", "switchcard",
          "disc", "cd", "dvd", "gcdisc", "umd", "floppy")
 
 
@@ -60,6 +60,8 @@ def choices(build: str = "", keep=()) -> list:
     if build == "lite":
         from .systems import for_build
         plays = {s.media for s in for_build("lite")} | {"port", *keep}
+        if "snes" in plays:
+            plays.add("sfc")                 # the SNES's other shell (region_shape)
         return [(m, n) for m, n in choices() if m in plays]
     if build == PLAIN:          # a program: its plain icon first, then every cart and disc (its Deck is no default)
         return [(PLAIN, "Plain icon (default)")] + [(m, "Deck" if m == "port" else n) for m, n in choices()]
@@ -138,7 +140,11 @@ def shape_console(media: str):
     added at runtime via systems.EXTRA so it's searched here too); None if none."""
     every = [s for s in list(SYSTEMS) + list(PC_EMU_SYSTEMS) + [MOONLIGHT_SYSTEM] if s.media == media]
     with_bar = [s.id for s in every if s.id in CONSOLE_BARS]
-    return (with_bar or [s.id for s in every] or [None])[0]
+    return (with_bar or [s.id for s in every] or [_NO_SYSTEM.get(media)])[0]
+
+
+# Shapes that no system has as its own (a region's look of another system's cart): that system's console.
+_NO_SYSTEM = {"sfc": "snes"}     # Super Famicom / PAL SNES (0.9.17, shapes.region_shape)
 
 
 def bottom_choices(pc: bool = False) -> list:
@@ -325,13 +331,44 @@ def _pictures_for(theme, g, media: str, shaped: bool) -> None:
     g.label_kind, g.label = best
 
 
+# SNES games sold in Europe / Australia and Japan came in the other shell (owner 2026-12-21, 0.9.17 3D carts: SNES "US and
+# PAL / Super Famicom", shown automatically, no new menu). Read from the file name's region tags (No-Intro "(Europe)",
+# GoodTools "(E)") and Knulli's "sfc" folder; a US tag anywhere keeps the US cart ("(USA, Europe)").
+_US = {"usa", "u", "us", "america", "canada", "ue", "ju", "uj"}
+_PAL_JP = {"europe", "e", "eu", "pal", "japan", "j", "jp", "jpn", "germany", "g", "france", "f", "spain", "s", "italy", "i",
+           "uk", "australia", "a", "netherlands", "sweden", "scandinavia", "denmark", "finland", "norway", "portugal",
+           "greece", "hong kong", "asia"}
+_TAG = __import__("re").compile(r"\(([^()]*)\)")
+
+
+def region_shape(game) -> str | None:
+    """"sfc" for a SNES game whose region is Europe / Japan (or that sits in the sfc folder), else None (the US cart)."""
+    path = getattr(game, "path", None)
+    if path is None:
+        return None
+    words = set()
+    for tag in _TAG.findall(path.name):
+        words.update(w.strip().casefold() for w in tag.split(","))
+    if words & _US:
+        return None
+    if words & _PAL_JP or path.parent.name.casefold() == "sfc":
+        return "sfc"
+    return None
+
+
 def apply(theme, library: dict) -> int:
     """Give every game on a flexible shelf the System for its chosen shape (and, shaped, its best-fitting
-    picture first); the number that changed."""
+    picture first); the number that changed. SNES games from Europe / Japan get the Super Famicom shell (region_shape)."""
     changed = 0
     for games in library.values():
         for g in games:
             base = base_of(g.system)
+            if base.id == "snes":
+                target = system_in(base, region_shape(g) or base.media)
+                if g.system is not target:
+                    g.system = target
+                    changed += 1
+                continue
             if not flexible(base.id):
                 continue
             media = shape_for(theme, g)

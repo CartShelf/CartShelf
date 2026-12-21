@@ -1,5 +1,5 @@
 {
- "name": "DVD / Blu-ray disc for PS2, Xbox, Wii, Wii U, PS3: the PS1 disc style with a smaller hub (owner, 2026-11-22: hole 12.5%, print from 28% of the diameter); ring = art.RINGS dvd (hub, rim) as fractions of the width",
+ "name": "DVD / Blu-ray disc for Wii, PS2, Xbox, Wii U, PS3: the owner's real-disc look (2026-12-19, his blank printable disc picture, cleaned: plain white hub with one stacking ring, thin silver rim, no writing), same proportions on every disc; drawn in code; ring = art.RINGS (hub, print edge) as fractions of the width",
  "media": "dvd",
  "shape": "circle",
  "size_mm": [
@@ -7,11 +7,11 @@
   120
  ],
  "px_per_mm": 4.266666666666667,
- "colour": "#ececee",
+ "colour": "#f7f7f7",
  "style": "flat",
  "outline": {
-  "width": 1.15,
-  "k": 0.63
+  "width": 0.45,
+  "k": 0.7
  },
  "recess": {
   "rect": []
@@ -29,30 +29,54 @@
    "type": "ring",
    "x": 60.0,
    "y": 60.0,
-   "r": 15.3,
-   "width": 0.45,
-   "colour": "#959595"
+   "r": 58.86,
+   "width": 1.0,
+   "colour": "#c4c7cb"
   },
   {
    "type": "ring",
    "x": 60.0,
    "y": 60.0,
-   "r": 9.3,
+   "r": 16.5,
+   "width": 0.3,
+   "colour": "#d4d5d8"
+  },
+  {
+   "type": "ring",
+   "x": 60.0,
+   "y": 60.0,
+   "r": 11.6,
    "width": 0.35,
-   "colour": "#b4b4b6"
+   "colour": "#dcdde0"
+  },
+  {
+   "type": "ring",
+   "x": 60.0,
+   "y": 60.0,
+   "r": 11.2,
+   "width": 0.25,
+   "colour": "#ffffff"
+  },
+  {
+   "type": "ring",
+   "x": 60.0,
+   "y": 60.0,
+   "r": 7.6499999999999995,
+   "width": 0.45,
+   "colour": "#bfc2c6"
   },
   {
    "type": "hole",
    "x": 60.0,
    "y": 60.0,
-   "r": 7.5,
+   "r": 7.3,
    "through": true
   }
  ],
  "slot": "printed on the disc face (ring mode: hub and rim stay plain)",
  "mode": "ring",
  "ring": [
-  0.14,
-  0.45703125
+  0.1375,
+  0.486
  ]
 }

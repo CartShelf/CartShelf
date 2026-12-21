@@ -1,0 +1,161 @@
+{
+ "name": "Super Famicom / PAL SNES (127 x 86 x 20 mm from consolemods.org; front layout measured from a public-domain straight-on scan, Wikimedia Commons File:Super-Famicom-Angelique-1994-Cartridge.jpg; PAL and Japanese shells share the front)",
+ "media": "sfc",
+ "size_mm": [
+  127,
+  86
+ ],
+ "px_per_mm": 4,
+ "colour": "#b4b4b8",
+ "style": "moulded",
+ "thick_mm": 20.0,
+ "corners": {
+  "tl": {
+   "type": "round",
+   "r": 4.0
+  },
+  "tr": {
+   "type": "round",
+   "r": 4.0
+  },
+  "bl": {
+   "type": "round",
+   "r": 1.0
+  },
+  "br": {
+   "type": "round",
+   "r": 1.0
+  }
+ },
+ "side_steps": [],
+ "grips": [
+  {
+   "x0": 0.0,
+   "x1": 5.0,
+   "width": 1.1,
+   "ys": [
+    8.6,
+    11.6,
+    14.6,
+    17.6,
+    20.6,
+    23.6
+   ]
+  },
+  {
+   "x0": 122.0,
+   "x1": 127.0,
+   "width": 1.1,
+   "ys": [
+    8.6,
+    11.6,
+    14.6,
+    17.6,
+    20.6,
+    23.6
+   ]
+  }
+ ],
+ "panels": [],
+ "marks": [
+  {
+   "type": "line",
+   "x0": 21.5,
+   "y0": 0.4,
+   "x1": 21.5,
+   "y1": 2.4,
+   "width": 0.45
+  },
+  {
+   "type": "line",
+   "x0": 105.5,
+   "y0": 0.4,
+   "x1": 105.5,
+   "y1": 2.4,
+   "width": 0.45
+  },
+  {
+   "type": "line",
+   "x0": 21.5,
+   "y0": 2.4,
+   "x1": 105.5,
+   "y1": 2.4,
+   "width": 0.45
+  },
+  {
+   "type": "line",
+   "x0": 21.5,
+   "y0": 43.5,
+   "x1": 21.5,
+   "y1": 86.0,
+   "width": 0.45
+  },
+  {
+   "type": "line",
+   "x0": 105.5,
+   "y0": 43.5,
+   "x1": 105.5,
+   "y1": 86.0,
+   "width": 0.45
+  },
+  {
+   "type": "slot",
+   "rect": [
+    28.2,
+    54.1,
+    70.6,
+    6.6
+   ],
+   "depth": 0.6,
+   "ribs": 4
+  },
+  {
+   "type": "hole",
+   "x": 10.6,
+   "y": 80.0,
+   "r": 1.7,
+   "depth": 0.4,
+   "screw": true
+  },
+  {
+   "type": "hole",
+   "x": 116.4,
+   "y": 80.0,
+   "r": 1.7,
+   "depth": 0.4,
+   "screw": true
+  }
+ ],
+ "recess": {
+  "rect": [
+   12.6,
+   5.0,
+   101.8,
+   37.4
+  ],
+  "r": 3.4,
+  "depth": 0.35
+ },
+ "label": {
+  "rect": [
+   13.4,
+   5.8,
+   100.2,
+   35.8
+  ]
+ },
+ "wording": [
+  {
+   "text": "CartShelf",
+   "x": 63.5,
+   "y": 73.0,
+   "size": 4.0,
+   "colour": "#9c9ca2",
+   "font": "plain",
+   "bold": true,
+   "italic": true
+  }
+ ],
+ "slot": "the wide label recess across the top",
+ "mode": "rect"
+}
