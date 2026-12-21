@@ -383,6 +383,7 @@ class Libretro:
 
     SERVER_MISSES = 3
     BOXART, LOGO = "Named_Boxarts", "Named_Logos"   # (no label scans in libretro's sets: Boxarts, Logos, Titles, Snaps)
+    TITLE, SNAP = "Named_Titles", "Named_Snaps"     # (pixel art at the game's own size: ArtFetch's callers scale it nearest)
 
     def __init__(self, get=http_get):
         self.get = get
@@ -729,3 +730,96 @@ class ScrapeJob(threading.Thread):
                          + (f", {p.errors} failed" if p.errors else ""))
         p.current = ""
         p.finished = True
+
+
+# -- one game, the pictures asked for (posters, 2026-12-21) ----------------------------------------------------------------------
+
+# ScreenScraper media type -> libretro's folder, where libretro has the same kind of picture (no account needed)
+LIBRETRO_KINDS = {"box-2D": Libretro.BOXART, "wheel": Libretro.LOGO, "sstitle": Libretro.TITLE, "ss": Libretro.SNAP}
+
+
+class ArtFetch(threading.Thread):
+    """The pictures `kinds` (ScreenScraper media types: "box-2D", "box-3D", "fanart", "screenmarquee", "wheel", "ss", "sstitle",
+    "support-texture", "support-2D" ...) for ONE game, on demand (owner 2026-12-21: posters fetch art for the game picked, never
+    every shape for every game ahead of time). One ScreenScraper lookup when signed in (ScrapeJob's rules), then libretro for the
+    kinds it has (LIBRETRO_KINDS). Each found picture is written to `dest`/<kind>.png|.jpg; nothing else is kept, and no URL is
+    written anywhere (ScreenScraper's media URLs carry the sign-in). Runs in the background: the caller polls `finished` (or
+    passes `on_done`, called on this thread) and reads `found` {kind: Path}; `message` says why there is nothing."""
+
+    def __init__(self, game, kinds, dest: Path, accounts: Accounts, get=http_get, id_only: bool = False, on_done=None):
+        super().__init__(daemon=True)
+        self.game = game
+        self.kinds = tuple(dict.fromkeys(kinds))
+        self.dest = Path(dest)
+        self.get = get
+        self.ss = ScreenScraper(accounts, get) if accounts.ss_use or (id_only and accounts.ss_ready) else None
+        self.libretro = Libretro(get)
+        self.on_done = on_done
+        self.found = {}
+        self.message = ""
+        self.finished = False
+        self._cancel = threading.Event()
+
+    def cancel(self):
+        self._cancel.set()
+
+    def _save(self, kind: str, data: bytes) -> None:
+        ext = image_ext(data)
+        if not ext:
+            return
+        self.dest.mkdir(parents=True, exist_ok=True)
+        target = self.dest / (kind + ext)
+        tmp = self.dest / (kind + ext + ".part")
+        tmp.write_bytes(data)
+        from . import safe_fs
+        safe_fs.replace(tmp, target)
+        for other in LABEL_EXTS:
+            if other != ext:
+                (self.dest / (kind + other)).unlink(missing_ok=True)
+        self.found[kind] = target
+
+    def run(self):
+        game = self.game
+        try:
+            if self.ss and game.system.id in SS_SYSTEMS:
+                try:
+                    medias = self.ss.medias(game.system.id, rom_info(game.path, game.system.id))
+                except StopScraping as exc:
+                    log.warning("ScreenScraper stopped (%s): libretro only", exc)
+                    self.message, medias = str(exc), []
+                for kind in self.kinds:
+                    if self._cancel.is_set():
+                        break
+                    media = pick_media(medias, (kind,))
+                    if media:
+                        status, data = self.get(media["url"])
+                        if status == 200:
+                            self._save(kind, data)
+            stem = rom_stem(game.path)
+            for kind in self.kinds:
+                if self._cancel.is_set() or kind in self.found or kind not in LIBRETRO_KINDS:
+                    continue
+                data = self.libretro.fetch(game.system.id, stem, LIBRETRO_KINDS[kind])
+                if data:
+                    self._save(kind, data)
+        except (ScrapeError, OSError) as exc:
+            log.warning("art for %s failed: %s", game.key, exc)
+            self.message = self.message or str(exc)
+        if self._cancel.is_set():
+            self.message = "Stopped"
+        elif not self.found and not self.message:
+            self.message = f"No pictures found for {game.title}"
+        log.info("art fetch for %s: %s", game.key, ", ".join(sorted(self.found)) or self.message)
+        self.finished = True
+        if self.on_done is not None:
+            try:
+                self.on_done(self)
+            except Exception:                   # (a caller's mistake never kills the thread silently)
+                log.exception("ArtFetch on_done failed")
+
+
+def fetch_art(app, game, kinds, dest: Path, on_done=None) -> ArtFetch:
+    """Start an ArtFetch with the app's accounts and settings; returns the running thread."""
+    job = ArtFetch(game, kinds, dest, app.accounts, id_only=getattr(app.cfg, "ss_id_only", False), on_done=on_done)
+    job.start()
+    return job

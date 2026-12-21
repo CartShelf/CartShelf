@@ -194,8 +194,9 @@ class BinTests(Base):
         x, y = (round(v) for v in self.app.bin_drop.at)
         self.assertEqual(x, w // 2)
         half = min(w, h) // 12
-        for dx in (-half, 0, half):
-            i = (y * w + x + dx) * 3
+        # (the middle sample sits below the stand-in label's title text: a glyph can land a pixel apart at the drop's own size)
+        for dx, dy in ((-half, 0), (0, half), (half, 0)):
+            i = ((y + dy) * w + x + dx) * 3
             got, want = a[i:i + 3], self.shelf[i:i + 3]
             self.assertLess(max(abs(p - q) for p, q in zip(got, want)), 60)
 

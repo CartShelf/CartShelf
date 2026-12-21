@@ -115,8 +115,8 @@ class FitTests(Base):
                 self.assertEqual(label_fit.fit(s, lw, lh, "", self.spec(media)).get_size(), (lw, lh))
 
     def test_cache_keys_differ_per_ring(self):
-        keys = {repr(self.spec(m)) for m in ("snes", "disc", "cd", "gcdisc", "umd")}
-        self.assertEqual(len(keys), 5, keys)
+        keys = {repr(self.spec(m)) for m in ("snes", "disc", "cd", "umd")}   # gcdisc = disc's ring since 2026-12-19
+        self.assertEqual(len(keys), 4, keys)
 
 
 class GamesUntouchedTests(Base):

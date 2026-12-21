@@ -17,9 +17,11 @@
 
 DATA=${CARTSHELF_DATA:-$(cd "$(dirname "$0")" && pwd)}
 H="$DATA/handoff"
+TMP=${CARTSHELF_TMP:-/tmp}
 
 case "$1" in
 	pressed)
+		: > "$TMP/cartshelf_exit_pressed" 2>/dev/null   # (in RAM, every press: a game's log says it was closed this way, gamelog.py)
 		[ -f "$H/playing" ] || exit 0       # no handed-over game: CartShelf is in front (or Stay open runs it)
 		: > "$H/exit-pressed" 2>/dev/null
 		exit 0

@@ -58,6 +58,8 @@ NEEDS_RESCAN = ("custom_shelves.json", "rom_folders.json", "not_sure.json", "fou
 LEFT_OUT = {
     "art_asked.json": "cache/: the games Download art by itself already asked the art sites about (App._art_asked); another handheld asks again",
     "accounts.json": "log-ins: never in a backup",
+    "run.json": "game-logs/<run>/ and crash reports (gamelog.py): this handheld's game logs, deleted after the kept days",
+    "last-crash.json": "game-logs/: the newest crash report's note, shown once at CartShelf's next frame (gamelog.py)",
     "knulli-saver-before.json": "knulli_saver.py: this handheld's own Knulli dim / sleep values from before CartShelf took over; another handheld's mean nothing",
     "idle_light.json": "idle_light.py: this handheld's brightness while its light is down for idle; gone at the next press or start",
     "lock-state.json": "press_lock.py: this boot's id and sleep clock at the last unlock; means nothing after a restore",

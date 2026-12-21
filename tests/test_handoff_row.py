@@ -57,7 +57,7 @@ class Row(unittest.TestCase):
     def test_this_game_has_its_own_row_on_the_handheld_only(self):
         """START > This game > While playing (owner 2026-12-01), under Info; This game may have 8 rows (owner: "Allow 8 rows")."""
         got = self.game_labels("rg34xx-sp", True)
-        self.assertEqual(got[got.index("Info") + 1], "While playing")
+        self.assertEqual([r for r in got[got.index("Info") + 1:] if r != "Download art"][0], "While playing")     # (Download art may sit between, 2026-12-21)
         self.assertLessEqual(len(got), 8)
         for profile, device in (("rg34xx-sp", False), ("desktop-dev", False), ("pc", False)):
             with self.subTest(profile=profile):

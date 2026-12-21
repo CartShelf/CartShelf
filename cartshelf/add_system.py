@@ -109,8 +109,11 @@ def this_hideable(app, system):
     """START on the Systems page with a system in view: its name, its games, and Hide this system."""
     from .menus import Item, Menu, info
     n = len(app.library.get(system.id, []))
-    menu = Menu(THIS, [info("System", lambda: system.name), info("Games", lambda: str(n)),
-                       Item("Hide this system", action=lambda: set_hidden(app, system, True), close=True, help=HIDE_HELP)])
+    from . import art_download
+    art = art_download.menus()
+    menu = Menu(THIS, [info("System", lambda: system.name), info("Games", lambda: str(n))]
+                + ([art.system_row(app, system)] if art is not None and n and system.id != "ports" else [])   # (owner 2026-12-21)
+                + [Item("Hide this system", action=lambda: set_hidden(app, system, True), close=True, help=HIDE_HELP)])
     menu.pictures = [system.id] * 3
     return menu
 

@@ -3,7 +3,7 @@
 A smoky black shell (square top, big rounded bottom corners), grip lines at the top and a round
 window low in the middle showing a silver disc with a dark hub. The game's disc scan (Skraper's
 PSP "labels" are round UMD scans) is printed into the window in art's "window" mode (WINDOWS["umd"]
-= hub and print edge as fractions of the window's width). Writes assets/carts/umd.png and the
+= hub and print edge as fractions of the window's width). Writes assets/carts/umd.png (lit in 3D since 0.9.17, + umd.over.png) and the
 "umd" entry in assets/carts/carts.json.
 
     python tools/draw_umd.py
@@ -41,9 +41,24 @@ def draw() -> pygame.Surface:
     return pygame.transform.smoothscale(big, (W, H))
 
 
+def lit() -> pygame.Surface:
+    """draw() lit in 3D (2026-12-21, 0.9.17: tools/shellstudio/lit_disc.py): what assets/carts/umd.png holds."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    from shellstudio import lit_disc
+    return lit_disc.face("umd")
+
+
+def lit_over() -> pygame.Surface:
+    """The light over the print (assets/carts/umd.over.png, laid over every label by art._over)."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    from shellstudio import lit_disc
+    return lit_disc.over_layer("umd")
+
+
 def main() -> None:
     pygame.init()
-    pygame.image.save(draw(), str(CARTS / "umd.png"))
+    pygame.image.save(lit(), str(CARTS / "umd.png"))
+    pygame.image.save(lit_over(), str(CARTS / "umd.over.png"))
     spec_path = CARTS / "carts.json"
     raw = spec_path.read_bytes()
     spec = json.loads(raw.decode("utf-8"))

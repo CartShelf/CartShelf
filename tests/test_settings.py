@@ -220,10 +220,10 @@ class DiagnosticsMenuTests(unittest.TestCase):
         with mock.patch("cartshelf.menus.knulli_build", return_value=False):
             self.assertIn("System Information", [i.label for i in system_menu(app).items])
         checks = next(i for i in system_menu(app).items if i.label == "Checks").action()   # joined 2026-11-22
-        self.assertEqual([i.label for i in checks.items], ["Run diagnostics", "Run settings self-test"])
+        self.assertEqual([i.label for i in checks.items], ["Run diagnostics", "Run settings self-test", "Game logs"])   # (gamelog.py)
         with mock.patch.object(sys, "frozen", True, create=True):       # the built PC program can't start it
             checks = next(i for i in system_menu(app).items if i.label == "Checks").action()
-        self.assertEqual([i.label for i in checks.items], ["Run settings self-test"])
+        self.assertEqual([i.label for i in checks.items], ["Run settings self-test", "Game logs"])
         self.assertIn("system/cartshelf/selftest.txt", checks.items[0].help)   # (the real data folder's name, 2026-12-18)
         app.cfg.data_dir = Path("/userdata/system/retroshelf")                 # a card not moved yet: its own name
         checks = next(i for i in system_menu(app).items if i.label == "Checks").action()

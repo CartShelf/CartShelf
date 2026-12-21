@@ -25,6 +25,10 @@ import pygame
 
 SS = 2                     # supersample for the height map; the face is made at SS x, then smoothed down
 THICK_MM = 7.6             # a GBA cart's thickness (front to back)
+# Real thicknesses (mm, front to back) from consolemods.org "Dimensions for Game Cartridges" (2026-12-19);
+# a spec's own "thick_mm" wins. Shared by every system's 3D cart (export + tilt3d.MEDIA).
+THICK = {"gba": 7.6, "gb": 7.8, "gbc": 9.0, "snes": 19.7, "sfc": 20.0, "n64": 18.5, "nes": 17.0, "md": 17.0,
+         "sms": 16.0, "s32x": 16.0, "nds": 3.8, "vb": 6.6, "lynx": 2.4, "atari": 20.0, "neogeo": 31.75}
 
 
 def logo_wording(spec):
@@ -36,6 +40,18 @@ def logo_wording(spec):
     try:
         return json.loads(path.read_text(encoding="utf-8")).get("wording") or None
     except (OSError, ValueError):
+        return None
+
+
+def shape_hook(media):
+    """tools/shellstudio/shapes/<media>.py, or None: one shape's extra relief / colour / light, for what a spec's
+    fields can't say (a circuit board's chips, a floppy's hub). Optional functions, each called with the Cart3D:
+    height(cart, h, mm, rect) adds to / takes from the grey height map (before the sticker),
+    albedo(cart, alb, mm, rect) paints colour (after the label), face(cart, out, lx, ly) adds light."""
+    import importlib
+    try:
+        return importlib.import_module(f"{__package__ or 'shellstudio'}.shapes.{media}") if media.isidentifier() else None
+    except ImportError:
         return None
 
 
@@ -125,7 +141,10 @@ class Cart3D:
         h.blit(well, (0, 0), special_flags=pygame.BLEND_RGB_SUB)
         # embossed wording and arrow on the plastic (raised, same colour as the shell)
         relief = pygame.Surface(size, pygame.SRCALPHA)
-        for wd in logo_wording(spec) or R.wording_lines(spec):
+        logo = logo_wording(spec)
+        words = logo or R.wording_lines(spec)
+        printed = [wd for wd in words if wd.get("print")]     # ink (a logo file's, or a spec line's own "print")
+        for wd in [wd for wd in words if not wd.get("print")]:
             R._wording(relief, pen, dict(wd, colour="#ffffff"))
         for mk in spec["marks"]:
             if mk.get("type") == "arrow":
@@ -136,6 +155,11 @@ class Cart3D:
         rel.blit(relief, (0, 0))
         rel = _blur(rel, 2)
         h.blit(rel, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+        cuts = self._features(spec, pen, size, mm, rect)
+        h.blit(cuts, (0, 0), special_flags=pygame.BLEND_RGB_SUB)
+        self.hook = shape_hook(spec.get("media", ""))
+        if hasattr(self.hook, "height"):            # a shape's own relief (chips, hub ring...): shapes/<media>.py
+            self.hook.height(self, h, mm, rect)
         h.blit(grain, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
         # the sticker: a flat sheet just above the well floor, sharp paper edge
         lab = spec["label"]["rect"]
@@ -154,15 +178,73 @@ class Cart3D:
         alb.fill((*colour, 255))
         # the well floor is a touch darker (it is in shadow and less worn)
         pygame.draw.rect(alb, (*[max(0, c - 8) for c in colour], 255), self.well, border_radius=well_r)
+        self._paint_marks(alb, spec, pen, rect, mm)   # under the sticker (the NES's dark label well is a window mark)
         if label is not None:
             alb.blit(self._fit_label(label, label_mode), self.sticker)
         else:
             pygame.draw.rect(alb, (200, 200, 196, 255), self.sticker, border_radius=self.sticker_r)
+        for wd in printed:                          # printed (ink) logos, e.g. the Genesis stripe wording
+            R._wording(alb, pen, wd)
+        if hasattr(self.hook, "albedo"):            # a shape's own colours (board, chips, pins...)
+            self.hook.albedo(self, alb, mm, rect)
         alb.blit(mask_surf, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
         self.albedo = alb
         self.colour = colour
+        self.thick_mm = spec.get("thick_mm") or THICK.get(spec.get("media"), THICK_MM)
         self._faces = {}
         self._views = {}
+
+    def _features(self, spec, pen, size, mm, rect):
+        """Everything moulded INTO the front, as a grey 'how deep' map (subtracted from the height): grip
+        grooves, seam lines, recessed panels and windows, screw holes. Softened so the walls slope."""
+        cut = pygame.Surface(size)
+        cut.fill((0, 0, 0))
+        sharp = pygame.Surface(size)
+        sharp.fill((0, 0, 0))
+        for g in spec["grips"]:
+            gw = max(2, mm(g.get("width", 0.375)))
+            ys = g.get("ys") or [g["y"] + i * g.get("spacing", 2) for i in range(int(g.get("count", 1)))]
+            for gy in ys:
+                pygame.draw.line(sharp, _grey(46), (mm(g["x0"]), mm(gy)), (mm(g["x1"]), mm(gy)), gw)
+        for pnl in spec["panels"]:
+            d = pnl.get("depth", 0.375)
+            pygame.draw.rect(cut, _grey(int(min(70, 110 * d))), rect(pnl["rect"]), border_radius=mm(pnl.get("r", 0)))
+        for mk in spec["marks"]:
+            t = mk.get("type")
+            if t == "line":
+                w = max(2, mm(mk.get("width", 0.5)))
+                pygame.draw.line(sharp, _grey(40), (mm(mk["x0"]), mm(mk["y0"])), (mm(mk["x1"]), mm(mk["y1"])), w)
+            elif t == "window" and mk.get("depth", 0.25):
+                d = mk.get("depth", 0.25)
+                pygame.draw.rect(cut, _grey(int(min(70, 110 * d))), rect(mk["rect"]), border_radius=mm(mk.get("r", 0)))
+            elif t == "hole" and not mk.get("through"):
+                pygame.draw.circle(sharp, _grey(70), (mm(mk["x"]), mm(mk["y"])), mm(mk["r"]))
+            elif t == "slot":                      # a long rounded finger slot with ribs inside (Super Famicom)
+                r = rect(mk["rect"])
+                pygame.draw.rect(cut, _grey(int(110 * mk.get("depth", 0.6))), r, border_radius=r.h // 2)
+                for i in range(1, int(mk.get("ribs", 0)) + 1):
+                    y = r.y + r.h * i // (int(mk["ribs"]) + 1)
+                    pygame.draw.line(sharp, _grey(18), (r.x + r.h // 2, y), (r.right - r.h // 2, y), max(1, mm(0.25)))
+        cut = _blur(cut, 3)
+        cut.blit(_blur(sharp, 2), (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+        return cut
+
+    def _paint_marks(self, alb, spec, pen, rect, mm):
+        """Colour on the front that is not the shell colour: coloured windows / stripes, metal screws."""
+        for mk in spec["marks"]:
+            t = mk.get("type")
+            if t == "window" and mk.get("colour"):
+                pygame.draw.rect(alb, (*self.R.hex_rgb(mk["colour"]), 255), rect(mk["rect"]),
+                                 border_radius=mm(mk.get("r", 0)))
+            elif t == "hole" and mk.get("screw"):
+                c = (mm(mk["x"]), mm(mk["y"]))
+                pygame.draw.circle(alb, (150, 140, 112, 255), c, mm(mk["r"]))
+                pygame.draw.circle(alb, (196, 186, 150, 255), c, mm(mk["r"] * 0.62))
+                k = mm(mk["r"] * 0.45)
+                for a in (0, 60, 120):
+                    dx, dy = k * math.cos(math.radians(a)), k * math.sin(math.radians(a))
+                    pygame.draw.line(alb, (90, 82, 64, 255), (c[0] - dx, c[1] - dy), (c[0] + dx, c[1] + dy),
+                                     max(1, mm(0.25)))
 
     def _fit_label(self, art, mode):
         """Label art cropped to fill the sticker (centre-ish, top-biased) with rounded paper corners."""
@@ -227,6 +309,8 @@ class Cart3D:
         out.blit(ao, (0, 0), special_flags=pygame.BLEND_RGB_SUB)
         # gloss: the sticker's laminate catches a soft sheen band that moves with the light
         self._sheen(out, lx, ly)
+        if hasattr(self.hook, "face"):              # a shape's own light (metal glints...)
+            self.hook.face(self, out, lx, ly)
         # plastic specular: a faint broad highlight on the shell itself
         out.blit(self.alpha, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
         fw, fh = size or self.size
@@ -287,7 +371,7 @@ class Cart3D:
         a, b = math.radians(yaw), math.radians(pitch)
         ca, sa, cb, sb = math.cos(a), math.sin(a), math.cos(b), math.sin(b)
         f = focal * W
-        T = THICK_MM * self.spec["px_per_mm"] * s
+        T = self.thick_mm * self.spec["px_per_mm"] * s
         pad = int(T + W * 0.12)
         out = pygame.Surface((W + 2 * pad, H + 2 * pad), pygame.SRCALPHA)
         cx, cy = out.get_width() / 2, out.get_height() / 2

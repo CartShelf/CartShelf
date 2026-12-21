@@ -84,7 +84,7 @@
    0.6244
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/pico8.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/pico8.json; lit in 3D by lit.py; no logos; RetroShelf wording in our own type",
   "slot": "the black-framed square screen"
  },
  "port": {
@@ -95,7 +95,7 @@
    0.7778
   ],
   "mode": "rect",
-  "source": "our own Deck-style cartridge shell, drawn in code (tools/draw_port.py), no logos; used for all ports",
+  "source": "drawn in code by Shell Studio from assets/shells/port.json; lit in 3D by lit.py; no logos",
   "slot": "the cover window of the shell (62,84,476,700 of 600x900)"
  },
  "disc": {
@@ -133,13 +133,13 @@
  },
  "hucard": {
   "label": [
-   0.068,
-   0.1458,
-   0.864,
-   0.4913
+   0.0943,
+   0.1493,
+   0.8114,
+   0.4844
   ],
   "mode": "rect",
-  "source": "PC Engine HuCard drawn in code (tools/draw_hucard.py), no logos; owner chose option B (pins at the bottom) 2026-11-22",
+  "source": "drawn in code by Shell Studio from assets/shells/hucard.json; lit in 3D by lit.py; no logos",
   "slot": "label recess between the top ridges and the chip window"
  },
  "cd": {
@@ -171,7 +171,7 @@
    0.34
   ],
   "mode": "rect",
-  "source": "5.25in floppy disk drawn in code (tools/draw_floppy.py), no logos; C64, owner chose \"A, floppy disk\" 2026-11-22",
+  "source": "drawn in code by Shell Studio from assets/shells/floppy.json; lit in 3D by lit.py; no logos",
   "slot": "the paper label at the top of the sleeve"
  },
  "dvd": {
@@ -237,7 +237,7 @@
    0.5647
   ],
   "mode": "rect",
-  "source": "arcade game board drawn in code (tools/draw_arcade.py), no logos; owner's pick A 2026-11-26",
+  "source": "drawn in code by Shell Studio from assets/shells/pcb.json; lit in 3D by lit.py; no logos",
   "slot": "the paper sticker in the middle of the board"
  },
  "atari": {
@@ -316,5 +316,16 @@
   "mode": "rect",
   "source": "drawn in code by Shell Studio from assets/shells/vb.json; no logos; RetroShelf wording in our own type",
   "slot": "label recess"
+ },
+ "sfc": {
+  "label": [
+   0.1055,
+   0.0674,
+   0.789,
+   0.4163
+  ],
+  "mode": "rect",
+  "source": "drawn in code by Shell Studio from assets/shells/sfc.json; no logos; RetroShelf wording in our own type",
+  "slot": "the wide label recess across the top"
  }
 }

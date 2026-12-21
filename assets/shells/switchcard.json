@@ -115,9 +115,11 @@
    "colour": "#ffffff",
    "font": "plain",
    "bold": true,
-   "italic": true
+   "italic": true,
+   "print": true
   }
  ],
  "slot": "the label under the red band",
- "mode": "rect"
+ "mode": "rect",
+ "thick_mm": 3.3
 }

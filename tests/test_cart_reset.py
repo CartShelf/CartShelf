@@ -23,6 +23,7 @@ from tests.still_clock import setUpModule, tearDownModule  # noqa: E402,F401
 
 GAMES = (("n64", "z64", ("A", "B")), ("psx", "chd", ("D",)), ("ports", "sh", ("F", "G", "H")))
 ORANGE = {"colour": "#e0782c", "finish": "clear"}
+ORIGINAL = {"colour": "original", "finish": "solid"}          # pinned while its shelf has a colour (Reset = the system's own, 2026-12-21)
 
 
 class Base(unittest.TestCase):
@@ -114,25 +115,47 @@ class WhatItResets(Base):
         before = copy.deepcopy((th.cart_systems, th.console_systems, th.bar_style, self.app.state.favorites, self.app.state.plays))
         files = {p.name: p.read_bytes() for p in self.tmp.glob("*.png")}
         self.app.on_action("a")
-        self.assertEqual(self.own(), {"bottom": "n64"})                              # whose bar it is, too
+        self.assertEqual(self.own(), {"bottom": "n64", **ORIGINAL})                  # whose bar it is, too; drawn, not the shelf's blue
         self.assertEqual(copy.deepcopy((th.cart_systems, th.console_systems, th.bar_style, self.app.state.favorites, self.app.state.plays)), before)
         self.assertEqual(th.cart_games["other"], {"colour": "#c8352e"})
         self.assertEqual({p.name: p.read_bytes() for p in self.tmp.glob("*.png")}, files)
         self.assertEqual([c[1] for c in st.choices[:2]], [c[1] for c in self.app.game.__dict__.get("_pics") or st.choices[:2]])
 
-    def test_the_system_s_colour_comes_back(self):
-        st = self.open("n64", {"colour": "#e0782c", "finish": "clear"})
+    def test_the_system_s_own_colour_not_the_shelf_s(self):
+        """Owner 2026-12-21: Reset = "the default style ... and default color of that system", not the shelf's colour."""
         self.app.theme.cart_systems = {"n64": {"colour": "#2f6fd8", "finish": "glossy"}}
+        st = self.open("n64", {"colour": "#e0782c", "finish": "clear"})
         self.app.on_action("a")
-        self.assertEqual(shells.resolve(self.app.theme, st.game), ("#2f6fd8", "glossy"))
-        self.assertEqual((self.own(), st.game.system.media), ({}, "n64"))
+        self.assertEqual(shells.resolve(self.app.theme, st.game), ("original", "solid"))
+        self.assertEqual((self.own(), st.game.system.media), (ORIGINAL, "n64"))
+        self.assertEqual(self.app.theme.cart_systems, {"n64": {"colour": "#2f6fd8", "finish": "glossy"}})   # the shelf keeps it
+        self.assertEqual(self.sub(), ("Undo", "My style back", False))
+        self.app.on_action("a")
+        self.assertEqual(self.own(), {"colour": "#e0782c", "finish": "clear"})
+        self.app.on_action("a")
+        self.app.close_studio()
+        self.open("n64")                                                             # later: nothing left to reset
+        self.assertEqual(self.sub(), ("Reset", "Already default", True))
+
+    def test_a_game_on_the_shelf_s_colour_goes_to_the_system_s(self):
+        self.app.theme.cart_systems = {"n64": {"colour": "#2f6fd8"}}
+        self.open("n64")
+        self.assertEqual(self.sub(), ("Reset", "Back to default", False))
+        self.app.on_action("a")
+        self.assertEqual(self.own(), ORIGINAL)
+
+    def test_no_shelf_colour_stores_nothing(self):
+        self.open("n64", {"colour": "#e0782c", "finish": "clear"})
+        self.app.on_action("a")
+        self.assertEqual(self.own(), {})
 
     def test_the_shape_of_the_whole_shelf(self):
         self.app.theme.cart_systems = {"ports": {"shape": "nes"}}
         st = self.open("ports", {"shape": "gba", **ORANGE})
         self.assertEqual(st.game.system.media, "gba")
-        self.app.on_action("a")
-        self.assertEqual((st.game.system.media, self.app.theme.cart_systems), ("nes", {"ports": {"shape": "nes"}}))
+        self.app.on_action("a")                                                      # its system's shape, not the shelf's
+        self.assertEqual((st.game.system.media, self.app.theme.cart_systems), ("port", {"ports": {"shape": "nes"}}))
+        self.assertEqual(self.own(), {"shape": "port"})
 
     def test_a_shuffle_of_this_game(self):
         st = self.open("ports", {"shape": "gba", "shuffled": True, cart_console.DEALT: {"colour": "#3c9a4c", "finish": "clear"}})

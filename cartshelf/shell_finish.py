@@ -84,12 +84,63 @@ def glossy(solid: pygame.Surface, img: pygame.Surface) -> pygame.Surface:
     return out
 
 
-def metal(solid: pygame.Surface, img: pygame.Surface, colour) -> pygame.Surface:
+# Big flat carts (SNES, Super Famicom, NES; SP 6 2026-12-21: red Metallic read as Glossy there) also get a studio reflection: the shell mirrors
+# a bright sky, a dark horizon band and a lighter floor, like chrome / anodised plastic. 0 = none (GBA keeps its approved look).
+ENVIRONMENT = {"snes": 1.0, "sfc": 1.0, "nes": 1.0}
+_envs: OrderedDict = OrderedDict()
+_metal_parts: dict = {}
+
+
+def _environment(w: int, h: int, tint_hi, strength: float):
+    """(darken, light) layers of the studio reflection for a w x h cart. Drawn once per colour at 192 x 128 (leaned and cut
+    there) and only smooth-scaled per size (SP 6 s1b: building it at full size cost ~2 ms a moving frame)."""
+    key = (tint_hi, strength)
+    small = _envs.get(key)
+    if small is None:
+        # rows of (where 0..1, how dark 0..255 subtracted, how much light added 0..255): sky, fall-off, horizon, dark band, floor
+        stops = ((0.0, 0, 120), (0.16, 0, 60), (0.34, 40, 0), (0.47, 105, 0), (0.50, 20, 150), (0.53, 120, 0), (0.70, 70, 0),
+                 (1.0, 15, 50))
+        col = pygame.Surface((1, 256))
+        lit = pygame.Surface((1, 256))
+        for y in range(256):
+            t = y / 255
+            for (a, d0, l0), (b, d1, l1) in zip(stops, stops[1:]):
+                if a <= t <= b:
+                    k = (t - a) / max(1e-6, b - a)
+                    d, li = d0 + (d1 - d0) * k, l0 + (l1 - l0) * k
+                    break
+            col.set_at((0, y), (int(d * strength),) * 3)
+            lit.set_at((0, y), tuple(min(255, int(li * strength * c / 255)) for c in tint_hi))
+        SW, SH = 192, 128                   # about a SNES cart's shape, so the lean keeps its angle when scaled
+        small = []
+        for layer in (col, lit):            # the reflection leans a little, as if the light stood up and to the left
+            big = pygame.transform.rotate(pygame.transform.smoothscale(layer, (SW * 2, SH)), -6)
+            ox, oy = (big.get_width() - SW) // 2, (big.get_height() - SH) // 2
+            small.append(big.subsurface((ox, oy, SW, SH)).copy())
+        _envs[key] = small
+        while len(_envs) > 12:
+            _envs.popitem(last=False)
+    else:
+        _envs.move_to_end(key)
+    return tuple(pygame.transform.smoothscale(s, (w, h)) for s in small)
+
+
+def metal(solid: pygame.Surface, img: pygame.Surface, colour, media: str = "") -> pygame.Surface:
     """Metallic plastic (a gold or silver cart): the shading pushed apart (dark folds, bright faces), a tinted
     mirror-like reflection band across the upper part and bright rims. The moving highlight while a cart turns
     is tilt3d's (glint). Matte and other finishes keep their soft sheen; only this one is shiny (owner, 2026-12-19)."""
     w, h = img.get_size()
-    shape = shape_of(img)
+    env = ENVIRONMENT.get(media, 0.0)
+    parts = _metal_parts.get((media, w, h)) if env else None
+    if parts is None:                   # the cart's shape, its white reflection band and outline: the same for every colour
+        shape = shape_of(img)
+        parts = (shape, shine(w, h, shape, top=.5, cut=(-.25, .34, 1.5, .8), strength=150),
+                 pygame.mask.from_surface(img, 120).outline())
+        if env:                         # kept for the big carts (s1c: a Metallic shelf builds one per size while it moves)
+            _metal_parts[(media, w, h)] = parts
+            while len(_metal_parts) > 8:
+                _metal_parts.pop(next(iter(_metal_parts)))
+    shape, band0, edge = parts
     out = solid.copy()
     # metal: the colour squared (per channel) deepens it towards amber / steel and pushes shadows down,
     # then a brighter copy of the lit faces comes back: dark folds, bright faces
@@ -100,14 +151,17 @@ def metal(solid: pygame.Surface, img: pygame.Surface, colour) -> pygame.Surface:
     sq.fill((110, 110, 110), special_flags=MULT)
     out.blit(sq, (0, 0), special_flags=pygame.BLEND_RGB_ADD)          # the lit faces come back brighter
     tint_hi = tuple(min(255, int(c * 0.35 + 255 * 0.65)) for c in colour[:3])
-    band = shine(w, h, shape, top=.5, cut=(-.25, .34, 1.5, .8), strength=150)
+    if env:
+        dark, light = _environment(w, h, tint_hi, env)
+        out.blit(dark, (0, 0), special_flags=pygame.BLEND_RGB_SUB)
+        out.blit(light, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
+    band = band0.copy()
     band.fill((*tint_hi, 255), special_flags=RGBA_MULT)
     out.blit(band, (0, 0))
     low = int(h * .25)
     glow = pygame.Surface((w, h), pygame.SRCALPHA)
     glow.blit(_fade(w, low, (*tint_hi, 0), (*tint_hi, 70)), (0, h - low))
     out.blit(_clip(glow, shape), (0, 0))
-    edge = pygame.mask.from_surface(img, 120).outline()
     if len(edge) > 2:
         rim = pygame.Surface((w, h), pygame.SRCALPHA)
         pygame.draw.lines(rim, (*tint_hi, 150), True, edge, max(1, round(h / 130)))

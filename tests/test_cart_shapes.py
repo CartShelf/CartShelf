@@ -822,7 +822,7 @@ class CartShapeTests(unittest.TestCase):
         self.assertEqual({m for m, _ in shapes.choices()} - set(got), self.HIDDEN)
         self.assertEqual(got, [m for m, _ in shapes.choices() if m not in self.HIDDEN])      # in the same order
         from cartshelf.systems import for_build
-        self.assertLessEqual(set(got), {s.media for s in for_build("lite")} | {"port"})
+        self.assertLessEqual(set(got), {s.media for s in for_build("lite")} | {"port", "sfc"})      # sfc: the SNES's PAL / Japan shell
         for build in ("", "pc", "android"):
             self.assertEqual(shapes.choices(build), shapes.choices())                        # the others: all of them
 

@@ -1,7 +1,7 @@
 """Draw the silver CD template in code (2026-11-22, PC Engine CD; owner chose "A, full label":
 silver, the label printed over the whole face, clear hub). No logos.
 
-Writes assets/carts/cd.png (512 x 512) and the "cd" entry in assets/carts/carts.json. The printed
+Writes assets/carts/cd.png (lit in 3D since 0.9.17, + cd.over.png) (512 x 512) and the "cd" entry in assets/carts/carts.json. The printed
 face runs between art.RINGS["cd"] (hub radius 80 px, print edge 248 px of 512) and the hole is
 art.HOLES["cd"] (30 px), so the label is printed in "ring" mode like the PS1 disc.
 
@@ -42,9 +42,24 @@ def draw() -> pygame.Surface:
     return pygame.transform.smoothscale(big, (D, D))
 
 
+def lit() -> pygame.Surface:
+    """draw() lit in 3D (2026-12-21, 0.9.17: tools/shellstudio/lit_disc.py): what assets/carts/cd.png holds."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    from shellstudio import lit_disc
+    return lit_disc.face("cd")
+
+
+def lit_over() -> pygame.Surface:
+    """The light over the print (assets/carts/cd.over.png, laid over every label by art._over)."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    from shellstudio import lit_disc
+    return lit_disc.over_layer("cd")
+
+
 def main() -> None:
     pygame.init()
-    pygame.image.save(draw(), str(CARTS / "cd.png"))
+    pygame.image.save(lit(), str(CARTS / "cd.png"))
+    pygame.image.save(lit_over(), str(CARTS / "cd.over.png"))
     spec_path = CARTS / "carts.json"
     raw = spec_path.read_bytes()
     spec = json.loads(raw.decode("utf-8"))

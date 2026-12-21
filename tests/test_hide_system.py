@@ -62,10 +62,11 @@ class Base(unittest.TestCase):
         page = self.a.menu
         labels = [i.label for i in page.items]
         if self.profile == "rg34xx-sp":       # the handheld: its Settings / Controls / Shortcuts too (game_pages.py, owner 2026-12-19)
-            self.assertEqual(labels, ["System", "Games", "Settings", "Controls", "Shortcuts", "Hide this system"])
+            self.assertEqual(labels, ["System", "Games", "Download art", "Settings", "Controls", "Shortcuts", "Hide this system"])
             page.sel = labels.index("Hide this system")
         else:
-            self.assertEqual(labels, ["System", "Games", "Hide this system"])
+            self.assertEqual(labels, ["System", "Games", "Download art", "Hide this system"])     # Download art: 2026-12-21
+            page.sel = labels.index("Hide this system")
         self.assertEqual(page.items[page.sel].label, "Hide this system")
         self.a.on_action("a")
 

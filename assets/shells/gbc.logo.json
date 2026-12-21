@@ -1,0 +1,6 @@
+{
+ "_note": "Optional embossed wording for the Game Boy Color cart's top panel (owner OK'd system logos 2026-12-19). Our own type. Delete this file to go back to the spec's own wording (CartShelf).",
+ "wording": [
+  {"text": "GAME BOY COLOR", "x": 28.5, "y": 9.75, "size": 2.6, "font": "plain", "bold": true, "italic": true, "spacing": 0.12}
+ ]
+}

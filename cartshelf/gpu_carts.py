@@ -36,6 +36,10 @@ from . import one_pixel  # noqa: F401,E402 - the guard round pygame's smoothscal
 log = logging.getLogger(__name__)
 
 COLUMNS = 16          # front-face columns (yaw-only perspective is exact per column; 16 hides the affine seam)
+COLUMN_PX = 24        # narrower carts get fewer columns: one per ~24 screen px (GBA's own density), at least MIN_COLUMNS (2026-12-21, Ports shelf)
+MIN_COLUMNS = 8
+BAND = os.environ.get("CARTSHELF_GPU_CARTS_BAND", "1") == "1"   # upload only the rows from the carts down (see band_top)
+BAND_REFRESH = 15     # ... and the whole canvas into each texture at least this often (frames), for anything slow up there
 KEEP = 24             # cart textures kept (picked + neighbours of the last few games)
 PIXELFORMAT_ABGR8888 = 0x16762004
 
@@ -139,6 +143,8 @@ class GpuCarts:
         self.jobs: list = []
         self._tex: OrderedDict = OrderedDict()     # (key, dim, w, h) -> (SDL_Texture*, the surface it came from)
         self._layer = {}                            # "below" / "above" -> (texture, size, format)
+        self._band: dict = {}                       # ring texture -> (band top it was last filled from, frames since full)
+        self.top = None                             # this frame's band top (band_top), None = the whole canvas
         self._edge_cache: dict = {}
         self._quads: dict = {}
         self.stats = dict(STATS0)
@@ -208,6 +214,7 @@ class GpuCarts:
         self.split_done = self.active = False
         self._tex.clear()
         self._layer.clear()
+        self._band.clear()
         self._vs_now, self._vs_tries = None, 0
 
     def _forget(self):
@@ -218,12 +225,14 @@ class GpuCarts:
                 self.sdl.SDL_DestroyTexture(tex)
         self._tex.clear()
         self._layer.clear()
+        self._band.clear()
 
     # -- a frame ----------------------------------------------------------------------------------------------
 
     def begin(self, app, plain: bool) -> None:
         """Renderer._draw, first thing: may this frame use the GPU? `plain` = the normal shelf scene."""
         self.split_done, self.jobs, self.below, self.veil = False, [], None, 0.0
+        self.top = None
         self.active = bool(self.ren) and not self.paused and plain and app.mode == "shelf" and self._same_screen()
 
     def _same_screen(self) -> bool:
@@ -237,6 +246,13 @@ class GpuCarts:
             log.info("gpu carts: the screen changed under us: CPU path until it opens again")
             self.lost()
         return bool(ok)
+
+    def band_top(self, y: float) -> None:
+        """shelf_fx: nothing on this frame changes above row y (the carts' tops, a jump tab, a hop: all below it). The
+        canvas rows above it are the same as the last frame's, so they are not uploaded again (SP 6 2026-12-21: the full
+        canvas upload was 2 of the GPU frame's 3.5 ms)."""
+        y = max(0, int(y))
+        self.top = y if self.top is None else min(self.top, y)
 
     def split(self, c: pygame.Surface) -> pygame.Surface:
         """The first turned cart. "layer": from here on, draw on the clear layer (returned); the canvas stays the layer
@@ -271,6 +287,7 @@ class GpuCarts:
     def present(self) -> bool:
         """Instead of pygame.display.flip() when this frame has GPU carts. False = nothing done (flip as usual)."""
         if not self.split_done:
+            self._band.clear()                 # a CPU frame between: the textures no longer hold the rows above
             if self.ren and self.vs_pref == "gpu" and self._vs_now:
                 self._pace(False)              # a CPU frame (menu, page, toast): pygame's flip, unsynced as before
             return False
@@ -278,14 +295,18 @@ class GpuCarts:
         sdl, ren, st = self.sdl, self.ren, self.stats
         try:
             self._turn = (self._turn + 1) % self.ring
-            below = self._upload(f"below{self._turn}", self.below)
+            name = f"below{self._turn}"
+            below = self._upload(name, self.below, area=self._band_area(name, self.below))
             above = self._upload("above", self.above, blend=True) if self.mode == "layer" else None
             t1 = time.perf_counter()
             sdl.SDL_SetRenderDrawColor(ren, 0, 0, 0, 255)
             sdl.SDL_RenderClear(ren)                              # (a tiled GPU like the Mali starts each frame cheapest from a clear)
             sdl.SDL_RenderCopy(ren, below, None, None)
             for job in self.jobs:
-                self._draw_cart(*job)
+                if callable(job):              # a shape's own job (gpu_discs.DiscJob, 0.9.17)
+                    job(self)
+                else:
+                    self._draw_cart(*job)
             if above is not None:
                 sdl.SDL_RenderCopy(ren, above, None, None)
             if SHOT[0] is not None:
@@ -371,6 +392,19 @@ class GpuCarts:
         r, g, b, a = surf.get_masks()
         return self.sdl.SDL_MasksToPixelFormatEnum(surf.get_bitsize(), r, g, b, a)
 
+    def _band_area(self, name, surf):
+        """The part of the canvas to upload into ring texture `name`: from the higher of this frame's band top and the
+        one it was last filled from (rows that held a cart then may be plain wall now), to the bottom; None = all."""
+        top, got = self.top, self._band.get(name)
+        if not BAND or top is None or top <= 0 or got is None or got[1] >= BAND_REFRESH or name not in self._layer:
+            self._band[name] = (top if BAND and top else 0, 0)
+            return None
+        y = min(top, got[0])
+        self._band[name] = (top, got[1] + 1)
+        w, h = surf.get_size()
+        self.stats["band_rows"] += y
+        return pygame.Rect(0, y, w, h - y) if y > 0 else None
+
     def _upload(self, name, surf, blend=False, area=None):
         size, fmt = surf.get_size(), self._format(surf)
         got = self._layer.get(name)
@@ -382,6 +416,7 @@ class GpuCarts:
                 raise pygame.error(self.sdl.SDL_GetError().decode(errors="replace"))
             self.sdl.SDL_SetTextureBlendMode(tex, 1 if blend else 0)
             got = self._layer[name] = (tex, size, fmt)
+            area = None                                 # a new texture: all of it
         self._update(got[0], surf, area)
         return got[0]
 
@@ -482,33 +517,34 @@ class GpuCarts:
         # the front: COLUMNS columns, each a quad whose corners are projected exactly
         m = int((150 if dim else 255) * lightness)
         mb = int((158 if dim else 255) * lightness)
-        buf = bytearray(_VERTEX.size * 2 * (COLUMNS + 1))
+        cols = columns(width)
+        buf = bytearray(_VERTEX.size * 2 * (cols + 1))
         o = 0
-        for i in range(COLUMNS + 1):
-            u = i / COLUMNS
+        for i in range(cols + 1):
+            u = i / cols
             px = (u - 0.5) * W
             t = proj(px, -H / 2, 0.0)
             bt = proj(px, H / 2, 0.0)
             pack(buf, o, t[0], t[1], m, m, mb, al, u, 0.0)
             pack(buf, o + _VERTEX.size, bt[0], bt[1], m, m, mb, al, u, 1.0)
             o += 2 * _VERTEX.size
-        self._geometry(self._texture(key, ref), buf, 2 * (COLUMNS + 1), self._front_index())
+        self._geometry(self._texture(key, ref), buf, 2 * (cols + 1), self._front_index(cols))
         if decal is not None:                       # stickers / seal on the front plane (they turn with the cart)
             surf, margin = decal
             dw, dh = surf.get_size()
             x0, y0 = (-margin - width / 2) / k, (-margin - (H * k) / 2) / k      # the decal's corner in picture pixels
             sx, sy = dw / k, dh / k
             ml = int(255 * lightness)
-            buf = bytearray(_VERTEX.size * 2 * (COLUMNS + 1))
+            buf = bytearray(_VERTEX.size * 2 * (cols + 1))
             o = 0
-            for i in range(COLUMNS + 1):
-                u = i / COLUMNS
+            for i in range(cols + 1):
+                u = i / cols
                 t = proj(x0 + u * sx, y0, 0.0)
                 bt = proj(x0 + u * sx, y0 + sy, 0.0)
                 pack(buf, o, t[0], t[1], ml, ml, ml, al, u, 0.0)
                 pack(buf, o + _VERTEX.size, bt[0], bt[1], ml, ml, ml, al, u, 1.0)
                 o += 2 * _VERTEX.size
-            self._geometry(self._decal_texture(surf), buf, 2 * (COLUMNS + 1), self._front_index())
+            self._geometry(self._decal_texture(surf), buf, 2 * (cols + 1), self._front_index(cols))
             self.stats["decals"] += 1
 
     def _decal_texture(self, surf):
@@ -541,14 +577,14 @@ class GpuCarts:
             got = self._quads[n] = (ctypes.c_int * len(idx))(*idx)
         return got
 
-    def _front_index(self):
-        got = self._quads.get("front")
+    def _front_index(self, cols=COLUMNS):
+        got = self._quads.get(("front", cols))
         if got is None:
             idx = []
-            for i in range(COLUMNS):
+            for i in range(cols):
                 j = 2 * i
                 idx += [j, j + 1, j + 3, j, j + 3, j + 2]
-            got = self._quads["front"] = (ctypes.c_int * len(idx))(*idx)
+            got = self._quads[("front", cols)] = (ctypes.c_int * len(idx))(*idx)
         return got
 
     def _geometry(self, tex, buf, n, idx):
@@ -557,9 +593,16 @@ class GpuCarts:
             raise pygame.error(self.sdl.SDL_GetError().decode(errors="replace"))
 
 
+def columns(width: float) -> int:
+    """Front columns for a cart drawn `width` screen px wide: COLUMNS on wide carts, fewer on narrow ones (each column's
+    affine seam stays under ~24 px, as on the picked GBA, where the 35-degree-at-most turn can't show it)."""
+    return max(MIN_COLUMNS, min(COLUMNS, int(width) // COLUMN_PX))
+
+
 _VERTEX = struct.Struct("<ff4Bff")     # SDL_Vertex: position, colour, texture position (20 bytes)
 
 
-STATS0 = {"frames": 0, "uploads": 0, "ms": 0.0, "upload_ms": 0.0, "draw_ms": 0.0, "swap_ms": 0.0, "decals": 0}
+STATS0 = {"frames": 0, "uploads": 0, "ms": 0.0, "upload_ms": 0.0, "draw_ms": 0.0, "swap_ms": 0.0, "decals": 0,
+          "band_rows": 0}    # band_rows: canvas rows not uploaded again (band_top), summed over frames
 SHOT = [None, None]      # tests / remote: SHOT[0] = True asks the next GPU frame to read the screen into SHOT[1]
 GPU = GpuCarts()         # the one in use (App sets it up; shelf_fx and ui read it)

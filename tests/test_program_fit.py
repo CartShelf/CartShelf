@@ -274,8 +274,8 @@ class WhoHasIt(Base):
     def test_the_kept_label_s_key(self):
         """A changed picture, another shape, a disc: other keys; the same again: the same."""
         g = self.game(picture(920, 430))
-        keys = {m: repr(art.fit_spec(g, "alt", g.label, m)) for m in ("snes", "nes", "gba", "disc", "gcdisc", "umd")}
-        self.assertEqual(len(set(keys.values())), 6)
+        keys = {m: repr(art.fit_spec(g, "alt", g.label, m)) for m in ("snes", "nes", "gba", "disc", "umd")}   # gcdisc = disc's ring (2026-12-19)
+        self.assertEqual(len(set(keys.values())), 5)
         self.assertEqual(keys["snes"], repr(art.fit_spec(g, "alt", g.label, "snes")))
         self.assertEqual(hash(art.fit_spec(g, "alt", g.label, "snes")), hash(art.fit_spec(g, "alt", g.label, "snes")))
         g = self.game(picture(500, 500))

@@ -1,5 +1,5 @@
 {
- "name": "GameCube mini-disc, 8 cm (measured from New folder/gamecube_disc.png; no logo; drawn in code); print from 27% of the diameter (owner, 2026-11-22)",
+ "name": "GameCube mini-disc, 8 cm: the owner's real-disc look (2026-12-19, his blank printable disc picture, cleaned: plain white hub with one stacking ring, thin silver rim, no writing), same proportions on every disc; drawn in code; ring = art.RINGS (hub, print edge) as fractions of the width",
  "media": "gcdisc",
  "shape": "circle",
  "size_mm": [
@@ -7,11 +7,11 @@
   80
  ],
  "px_per_mm": 6.4,
- "colour": "#f4f4f2",
+ "colour": "#f7f7f7",
  "style": "flat",
  "outline": {
-  "width": 0.35,
-  "k": 0.45
+  "width": 0.3,
+  "k": 0.7
  },
  "recess": {
   "rect": []
@@ -25,31 +25,55 @@
   ]
  },
  "ring": [
-  0.135,
-  0.493
+  0.1375,
+  0.486
  ],
  "marks": [
   {
    "type": "ring",
    "x": 40.0,
    "y": 40.0,
-   "r": 9.2,
-   "width": 3.2,
-   "colour": "#8f8c84"
+   "r": 39.24,
+   "width": 0.6666666666666666,
+   "colour": "#c4c7cb"
   },
   {
    "type": "ring",
    "x": 40.0,
    "y": 40.0,
-   "r": 10.8,
+   "r": 11.0,
+   "width": 0.19999999999999998,
+   "colour": "#d4d5d8"
+  },
+  {
+   "type": "ring",
+   "x": 40.0,
+   "y": 40.0,
+   "r": 7.7333333333333325,
+   "width": 0.2333333333333333,
+   "colour": "#dcdde0"
+  },
+  {
+   "type": "ring",
+   "x": 40.0,
+   "y": 40.0,
+   "r": 7.466666666666666,
+   "width": 0.16666666666666666,
+   "colour": "#ffffff"
+  },
+  {
+   "type": "ring",
+   "x": 40.0,
+   "y": 40.0,
+   "r": 5.1,
    "width": 0.3,
-   "colour": "#6c6a63"
+   "colour": "#bfc2c6"
   },
   {
    "type": "hole",
    "x": 40.0,
    "y": 40.0,
-   "r": 7.6,
+   "r": 4.866666666666666,
    "through": true
   }
  ],

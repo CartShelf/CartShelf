@@ -326,6 +326,8 @@ def this_game(app, game) -> Menu:
         achievements = port_menus.game_row(app, game)
     # (no Cart colour row: Y on the shelf opens the Cart Editor, and Theme > Cart & console colours has the sliders; owner's pick A2, 2026-11-28)
     items = [favorite] + ([achievements] if achievements else []) + [info_row]
+    if (art_rows := _art()) is not None and not getattr(game, "uri", "") and game.system.id != "ports":
+        items.append(art_rows.game_row(app, game))       # one game looked up again (owner 2026-12-21; ports keep their own art)
     from . import game_memory, handoff       # While playing for this game only (owner 2026-12-01), where the global row is: the handheld itself
     if knulli_build(app) and game_memory.handheld(app.cfg) and on_device():
         items.append(handoff.game_item(app, game))
@@ -349,7 +351,8 @@ def this_game(app, game) -> Menu:
     from . import trash_pages        # ... and, last: Move to trash... / Move to Recycle Bin...
     rest = folder_items(app, game) + [hide_item(app, game)] + leave + trash_pages.row(app, game)
     shape = shelf_shape_items(app, game)
-    if launch is not None and len(items) + len(shape) + len(rest) > THIS_GAME_ROWS:
+    rows = len(items) + len(shape) + len(rest)
+    if rows > THIS_GAME_ROWS + 1 or (launch is not None and rows > THIS_GAME_ROWS):
         shape = []                      # the shelf-wide shape row gives way (Y on the shelf still opens the Cart Editor's shapes)
     page = Menu("This game", items + shape + rest)
     if game.system.id == "ports":
@@ -2141,8 +2144,10 @@ def _system_rows(app) -> Menu:
                  help="Tries every CartShelf setting on a copy of your settings and checks each one "
                       "(a minute or more; B stops it). Yours stay as they are. Report: "
                       + _report(app, "selftest.txt")),
+            *game_log_items(app),
         ]), ("Redraw the window and the settings self-test." if redraw_items(app) else "The settings self-test.") if getattr(sys, "frozen", False)
-            else ("Diagnostics, redraw the window, the settings self-test." if redraw_items(app) else "Diagnostics (speed, device) and the settings self-test."))]),
+            else ("Diagnostics, redraw the window, the settings self-test." if redraw_items(app) else "Diagnostics, the settings self-test and game logs." if game_log_items(app)
+            else "Diagnostics (speed, device) and the settings self-test."))]),
         *([] if knulli_build(app) else [submenu("Start-up", lambda: startup_page(app), STARTUP_HELP)]),
         submenu("Advanced", lambda: advanced(app),
                 "Animations, clock, hints, framerate, " + ("security, start-up." if knulli_build(app) else "kiosk mode.")),
@@ -2151,6 +2156,18 @@ def _system_rows(app) -> Menu:
         *(_old_app(app) if android_build(app) else []),
         *quit_items(app),
     ])
+
+
+def game_log_items(app) -> list:
+    """Checks > Game logs (the handheld; gamelog.py, owner 2026-12-21): how many days game logs, crash reports and core files stay."""
+    from . import game_memory, gamelog
+    if not knulli_build(app) or not game_memory.handheld(app.cfg):
+        return []
+    cfg = app.cfg
+    options = [(d, "Off" if d == 0 else f"{d} days") for d in gamelog.DAYS]
+    return [Item("Game logs", "choice", options=options, get=lambda: gamelog.days(cfg), set=_pref(cfg, "game_log_days"),
+                 help="A log of every game, and a crash report to send when one crashes (in "
+                      + _report(app, gamelog.CRASH_FOLDER) + "). Deleted after this many days.")]
 
 
 def _old_app(app) -> list:

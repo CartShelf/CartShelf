@@ -69,7 +69,7 @@ class ThisGame(unittest.TestCase):
                 if sid not in [s.id for s in app.shelves]:
                     continue
                 got = self.rows(app, sid)
-                self.assertLessEqual(len(got), 7, (profile, sid, got))
+                self.assertLessEqual(len(got), 8, (profile, sid, got))     # This game may have 8 rows (owner: "Allow 8 rows"; Download art 2026-12-21)
                 self.assertEqual(got[:2], ["Favorite", "Achievements   15 / 40"], (profile, sid))
                 self.assertNotIn("Cart colour", got)
                 self.assertFalse([r for r in got if r.startswith(("Add to folder", "Remove from"))], got)

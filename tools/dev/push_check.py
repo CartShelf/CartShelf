@@ -249,6 +249,11 @@ def shell_matches(asset, spec):
         sys.path.insert(0, str(REPO / "tools"))
         from shellstudio import render
         media = Path(asset).stem
+        base = media.removesuffix(".over")
+        if base in ("disc", "dvd", "gcdisc") and (REPO / "assets" / "carts" / f"{base}.over.png").is_file():
+            from shellstudio import lit_disc        # the disc shapes' lit pictures (0.9.17): lit_disc, not lit.py
+            pic = lit_disc.over_layer(media[:-5]) if media.endswith(".over") else lit_disc.face(media)
+            return _same_picture(pic, asset)
         if media.endswith(".over"):                 # the sticker light of a lit cart (lit.py export_lit)
             from shellstudio import lit
             return _same_picture(lit.over_layer(render.load(spec)), asset)

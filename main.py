@@ -114,6 +114,7 @@ def main() -> int:
         crash_log.run(cfg.data_dir, start)
     else:
         _fault_log(cfg.data_dir)
+        _game_logs(cfg)
         _term_handler()
         _QUICK_EXIT[0] = True
         start()
@@ -194,9 +195,13 @@ def _fault_log(data_dir) -> None:
     """The handheld: a hard crash (a segfault in pygame / SDL / a driver) writes every thread's Python stack into fault.log (SP 1
     2026-12-10: exit 139 with no traceback, ~8 s after a test's port ended). Kept small: a file over 256 KB starts again. Costs
     nothing while CartShelf runs."""
+    from cartshelf import core_dump
     try:
         import faulthandler
         path = data_dir / "fault.log"
+        if core_dump.last_run_crashed(path):
+            logging.info(core_dump.after_crash(data_dir))   # the kernel log's end, before a hard reset loses it
+            _CRASHED[0] = True
         if path.exists() and path.stat().st_size > 256 * 1024:
             path.unlink()
         f = open(path, "a", encoding="utf-8")
@@ -206,9 +211,33 @@ def _fault_log(data_dir) -> None:
         faulthandler.enable(file=f, all_threads=True)
     except Exception as exc:  # noqa: BLE001 - never stops a start
         logging.warning("fault log not set up: %s", exc)
+    for line in (core_dump.use_helper(data_dir), core_dump.tidy()):    # cores where the kernel can't write them; only the newest
+        if line:
+            logging.info(line)
+    logging.info(core_dump.enable(data_dir))     # a native crash's core too (on unless the card is low or core_dumps says off)
 
 
 _FAULT = [None]
+
+
+def _game_logs(cfg) -> None:
+    """The handheld: game logs, crash reports and core files older than the kept days go (cartshelf/gamelog.py); after CartShelf's
+    own crash, its report zip (crash_report.py), shown at the first frame."""
+    try:
+        from cartshelf import game_memory, gamelog
+        if not game_memory.handheld(cfg):
+            return
+        gone = gamelog.prune(str(cfg.data_dir), gamelog.days(cfg))
+        if gone:
+            logging.info(gone)
+        if _CRASHED[0] and gamelog.days(cfg) > 0:
+            path = gamelog.own_crash_report(str(cfg.data_dir))
+            logging.info("after a crash: report %s", path or "not written")
+    except Exception as exc:  # noqa: BLE001 - never stops a start
+        logging.warning("game logs not tidied: %s", exc)
+
+
+_CRASHED = [False]
 
 
 def single_instance(path):

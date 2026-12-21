@@ -24,13 +24,41 @@ import pygame
 
 from . import one_pixel  # noqa: F401,E402 - the guard round pygame's smoothscale
 
-MEDIA = {"gba": 7.6 / 57.5}     # media -> thickness as a share of the cart's width (GBA: 7.6 mm / 57.5 mm)
+# media -> thickness as a share of the cart's width (real mm, tools/shellstudio/lit.THICK / the spec's width).
+# A media turns in 3D only when it is listed here (and its lit picture is exported: assets/carts/<media>.over.png).
+MEDIA = {
+    "gba": 7.6 / 57.5,
+    "gb": 7.8 / 57.0, "gbc": 9.0 / 57.0,     # Game Boy / Color: same 57 mm shell (lit.py THICK)
+    "n64": 18.5 / 116.0,
+    "md": 17.0 / 109.0,
+    "nds": 3.8 / 33.0,
+    "snes": 19.7 / 134, "sfc": 20.0 / 127, "nes": 17.0 / 120,     # 0.9.17 (consolemods.org thicknesses, spec widths)
+    "port": 8.0 / 60.0,          # our Deck-style Ports cart (assets/shells/port.json)
+    "hucard": 2.4 / 45.6,        # PC Engine card (assets/shells/hucard.json)
+    "floppy": 1.8 / 133.35,      # 5.25in floppy sleeve (assets/shells/floppy.json)
+    "pcb": 3.0 / 240.0,          # arcade game board (assets/shells/pcb.json)
+    "pico8": 8.0 / 40.0,         # PICO-8 cart (assets/shells/pico8.json)
+    # The other carts and cards (2026-12-21): real thickness (lit.THICK / the spec's thick_mm) over the spec's width.
+    "sms": 16.0 / 124.0, "atari": 20.0 / 80.0, "s32x": 16.0 / 109.0, "ngpc": 8.0 / 44.0, "lynx": 2.4 / 56.0,
+    "wsc": 8.0 / 40.0, "vb": 6.6 / 50.0, "neogeo": 31.75 / 186.0,
+    "n3dscard": 3.8 / 33.0, "switchcard": 3.3 / 21.0, "stream": 10.0 / 62.0,      # PC build
+    "umd": 4.2 / 65.0,       # PSP UMD: 65 x 64 x 4.2 mm (2026-12-21, 0.9.17 3D discs)
+}
+# Where the edge colour is read (fractions of the picture) when the default spot (8 % in, half way down) is the
+# sticker, a stripe, a groove or the rim: a flat patch of plastic, so a recoloured shell's edge follows it.
+EDGE_AT = {"sms": (0.35, 0.325), "atari": (0.075, 0.9), "s32x": (0.05, 0.1), "ngpc": (0.05, 0.125),
+           "lynx": (0.05, 0.12), "wsc": (0.05, 0.1), "vb": (0.05, 0.125), "neogeo": (0.05, 0.075),
+           "n3dscard": (0.05, 0.15), "switchcard": (0.075, 0.93), "stream": (0.05, 0.16)}
+# Discs (2026-12-21, 0.9.17): thickness as a share of the diameter. They turn (and roll) in gpu_discs.py, not here:
+# a disc is 1.2 mm thick (CD / DVD), drawn 1.6 mm so the rim still shows as a line at the SP's size.
+DISCS = {"disc": 1.6 / 120, "cd": 1.6 / 120, "dvd": 1.6 / 120, "gcdisc": 1.6 / 80}
 STEP = 3                        # degrees between kept angles
 STRIPS = 12                     # front-face column strips
 LIMIT = 160                     # turned pictures kept
 FOCAL = 3.2                     # camera distance in cart widths (bigger = flatter perspective)
 LEAN = 22.0                     # degrees of lean per shelf step still to travel (while sliding)
 SIDE = 9.0                      # neighbours turn this far towards the middle
+NEIGHBOURS = [True]             # the neighbours turn too (remote `gpu side 0|1`: A/B for speed; False = the picked one only)
 PICK = 26.0                     # the picked cart swings in from this angle as the camera arrives
 
 _cache: OrderedDict = OrderedDict()
@@ -83,7 +111,7 @@ def _outline(surf: pygame.Surface, key) -> list:
         w, h = surf.get_size()
         raw = pygame.mask.from_surface(surf, 127).outline()
         step = max(1, len(raw) // 36)
-        pts = _outlines[key] = [(x / w - 0.5, y / h - 0.5) for x, y in raw[::step]]
+        pts = _outlines[key] = _straight([(x / w - 0.5, y / h - 0.5) for x, y in raw[::step]])
         while len(_outlines) > 24:
             _outlines.popitem(last=False)
     else:
@@ -91,9 +119,24 @@ def _outline(surf: pygame.Surface, key) -> list:
     return pts
 
 
-def _edge_colour(surf: pygame.Surface) -> tuple:
+def _straight(pts: list) -> list:
+    """The outline without the points in the middle of a straight side (a rounded rectangle: ~37 -> ~10 points), so the
+    edge is fewer quads on the CPU and the GPU (2026-12-21, Ports shelf on SP 6: ~half of a turned cart's Python time)."""
+    if len(pts) < 8:
+        return pts
+    out = []
+    n = len(pts)
+    for i in range(n):
+        (ax, ay), (bx, by), (cx, cy) = pts[i - 1], pts[i], pts[(i + 1) % n]
+        if abs((bx - ax) * (cy - by) - (by - ay) * (cx - bx)) > 1.6e-5:      # turns here (a corner's step): kept
+            out.append(pts[i])
+    return out if len(out) >= 4 else pts
+
+
+def _edge_colour(surf: pygame.Surface, media: str = "") -> tuple:
     w, h = surf.get_size()
-    c = surf.get_at((max(0, int(w * 0.08)), int(h * 0.5)))     # the plastic beside the label (not the dark rim)
+    fx, fy = EDGE_AT.get(media, (0.08, 0.5))                   # the plastic beside the label (not the dark rim)
+    c = surf.get_at((min(w - 1, max(0, int(w * fx))), min(h - 1, int(h * fy))))
     return c[0], c[1], c[2]
 
 
@@ -226,7 +269,7 @@ def _turn(surf, key, media, yaw, pitch):
         return cx + x1 * k, cy + y2 * k
 
     # the edge: each outline step joined front to back, shaded by which way it faces (light from top left)
-    base = _edge_colour(surf)
+    base = _edge_colour(surf, media)
     pts = [(x * W, y * H) for x, y in _outline(surf, key)]
     n = len(pts)
     for i in range(n):
