@@ -118,6 +118,7 @@ class GpuCarts:
     def __init__(self):
         self.sdl = None
         self.ren = None
+        self._win_id = 0
         self.why = "not started"
         self.driver = ""
         self.active = False           # this frame may use it (begin)
@@ -138,8 +139,7 @@ class GpuCarts:
 
     def attach(self, cfg) -> bool:
         """After the screen opened (App._open_display): find the window's SDL renderer. False = CPU path."""
-        self.ren = None
-        self._forget()
+        self.lost()                       # (a new screen: whatever the old renderer held went with it)
         if not wanted(cfg):
             self.why = "off (config gpu_carts / CARTSHELF_GPU_CARTS)"
             return False
@@ -155,7 +155,8 @@ class GpuCarts:
                 return False
             if self.sdl is None:
                 self.sdl = _load_sdl()
-            wp = self.sdl.SDL_GetWindowFromID(int(win.id))
+            self._win_id = int(win.id)
+            wp = self.sdl.SDL_GetWindowFromID(self._win_id)
             if not wp:
                 self.why = "SDL library is not pygame's (no window)"
                 return False
@@ -171,6 +172,11 @@ class GpuCarts:
                 return False
             self.ren = ren
             self.why = "on"
+            if os.environ.get("CARTSHELF_GPU_CARTS_VSYNC", "1") == "1":    # SP 6 g2: vsync on = 16.0-16.4 ms moving (off 16.6-17.2)
+                try:
+                    self.vsync(True)
+                except pygame.error as exc:
+                    log.info("gpu carts: vsync not set: %s", exc)
             log.info("gpu carts: on, SDL renderer %s, max texture %sx%s", self.driver, info.max_texture_width,
                      info.max_texture_height)
             return True
@@ -178,6 +184,14 @@ class GpuCarts:
             self.why = f"unavailable: {exc}"
             log.info("gpu carts: %s", self.why)
             return False
+
+    def lost(self) -> None:
+        """The screen is closing or was closed (a game starts: App quits the display): SDL frees the renderer and every
+        texture on it, so only our pointers are dropped here; destroying them now would touch freed memory."""
+        self.ren = None
+        self.split_done = self.active = False
+        self._tex.clear()
+        self._layer.clear()
 
     def _forget(self):
         if self.sdl is not None:
@@ -193,7 +207,19 @@ class GpuCarts:
     def begin(self, app, plain: bool) -> None:
         """Renderer._draw, first thing: may this frame use the GPU? `plain` = the normal shelf scene."""
         self.split_done, self.jobs, self.below, self.veil = False, [], None, 0.0
-        self.active = bool(self.ren) and not self.paused and plain and app.mode == "shelf"
+        self.active = bool(self.ren) and not self.paused and plain and app.mode == "shelf" and self._same_screen()
+
+    def _same_screen(self) -> bool:
+        """The renderer we hold is still the window's (a display closed and opened without App._open_display would
+        leave a stale one: then the CPU path, for good, until attach())."""
+        try:
+            ok = pygame.display.get_init() and self.sdl.SDL_GetRenderer(self.sdl.SDL_GetWindowFromID(self._win_id)) == self.ren
+        except (OSError, pygame.error):
+            ok = False
+        if not ok:
+            log.info("gpu carts: the screen changed under us: CPU path until it opens again")
+            self.lost()
+        return bool(ok)
 
     def split(self, c: pygame.Surface) -> pygame.Surface:
         """The first turned cart. "layer": from here on, draw on the clear layer (returned); the canvas stays the layer

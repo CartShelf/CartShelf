@@ -140,6 +140,20 @@ class GpuCartsDrawn(unittest.TestCase):
         _, shot = self._frame(20.0, mode="decal", fade=0.8)
         self.assertLess(shot.get_at((150, 120))[0], 80)
 
+    def test_a_closed_screen_is_never_drawn_on(self):
+        class App:
+            mode = "shelf"
+        g = gpu_carts.GpuCarts()
+        self.assertTrue(g.attach(_Cfg()))
+        g._win_id = 999999                     # (as if the window had gone: a game started, the display closed)
+        g.begin(App(), True)
+        self.assertFalse(g.active)
+        self.assertIsNone(g.ren)
+        self.assertFalse(g.present())
+
+    def test_vsync_on_by_default(self):
+        self.assertIn(self.g.vsync(), (True, None))     # (the software renderer may not report it)
+
     def test_an_error_turns_it_off_for_good(self):
         class App:
             mode = "shelf"

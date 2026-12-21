@@ -937,6 +937,8 @@ class App:
             try:
                 if tries:                          # the window itself is made anew, then
                     left = pygame.event.get(pygame.QUIT) if pygame.display.get_init() else []
+                    from .gpu_carts import GPU
+                    GPU.lost()
                     pygame.display.quit()
                     pygame.display.init()
                     for event in left:
@@ -2217,6 +2219,8 @@ class App:
                 return
         self.loading_frame(game)   # a still picture while the emulator loads (owner's "B", 2026-11-21)
         self.present()
+        from .gpu_carts import GPU
+        GPU.lost()                 # (the renderer and its textures go with the display)
         pygame.display.quit()
         if self.levels:
             self.levels.paused = True
@@ -3430,6 +3434,8 @@ class App:
                                 (190, 190, 196))
         self.present()
         self.cpu_boost.drop()
+        from .gpu_carts import GPU
+        GPU.lost()
         pygame.display.quit()
         if self.levels:
             self.levels.paused = True
@@ -3483,6 +3489,8 @@ class App:
         self.renderer._centered(self.canvas, "Quit RetroArch saves your changes and brings you back.", 20, 246, (190, 190, 196))
         self.present()
         self.cpu_boost.drop()
+        from .gpu_carts import GPU
+        GPU.lost()
         pygame.display.quit()
         if self.levels:
             self.levels.paused = True
