@@ -164,6 +164,13 @@ class WatchOnlyWithTheChoice(unittest.TestCase):
         (data / ks.AWAKE_FLAG).write_text("x")
         self.assertIsNone(ks.watching(pidfile, proc))
 
+        with mock.patch("os.kill") as kill:
+            self.assertFalse(ks.stop_charger_watch(pidfile, proc))        # (another program's pid: never signalled)
+        kill.assert_not_called()
+        (proc / "4242" / "cmdline").write_bytes(b"/bin/sh\0charger-pause.sh\0watch\0")
+        with mock.patch("os.kill") as kill:
+            self.assertTrue(ks.stop_charger_watch(pidfile, proc))         # control Off (2026-12-21): stopped whatever the choice says
+        kill.assert_called_once_with(4242, signal.SIGTERM)
 
 class SameRuleInPython(unittest.TestCase):
     def test_the_sp_layout(self):

@@ -55,7 +55,7 @@ SHELL_COLOURS = [
 LABEL_HUES = [("Auto", None)] + [(name, h) for name, h in (
     ("Red", 0.0), ("Orange", 0.07), ("Gold", 0.12), ("Lime", 0.22), ("Green", 0.33), ("Teal", 0.47),
     ("Sky", 0.55), ("Blue", 0.62), ("Indigo", 0.70), ("Purple", 0.78), ("Pink", 0.88))]
-FINISH_ORDER = ["solid", "glossy", "clear", "glitter"]
+FINISH_ORDER = ["solid", "glossy", "clear", "glitter", "metal"]
 KIND_NAMES = {"label": "Label scan", "cart": "Cart photo", "cover": "Cover", "art": "Box art", "alt": "Alt art", "shape": "Shape art", "square": "Square art", "icon": "Its icon", "compose": "Logo on art",
               "text": "Printed label"}
 
@@ -1012,7 +1012,7 @@ ICONS = {"printer": "art", "label_colour": "interface", "shell": "colour", "fini
 HELP = {"printer": "Pick the picture printed on this cart's label.",
         "label_colour": "The colour of the printed label.",
         "shell": "Paint the cart. It changes as you move.",
-        "finish": "Matte, glossy, clear or glitter plastic. A changes it.",
+        "finish": "Matte, glossy, clear, glitter or metallic plastic. A changes it.",
         "shape": "Any cart or disc for this game, or for its whole shelf.",
         "bottom": "The bottom bar under this game: its shape's console, or any other.",
         "bar": "The colour of the bar under this game, and of every game with that bar.",

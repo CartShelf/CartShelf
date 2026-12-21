@@ -84,6 +84,37 @@ def glossy(solid: pygame.Surface, img: pygame.Surface) -> pygame.Surface:
     return out
 
 
+def metal(solid: pygame.Surface, img: pygame.Surface, colour) -> pygame.Surface:
+    """Metallic plastic (a gold or silver cart): the shading pushed apart (dark folds, bright faces), a tinted
+    mirror-like reflection band across the upper part and bright rims. The moving highlight while a cart turns
+    is tilt3d's (glint). Matte and other finishes keep their soft sheen; only this one is shiny (owner, 2026-12-19)."""
+    w, h = img.get_size()
+    shape = shape_of(img)
+    out = solid.copy()
+    # metal: the colour squared (per channel) deepens it towards amber / steel and pushes shadows down,
+    # then a brighter copy of the lit faces comes back: dark folds, bright faces
+    sq = solid.copy()
+    sq.blit(solid, (0, 0), special_flags=MULT)                         # colour^2: shadows and folds fall away
+    out = solid.copy()
+    out.fill((150, 150, 150), special_flags=MULT)                      # a deeper base (real gold carts read amber)
+    sq.fill((110, 110, 110), special_flags=MULT)
+    out.blit(sq, (0, 0), special_flags=pygame.BLEND_RGB_ADD)          # the lit faces come back brighter
+    tint_hi = tuple(min(255, int(c * 0.35 + 255 * 0.65)) for c in colour[:3])
+    band = shine(w, h, shape, top=.5, cut=(-.25, .34, 1.5, .8), strength=150)
+    band.fill((*tint_hi, 255), special_flags=RGBA_MULT)
+    out.blit(band, (0, 0))
+    low = int(h * .25)
+    glow = pygame.Surface((w, h), pygame.SRCALPHA)
+    glow.blit(_fade(w, low, (*tint_hi, 0), (*tint_hi, 70)), (0, h - low))
+    out.blit(_clip(glow, shape), (0, 0))
+    edge = pygame.mask.from_surface(img, 120).outline()
+    if len(edge) > 2:
+        rim = pygame.Surface((w, h), pygame.SRCALPHA)
+        pygame.draw.lines(rim, (*tint_hi, 150), True, edge, max(1, round(h / 130)))
+        out.blit(_clip(rim, shape), (0, 0))
+    return out
+
+
 # -- clear -------------------------------------------------------------------------------------------------------------------
 
 CHIPS = ((.04, .08, .2, .16), (.78, .1, .18, .2), (.06, .68, .26, .15), (.62, .66, .3, .18), (.4, .02, .2, .1))

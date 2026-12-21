@@ -307,7 +307,7 @@ class Round2(unittest.TestCase):
             read.set()
             gate.wait(5)
             return (60, True)
-        r._battery = (time.monotonic() - 31, r._battery[1])
+        r._battery = (ui._since_boot() - 31, r._battery[1])
         with mock.patch.object(ui, "_battery", side_effect=slow):
             self.assertEqual(r.battery(), 80)                        # the last level while it reads
             self.assertTrue(read.wait(5))
@@ -318,6 +318,32 @@ class Round2(unittest.TestCase):
                 time.sleep(0.01)
         self.assertEqual(r.battery(), 60)
         self.assertTrue(r.charging())
+
+    def test_a_sleep_counts_toward_the_30_s_so_a_wake_reads_the_battery_again(self):
+        """SP 1 2026-12-20: slept 16 h at 41 %, woke showing 41 % while the LED was red; time.monotonic() stops in a suspend."""
+        from cartshelf import ui
+        r = ui.Renderer.__new__(ui.Renderer)
+        r.cfg, r._battery = SimpleNamespace(profile="rg34xx-sp"), (0.0, (None, False))
+        clock = [1000.0]
+        with mock.patch.object(ui, "_since_boot", side_effect=lambda: clock[0]), \
+                mock.patch.object(time, "monotonic", return_value=1000.0):       # the clock that stops in a sleep
+            with mock.patch.object(ui, "_battery", return_value=(41, False)):
+                self.assertEqual(r.battery(), 41)
+            clock[0] += 57599                                               # 16 h asleep
+            with mock.patch.object(ui, "_battery", return_value=(0, False)):
+                r.battery()                                                 # the wake's first frame starts a read
+                end = 50
+                while r.battery() != 0 and end:
+                    threading.Event().wait(0.01)
+                    end -= 1
+        self.assertEqual(r.battery(), 0)
+
+    def test_since_boot_counts_sleep_on_linux(self):
+        from cartshelf import ui
+        if hasattr(time, "CLOCK_BOOTTIME"):
+            self.assertAlmostEqual(ui._since_boot(), time.clock_gettime(time.CLOCK_BOOTTIME), delta=1)
+        else:
+            self.assertIsInstance(ui._since_boot(), float)
 
 
 class FirstFrame(AppPieces):

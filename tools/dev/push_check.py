@@ -207,11 +207,15 @@ def shell_specs():
     These win over draw_*.py: since cecb998 Shell Studio exports those carts."""
     found = {}
     for spec in sorted((REPO / "assets" / "shells").glob("*.json")):
+        if spec.name.endswith(".logo.json"):        # a shape's optional top-band logo (lit.py), not a spec
+            continue
         try:
             media = json.loads(spec.read_text(encoding="utf-8")).get("media") or spec.stem
         except (OSError, ValueError):
             media = spec.stem
         found[f"assets/carts/{media}.png"] = spec
+        if (REPO / "assets" / "carts" / f"{media}.over.png").is_file():
+            found[f"assets/carts/{media}.over.png"] = spec
     return found
 
 
@@ -244,6 +248,13 @@ def shell_matches(asset, spec):
         _pygame()
         sys.path.insert(0, str(REPO / "tools"))
         from shellstudio import render
+        media = Path(asset).stem
+        if media.endswith(".over"):                 # the sticker light of a lit cart (lit.py export_lit)
+            from shellstudio import lit
+            return _same_picture(lit.over_layer(render.load(spec)), asset)
+        if (REPO / "assets" / "carts" / f"{media}.over.png").is_file():   # a lit cart (3D look, 2026-12-19)
+            from shellstudio import lit
+            return _same_picture(lit.Cart3D(render.load(spec), None).face(), asset)
         return _same_picture(render.render(render.load(spec)), asset)
     except Exception as exc:
         return f"{type(exc).__name__}: {exc}"

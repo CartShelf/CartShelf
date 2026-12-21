@@ -208,7 +208,7 @@ class Handheld(Base):
     def test_as_it_was(self):
         self.assertEqual((self.a.saver.mode, self.a.saver.blank_s), (ss.DIM, 0))      # the spotlight, never black (owner 2026-12-18)
         labels = [i.label for i in menus.screensaver_items(self.a)]
-        self.assertEqual(labels, ["Idle after", "Idle look", "Sleep after"])     # (+ Knulli's sleep: owner, 2026-12-01)
+        self.assertEqual(labels, ["Let CartShelf control dimming and sleep", "Idle after", "Idle look", "Sleep after"])   # (+ Knulli's sleep: owner, 2026-12-01; the control row, 2026-12-21)
         self.idle(3)
         self.assertFalse(self.a.lamp is not None and self.a.lamp.soft)
         self.a.reload_settings()

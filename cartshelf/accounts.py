@@ -87,8 +87,34 @@ class Accounts:
             setattr(self, key, "")
 
     @property
+    def dev_id(self) -> str:
+        """The developer ID sent to ScreenScraper: the one typed on Accounts, else this build's own (ss_app.py)."""
+        return self.ss_devid if self.ss_devid and self.ss_devpassword else self.builtin()[0]
+
+    @property
+    def dev_password(self) -> str:
+        return self.ss_devpassword if self.ss_devid and self.ss_devpassword else self.builtin()[1]
+
+    @staticmethod
+    def builtin() -> tuple:
+        from . import ss_app
+        return ss_app.load()
+
+    @property
+    def has_builtin(self) -> bool:
+        return all(self.builtin())
+
+    @property
     def ss_ready(self) -> bool:
-        return bool(self.ss_devid and self.ss_devpassword)
+        """A developer ID to send (typed or this build's): enough to test a sign-in."""
+        return bool(self.dev_id and self.dev_password)
+
+    @property
+    def ss_use(self) -> bool:
+        """Download art asks ScreenScraper: with an ID typed here, or with this build's ID once the user has added their own
+        screenscraper.fr account (their quota, not the app's: what CartShelf's ID request promised; others get libretro)."""
+        own = bool(self.ss_devid and self.ss_devpassword)
+        return own or bool(self.has_builtin and self.ss_user and self.ss_password)
 
     @property
     def tgdb_ready(self) -> bool:

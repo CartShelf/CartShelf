@@ -23,10 +23,7 @@ DEFAULTS = (("global.rewind", "1"), ("nds.rewind", "0"))
 
 
 def _done(data_dir) -> int:
-    try:
-        return int(json.loads((data_dir / MARK).read_text(encoding="utf-8")).get("game_settings", 0))
-    except (OSError, ValueError, AttributeError, TypeError):
-        return 0
+    return _mark(data_dir, "game_settings")
 
 
 def apply(conf, data_dir) -> list:
@@ -45,6 +42,43 @@ def apply(conf, data_dir) -> list:
     if update_json(data_dir / MARK, {"game_settings": VERSION}):
         log.info("game setting defaults: %s", ", ".join(changed) or "nothing to set (already chosen)")
     return changed
+
+
+# Text size (owner, 2026-12-20: "make large the new default for the text size ... switch everyone"):
+# Look > Text size becomes Large ONCE per handheld, new and updated alike; any size picked afterwards stays.
+TEXT_SIZE = 110          # menus.HANDHELD_TEXT_SIZES' Large (owner 2026-12-20, 14:13 UTC: "do large as the new default")
+TEXT_VERSION = 1
+
+
+def _mark(data_dir, key) -> int:
+    try:
+        return int(json.loads((data_dir / MARK).read_text(encoding="utf-8")).get(key, 0))
+    except (OSError, ValueError, AttributeError, TypeError):
+        return 0
+
+
+def text_size_once(cfg) -> bool:
+    """cfg.text_size = Large and saved, once (the mark "text_size" in <data>/defaults.json). True = switched now. Never raises."""
+    data_dir = getattr(cfg, "data_dir", None)
+    if not data_dir or _mark(data_dir, "text_size") >= TEXT_VERSION:
+        return False
+    from .config import save_setting, update_json
+    try:
+        old = cfg.text_size
+        save_setting(cfg, "text_size", TEXT_SIZE)
+    except Exception as exc:  # noqa: BLE001 - a setting must never stop a start
+        log.warning("text size default not set: %s", exc)
+        return False
+    if update_json(data_dir / MARK, {"text_size": TEXT_VERSION}):
+        log.info("text size: Large by default (was %s %%)", old)
+    return True
+
+
+def text_at_start(app) -> None:
+    """Large text once, on a Knulli handheld (live device); before the first letters are drawn (app.text_percent)."""
+    device = getattr(app, "device", None)
+    if device is not None and getattr(device, "live", False) and getattr(app, "build", "") == "lite":
+        text_size_once(app.cfg)
 
 
 def at_start(app) -> None:

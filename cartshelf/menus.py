@@ -916,6 +916,8 @@ def screensaver_items(app) -> list:
             from .knulli_saver import control, set_control
             if not control(cfg):
                 set_control(app, True)
+            if items and items[0].kind == "toggle":
+                items[0].value = True               # (the control row above shows it at once)
 
     def blank(v):
         save_setting(cfg, "screensaver_blank_s", int(v))
@@ -929,7 +931,11 @@ def screensaver_items(app) -> list:
         from .knulli_saver import sleep_minutes
         return (f"After this long without a button CartShelf goes idle (Idle look); any button wakes it. Games never go idle. "
                 f"The handheld still sleeps after {sleep or sleep_minutes(app.device)} minutes without a button.")
-    items = [Item("Idle after" if app.build == "lite" else "Screensaver", "choice", options=[(m, ss.minute_label(m)) for m in ss.MINUTE_CHOICES],
+    items = []
+    if knulli:                    # Off again too (2026-12-21): the welcome page's row, so the first-start choice can be changed later
+        from .knulli_saver import control_item
+        items.append(control_item(app))
+    items += [Item("Idle after" if app.build == "lite" else "Screensaver", "choice", options=[(m, ss.minute_label(m)) for m in ss.MINUTE_CHOICES],
                   get=lambda: saver.minutes, set=minutes, help=words())]
     if app.build == "lite":       # the spotlight, on by default (owner 2026-12-18): an idle CartShelf never looks like a sleeping handheld
         def look(v):
@@ -947,7 +953,8 @@ def screensaver_items(app) -> list:
 
         def sleep(v):
             ks.set_row(app, v)
-            items[0].help = words(int(v[0]))
+            items[0].value = True                    # (set_row turned the control row On)
+            items[1].help = words(int(v[0]))
         items.append(Item("Sleep after", "choice", options=ks.row_options(), get=lambda: ks.row_value(app), set=sleep,
                           help="After this long without a button the handheld goes to sleep, in games too; the power button wakes it. "
                                "\"Not charging\": on the charger it stays awake."))
@@ -1322,7 +1329,16 @@ def look(app) -> Menu:
                 get=lambda: handheld_text_size(cfg.text_size), set=app.set_text_size,
                 help="How big the words are on every page, the shelf and the in-game menu. "
                      "Labels and box art stay as they are.")] if knulli_build(app) else []),
+        *([] if knulli_build(app) else _logo_labels_row(app)),   # the handheld has it on Download art (8 rows here)
     ])
+
+
+def _logo_labels_row(app) -> list:
+    """Look > Logo labels, where art is downloaded (not in the Android app: art_download.py); on the handheld it is a row of
+    Download art."""
+    from . import art_download
+    downloads = art_download.menus()
+    return [downloads.logo_labels_row(app)] if downloads else []
 
 
 def library_page(app) -> Menu:

@@ -42,7 +42,7 @@ from .systems import SYSTEMS, System
 log = logging.getLogger(__name__)
 
 PICTURE_KINDS = ("label", "cart", "art", "shape", "square", "alt", "icon")   # kinds that can be a label on their own
-SHAPE_NAMES = {"hero": "hero", "logo": "logoart", "square": "square"}  # shapes/ file name -> kind (else "shape")
+SHAPE_NAMES = {"hero": "hero", "herobox": "hero", "logo": "logoart", "square": "square"}   # herobox: logo_label.py  # shapes/ file name -> kind (else "shape")
 SHAPE_CART, SHAPE_CART_PREFIX = "shapecart", "shape-"   # cartphotos/<system>/<id>/shape-<media>.png (see the docstring)
 _BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')   # the Scrape Helper's covers._BAD (same as pc.video_path)
 

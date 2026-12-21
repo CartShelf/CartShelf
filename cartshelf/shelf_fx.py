@@ -38,7 +38,7 @@ from collections import OrderedDict
 
 import pygame
 
-from . import anim, bin_drop, jump_tab, pointer, rest, scale, slot_door, sort_shuffle, star_sticker, studio_move
+from . import anim, bin_drop, tilt3d, jump_tab, pointer, rest, scale, slot_door, sort_shuffle, star_sticker, studio_move
 from .scale import px as P, pxf
 from .anim import (bounce, clamp, damped_shake, ease_in_cubic, ease_in_out, ease_out_back,
                    ease_out_cubic, span)
@@ -345,6 +345,7 @@ def draw_media(r, c, app, shelf, off) -> dict:
         others = ease_out_cubic(span(ej.progress(t), 0.5, 0.78))
 
     items, extras = [], {}
+    tilt3d.new_frame()
     lo, hi = (_reach(spaced, cam, n, cx, r.w, widest) if real else
               (max(0, int(cam) - 5), min(n, int(cam) + 6)))
     for i in range(lo, hi):
@@ -375,6 +376,10 @@ def draw_media(r, c, app, shelf, off) -> dict:
                 st["angle"] = -math.degrees((x - x_rest) / max(1.0, st["h"] / 2)) + app.spins.get(g.key, 0.0)
             elif i == sel and not focus:
                 st["lift"] += math.sin(rest.bob_t(app) * 2.4) * pxf(2.0) * (1 - near)    # (still while resting: rest.py)
+            if kind == "cart" and ad < 1.6 and not (focus or ent) and tilt3d.wanted(g.system.media):   # the picked one + neighbours
+                st["yaw"], st["pitch"] = tilt3d.angles(d, sel - cam)    # 3D turn from the camera's own motion
+                st["ref_h"] = box_height(g.system.media, zoom, real)
+                st["still"] = abs(sel - cam) < 1e-3
             if ent:
                 p = clamp((t - ent.start - anim.ENTER_STAGGER * min(abs(i - ent.data.get("sel", sel)), 8))
                           / anim.ENTER)
@@ -412,6 +417,16 @@ def draw_media(r, c, app, shelf, off) -> dict:
                     st["x"] += math.copysign(1, i - sel) * r.w * 0.75 * (1 - others)
         items.append((ad, g, kind, st))
 
+    from .gpu_carts import GPU
+    if animate and abs(sel - cam) < 1e-3 and not (focus or ent) and not GPU.active:   # standing still: make the next move's turns (CPU turns only)
+        for d_rest in (0, 1, -1, 2, -2):
+            i = sel + d_rest
+            if 0 <= i < n and tilt3d.wanted(games[i].system.media):
+                g = games[i]
+                ref_h = box_height(g.system.media, zoom, real)
+                if not tilt3d.prebake(g.key, d_rest, ref_h, g.system.media,
+                                      lambda g=g, ref_h=ref_h: r.art.get(g, ref_h, real=real)):
+                    break                                               # one turn made this frame: the rest later
     shuffled = None
     if sort_shuffle.wanted(app) and not (focus or ent):
         sort_shuffle.rest(app, {g.key: (st["x"] - cx, st["lift"], st["h"], g) for _, g, _, st in items})
@@ -435,6 +450,8 @@ def draw_media(r, c, app, shelf, off) -> dict:
                 continue
         if app.jump_tab is not None and g is app.game:           # the tab after a jump, behind its cart
             jump_tab.draw(c, app, g, st["x"], FLOOR - st["h"] - st["lift"])
+        if GPU.active and _on_gpu(st):
+            c = GPU.split(c)                                     # the first turned cart: the rest goes on the layer above
         _draw_item(r, c, g, kind, st, FLOOR)
     player = getattr(app, "video", None)     # video snaps on the label (video.py, 2026-11-22)
     if player is not None and move is None and not getattr(player, "behind", False):
@@ -721,9 +738,24 @@ def _draw_item(r, c, g, kind, st, floor):
     if st["alpha"] <= 0.01:
         return
     h = st["h"] * st["zoom"]
-    surf = r.art.get(g, h, dim=st["dim"], real=st.get("real", False))
-    if kind == "disc" and (abs(st["angle"]) > 0.5 or st["squash"] < 0.999):
-        surf = spun(g, surf, st["angle"], st["squash"], st["smooth"])
+    surf = None
+    from .gpu_carts import GPU
+    if GPU.split_done and _on_gpu(st):
+        _gpu_item(r, c, g, st, floor, h, GPU)
+        return
+    if (st.get("yaw") or st.get("pitch")) and pointer.SQUEEZE[0] is None:
+        # turns are kept at one size (the picked cart's) and scaled once: no flat picture made at this size too
+        # (always the picked, undimmed picture: it is the one art keeps exact; a neighbour's turn is dimmed once when made)
+        ref = r.art.get(g, st["ref_h"], real=st.get("real", False))
+        k = h / st["ref_h"]
+        flat = (round(ref.get_width() * k), round(ref.get_height() * k))
+        surf = tilt3d.turned(ref, (g.key, st["dim"]), g.system.media, st.get("yaw", 0.0), st.get("pitch", 0.0), flat[0],
+                             dim=st["dim"], still=st.get("still", False))
+    if surf is None:
+        surf = r.art.get(g, h, dim=st["dim"], real=st.get("real", False))
+        if kind == "disc" and (abs(st["angle"]) > 0.5 or st["squash"] < 0.999):
+            surf = spun(g, surf, st["angle"], st["squash"], st["smooth"])
+        flat = surf.get_size()
     w_, h_ = surf.get_size()
     if "cy" in st:
         cy = st["cy"]
@@ -747,13 +779,68 @@ def _draw_item(r, c, g, kind, st, floor):
         surf.set_alpha(255)
     else:
         c.blit(surf, (st["x"] - w_ / 2, cy - h_ / 2))
+    fw_, fh_ = flat                       # stickers / seals sit on the cart's front, not the turned picture's box
     if st.get("app") is not None:
-        star_sticker.draw(c, st["app"], g, pygame.Rect(int(st["x"] - w_ / 2), int(cy - h_ / 2), w_, h_), st["alpha"], st["dim"])
-    _award_seal(c, g, pygame.Rect(int(st["x"] - w_ / 2), int(cy - h_ / 2), w_, h_), st["alpha"], st.get("app"))
+        star_sticker.draw(c, st["app"], g, pygame.Rect(int(st["x"] - fw_ / 2), int(cy - fh_ / 2), fw_, fh_), st["alpha"], st["dim"])
+    _award_seal(c, g, pygame.Rect(int(st["x"] - fw_ / 2), int(cy - fh_ / 2), fw_, fh_), st["alpha"], st.get("app"))
     if st["clip"] is not None:
         c.set_clip(None)
     if pointer.ACTIVE[0] and st["alpha"] > 0.5:       # mouse / touch (pointer.py; PC only): this cart is here
         pointer.hit((st["x"] - w_ / 2, cy - h_ / 2, w_, h_), "item", st.get("i"))
+
+
+def _on_gpu(st) -> bool:
+    """A turned cart the GPU draws (gpu_carts.py): turned, not clipped, not under a finger."""
+    return bool(st.get("yaw") or st.get("pitch")) and st["clip"] is None and pointer.SQUEEZE[0] is None
+
+
+def _gpu_item(r, c, g, st, floor, h, gpu) -> None:
+    """_draw_item for a turned cart on the GPU: its shadow on the canvas below, the cart queued for the GPU, its stickers
+    and seal on the layer above (`c`), on the cart's front as on the CPU path."""
+    ref = r.art.get(g, st["ref_h"], real=st.get("real", False))
+    k = h / st["ref_h"]
+    flat = (round(ref.get_width() * k), round(ref.get_height() * k))
+    cy = st["cy"] if "cy" in st else floor - st["h"] / 2 - st["lift"]
+    if st["shadow"]:
+        sw = media_size(g.system.media, st["h"])[0] * 1.1
+        lift = max(0.0, st["lift"])
+        if scale.S != 1:
+            lift /= scale.S
+        sh = shadow(int(sw), int(max(20, 110 - lift * 2.5) * st["alpha"]))
+        gpu.below.blit(sh, (st["x"] - sw / 2, floor - P(8)))
+    media = g.system.media
+    fw_, fh_ = flat
+    decal = _decal(g, st, fw_, fh_)        # stickers / seal on the cart's front: turned with it on the GPU
+    gpu.cart(g.key, ref, tilt3d.MEDIA.get(media, 0.12), tilt3d._outline(ref, (g.key, False)), tilt3d._edge_colour(ref),
+             st["x"], cy, fw_, st.get("yaw", 0.0), st.get("pitch", 0.0), st["dim"], st["alpha"], tilt3d.FOCAL, decal)
+    if pointer.ACTIVE[0] and st["alpha"] > 0.5:
+        pointer.hit((st["x"] - fw_ / 2, cy - fh_ / 2, fw_, fh_), "item", st.get("i"))
+
+
+_DECALS: dict = {}       # (w, h) -> a clear surface the stickers of a GPU cart are drawn on (reused every frame)
+
+
+def _decal(g, st, fw: int, fh: int):
+    """(surface, margin) with this cart's sticker and seal drawn flat as on the CPU path (cart at (margin, margin)), or None
+    when it has neither. Full alpha: the cart's own alpha is applied on the GPU."""
+    app = st.get("app")
+    star = app is not None and star_sticker.wanted(app) and (
+        app.state.is_favorite(g.key) or star_sticker.peeling(app, g.key) is not None)
+    if not star and not ra_progress.progress_for(g.key):
+        return None                                # nothing on it (the usual case: no surface work at all)
+    margin = max(4, fh // 4)                       # (a sticker may stand a little past the cart's edge)
+    size = (fw + 2 * margin, fh + 2 * margin)
+    surf = _DECALS.get(size)
+    if surf is None:
+        if len(_DECALS) > 12:
+            _DECALS.clear()
+        surf = _DECALS[size] = pygame.Surface(size, pygame.SRCALPHA)
+    surf.fill((0, 0, 0, 0))
+    rect = pygame.Rect(margin, margin, fw, fh)
+    if st.get("app") is not None:
+        star_sticker.draw(surf, st["app"], g, rect, 1.0, st["dim"])
+    _award_seal(surf, g, rect, 1.0, st.get("app"))
+    return surf, margin
 
 
 def _award_seal(c, g, cart: pygame.Rect, alpha: float, app=None) -> None:

@@ -49,7 +49,36 @@ def art_items(app) -> list:
         return ask_first(app, "Replace all art?", [f"Looks up {'the game' if n == 1 else f'all {n} games'} again and puts new pictures over the ones CartShelf downloaded.",
                                                   "The old ones can't be brought back."], "Replace all art", replace)
     items.append(submenu("Replace all art", ask, "Looks every game up again. Asks first."))
+    items += auto_rows(app)
+    from .menus import knulli_build
+    if knulli_build(app):           # the handheld: here (its Look page has Text size, 8 rows with it); elsewhere on Look
+        items.append(logo_labels_row(app))
     return items
+
+
+def auto_rows(app) -> list:
+    """Download art by itself (owner, 2026-12-19): a toggle on the row, no page of its own (Logo labels: the row under it on the handheld, on Look elsewhere)."""
+    from .config import save_setting
+    from .menus import Item
+
+    def auto(on):
+        save_setting(app.cfg, "auto_art", bool(on))
+    return [Item("Download art by itself", "toggle", get=lambda: getattr(app.cfg, "auto_art", True), set=auto,
+                 help="New games get their art over Wi-Fi a little after start-up. Free, no account needed.")]
+
+
+def logo_labels_row(app):
+    """Download art > Logo labels (owner's pick B, 2026-12-19; logo_label.py; on Look until 0.9.16)."""
+    from . import art
+    from .config import save_setting
+    from .menus import Item
+
+    def logos(on):
+        save_setting(app.cfg, "logo_labels", bool(on))
+        art.use_logo_labels(on)
+        app.renderer.art.clear()
+    return Item("Logo labels", "toggle", get=lambda: getattr(app.cfg, "logo_labels", True), set=logos,
+                help="Games without a label scan show their logo on their blurred box art. Off: the box art itself.")
 
 
 def account_rows(app) -> list:
@@ -112,6 +141,9 @@ def start_art(app, games, force: bool = False) -> None:
     if not games:
         app.notify("No games to look up")
         return
-    app.job = ScrapeJob(games, app.cfg.labels_dir, app.accounts, force=force)
+    if app.job is not None:          # a self-started one (App._auto_art) gives way to the one asked for
+        app.job.cancel()
+    app.job = ScrapeJob(games, app.cfg.labels_dir, app.accounts, force=force, logos=getattr(app.cfg, "logo_labels", True),
+                        id_only=getattr(app.cfg, "ss_id_only", False), ss_asked=getattr(app, "_art_asked", tuple)())
     app.job.start()
     app.notify(f"Looking up art for {len(games)} games")

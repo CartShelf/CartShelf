@@ -64,14 +64,121 @@ def control(cfg) -> bool:
 
 
 def set_control(app, on: bool) -> None:
-    """The welcome page's row, and any change to Screensaver / Sleep after / Never sleep (that is the person choosing it): saved, and
-    synced at once on the handheld."""
+    """The welcome page's row, Display & Sound's row (CONTROL_LABEL), and any change to Screensaver / Sleep after / Never sleep (that is
+    the person choosing it): saved, and at once on the handheld: On = Knulli's own values remembered first (only when it was Off: after
+    that the values are CartShelf's), then synced; Off = Knulli's own values put back (`release`)."""
     from .config import save_setting
-    save_setting(app.cfg, "sleep_control", bool(on))
+    was = control(app.cfg)
     device = getattr(app, "device", None)
-    if on and device is not None and getattr(device, "live", False):
+    live = device is not None and getattr(device, "live", False)
+    mine = own_timer(app.cfg.data_dir)                    # CartShelf's Sleep after from before an Off (SP 4 test 2026-12-21: lost after Off, On)
+    if on and not was and live:
+        remember(device, app.cfg.data_dir)
+    save_setting(app.cfg, "sleep_control", bool(on))
+    if not live:
+        return
+    if on:
+        if not was and mine and device.conf.get(SLEEP_TIMER, "") != mine and device.conf.set(SLEEP_TIMER, mine):
+            device.run(DAEMON, "restart")                  # (it reads its timers only at start)
+            log.info("Knulli's sleep: CartShelf's Sleep after back (%s s)", mine)
         sync(device, bool(getattr(app.cfg, "sleep_never", False)))
         apply_charger(app.cfg.data_dir)
+    elif was:
+        release(device, app.cfg.data_dir)
+
+
+# Off again (owner via the manager, 2026-12-21: the welcome page says each choice "can be changed later in Settings", and this one could
+# only go On). Knulli's three values as they were before CartShelf first took over are kept in <data>/KNULLI_BEFORE ("" = the key wasn't
+# there: Knulli's own default); an install that took over before this file existed (the owner's SP, the gift SPs) has none, so Off gives
+# Knulli's defaults (dim after 5 min, sleep after 15).
+KNULLI_BEFORE = "knulli-saver-before.json"
+KEYS = (MODE, SLEEP_MODE, SLEEP_TIMER)
+CARTSHELF_KEY = "cartshelf"                                    # in that file: CartShelf's own Sleep after, kept at an Off for the next On
+CONTROL_LABEL = "Let CartShelf control dimming and sleep"      # (welcome.SLEEP: the same words)
+CONTROL_HELP = ("On: CartShelf's Idle after and Sleep after rows decide, and Knulli's own dimming is off. Off: Knulli's own battery saver "
+                "decides again, as it did before CartShelf. Changing Idle after or Sleep after turns this On.")
+
+
+def own_timer(data_dir) -> str:
+    """CartShelf's own Sleep after (seconds) as it was when control went Off; "" when none was kept."""
+    import json
+    try:
+        saved = json.loads((Path(data_dir) / KNULLI_BEFORE).read_text(encoding="utf-8"))
+        value = str((saved.get(CARTSHELF_KEY) or {}).get(SLEEP_TIMER) or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return value if value.isdigit() and int(value) >= 60 else ""
+
+
+def remember(device, data_dir, cartshelf_timer: str = "") -> bool:
+    """Knulli's own values, saved before CartShelf changes them (and, at an Off, CartShelf's own Sleep after under CARTSHELF_KEY, for
+    the next On). True when saved. Never raises."""
+    import json
+    try:
+        values = {key: device.conf.get(key, "") for key in KEYS}
+        if cartshelf_timer:
+            values[CARTSHELF_KEY] = {SLEEP_TIMER: cartshelf_timer}
+        path = Path(data_dir) / KNULLI_BEFORE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(values, indent=1) + "\n", encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001 - the switch must never fail on this
+        log.warning("Knulli's battery saver values not remembered: %s", exc)
+        return False
+    return True
+
+
+def before(data_dir) -> dict:
+    """Knulli's values from before CartShelf took over; Knulli's defaults ("" = no key) when none were saved or the file is odd."""
+    import json
+    try:
+        saved = json.loads((Path(data_dir) / KNULLI_BEFORE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    if not isinstance(saved, dict):
+        saved = {}
+    return {key: str(saved.get(key) or "") for key in KEYS}
+
+
+def release(device, data_dir) -> list:
+    """CartShelf's control switched Off: Knulli's own dim / sleep values back in knulli.conf, the daemon restarted when its timer changed,
+    and CartShelf's charger pause gone (its watcher stopped). Returns what was changed. Never raises."""
+    conf, changed, restart = device.conf, [], False
+    knulli = before(data_dir)
+    try:
+        timer = conf.get(SLEEP_TIMER, "")
+        if timer.isdigit() and int(timer) >= 60:              # CartShelf's Sleep after, back at the next On (Knulli's values kept as they are)
+            _keep(data_dir, knulli, timer)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("CartShelf's Sleep after not kept: %s", exc)
+    try:
+        for key, value in knulli.items():
+            if conf.get(key, "") != value and conf.set(key, value):
+                changed.append(f"{key}={value or '(Knulli default)'}")
+                restart = restart or key == SLEEP_TIMER
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Knulli's battery saver not put back: %s", exc)
+    if restart:
+        device.run(DAEMON, "restart")
+    try:
+        CHARGE_PAUSE.unlink(missing_ok=True)
+    except OSError as exc:
+        log.warning("charger pause not removed: %s", exc)
+    stop_charger_watch()
+    log.info("Knulli's battery saver is Knulli's again: %s", ", ".join(changed) or "nothing to change")
+    return changed
+
+
+def _keep(data_dir, knulli: dict, timer: str) -> None:
+    import json
+    path = Path(data_dir) / KNULLI_BEFORE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({**knulli, CARTSHELF_KEY: {SLEEP_TIMER: timer}}, indent=1) + "\n", encoding="utf-8")
+
+
+def control_item(app):
+    """Display & Sound's row, above Idle after (the handheld only)."""
+    from .menus import Item
+    return Item(CONTROL_LABEL, "toggle", get=lambda: control(app.cfg), set=lambda v: set_control(app, v), help=CONTROL_HELP)
 
 
 def at_start(app) -> None:
@@ -271,3 +378,19 @@ def charger_watch(data_dir, script=None, pidfile=None, proc=Path("/proc"), popen
     except OSError as exc:
         log.warning("charger watch not %s: %s", "started" if want else "stopped", exc)
     return ""
+
+
+def stop_charger_watch(pidfile=None, proc=Path("/proc")) -> bool:
+    """The watcher stopped whatever the setting says (CartShelf's control switched Off). True when one was running. Never raises."""
+    import os
+    import signal
+    pid = watching(pidfile, proc)
+    if pid is None:
+        return False
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError as exc:
+        log.warning("charger watch not stopped: %s", exc)
+        return False
+    log.info("charger watch stopped (CartShelf doesn't control sleep)")
+    return True
