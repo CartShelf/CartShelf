@@ -1085,7 +1085,7 @@ class Renderer:
             self.wall_dy = 0                   # the normal shelf: the house wall as drawn (compact_look moves it)
             from .gpu_carts import GPU         # turned carts on the GPU (gpu_carts.py): plain shelf frames only
             GPU.begin(app, app.menu is None and not app.entry and not app.wizard and not getattr(app, "whats_new", None)
-                      and getattr(app, "jump_tab", None) is None)
+                      and getattr(app, "jump_tab", None) is None and not self._over_shelf(app))
             self._scene(c, app)
             c = GPU.after(c)                   # (the clear layer above the GPU's carts, if this frame has any)
             self._demo_note(c, app)
@@ -1094,6 +1094,19 @@ class Renderer:
                 line.draw(c, app)              # PC: "Video previews need FFmpeg ... Get it?" (pc/ffmpeg_line.py)
         bin_drop.draw(c, app)                  # in front of the shelf and the bar
         self._overlays(c, app)
+
+    def _over_shelf(self, app) -> bool:
+        """Something that may be drawn over the carts after them (toast, level card, a game going to the bin, the PC's
+        extras): the turned carts stay on the CPU that frame (gpu_carts decal mode draws them last)."""
+        if app.toast or getattr(app, "back", None) is not None or getattr(app, "build", "") == "pc":
+            return True
+        levels = getattr(app, "levels", None)
+        for lv in (getattr(levels, "latest", None) if levels is not None else None, getattr(app, "level_popup", None)):
+            if lv:
+                from .osd import alpha             # (only once a level was changed: osd stays out of the start-up imports)
+                if alpha(lv, time.monotonic()) > 0:
+                    return True
+        return bin_drop.now(app) is not None
 
     @staticmethod
     def _typing(app) -> bool:
@@ -1538,6 +1551,8 @@ class Renderer:
                 slot_show.light(self, c, app)
         frame_times.cut("bar_front")
         if fade > 0:  # launching a game: everything goes to black
+            from .gpu_carts import GPU
+            GPU.fade(fade)                        # (the GPU's carts, drawn after this canvas, darken with it)
             veil = pygame.Surface((self.w, self.h))
             veil.fill((0, 0, 0))
             veil.set_alpha(int(255 * min(1.0, fade)))

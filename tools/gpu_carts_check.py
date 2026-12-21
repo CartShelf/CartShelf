@@ -83,9 +83,16 @@ def main() -> int:
             gpu_carts.SHOT[0] = None
         pygame.image.save(pic, str(out / f"{'cpu' if cpu else 'gpu'}-{name}.png"))
 
+    for _ in range(60):
+        frame()
+    app.on_action("select")                  # a favourite: its star sticker rides on the turned cart (decal)
+    app.set_index(app.index + 1)
+    app.on_action("select")
+    app.set_index(app.index - 1)
     for _ in range(240):                     # everything made, the shelf at rest
         frame()
         time.sleep(0.002)
+    app.toast = None
     shot("1-rest")
     app.set_index(app.index + 1)
     for n, name in ((3, "2-moving-early"), (6, "3-moving-mid"), (10, "4-moving-late")):

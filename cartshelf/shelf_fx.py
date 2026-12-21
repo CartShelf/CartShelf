@@ -809,14 +809,38 @@ def _gpu_item(r, c, g, st, floor, h, gpu) -> None:
         sh = shadow(int(sw), int(max(20, 110 - lift * 2.5) * st["alpha"]))
         gpu.below.blit(sh, (st["x"] - sw / 2, floor - P(8)))
     media = g.system.media
-    gpu.cart(g.key, ref, tilt3d.MEDIA.get(media, 0.12), tilt3d._outline(ref, (g.key, False)), tilt3d._edge_colour(ref),
-             st["x"], cy, flat[0], st.get("yaw", 0.0), st.get("pitch", 0.0), st["dim"], st["alpha"], tilt3d.FOCAL)
     fw_, fh_ = flat
-    if st.get("app") is not None:
-        star_sticker.draw(c, st["app"], g, pygame.Rect(int(st["x"] - fw_ / 2), int(cy - fh_ / 2), fw_, fh_), st["alpha"], st["dim"])
-    _award_seal(c, g, pygame.Rect(int(st["x"] - fw_ / 2), int(cy - fh_ / 2), fw_, fh_), st["alpha"], st.get("app"))
+    decal = _decal(g, st, fw_, fh_)        # stickers / seal on the cart's front: turned with it on the GPU
+    gpu.cart(g.key, ref, tilt3d.MEDIA.get(media, 0.12), tilt3d._outline(ref, (g.key, False)), tilt3d._edge_colour(ref),
+             st["x"], cy, fw_, st.get("yaw", 0.0), st.get("pitch", 0.0), st["dim"], st["alpha"], tilt3d.FOCAL, decal)
     if pointer.ACTIVE[0] and st["alpha"] > 0.5:
         pointer.hit((st["x"] - fw_ / 2, cy - fh_ / 2, fw_, fh_), "item", st.get("i"))
+
+
+_DECALS: dict = {}       # (w, h) -> a clear surface the stickers of a GPU cart are drawn on (reused every frame)
+
+
+def _decal(g, st, fw: int, fh: int):
+    """(surface, margin) with this cart's sticker and seal drawn flat as on the CPU path (cart at (margin, margin)), or None
+    when it has neither. Full alpha: the cart's own alpha is applied on the GPU."""
+    app = st.get("app")
+    star = app is not None and star_sticker.wanted(app) and (
+        app.state.is_favorite(g.key) or star_sticker.peeling(app, g.key) is not None)
+    if not star and not ra_progress.progress_for(g.key):
+        return None                                # nothing on it (the usual case: no surface work at all)
+    margin = max(4, fh // 4)                       # (a sticker may stand a little past the cart's edge)
+    size = (fw + 2 * margin, fh + 2 * margin)
+    surf = _DECALS.get(size)
+    if surf is None:
+        if len(_DECALS) > 12:
+            _DECALS.clear()
+        surf = _DECALS[size] = pygame.Surface(size, pygame.SRCALPHA)
+    surf.fill((0, 0, 0, 0))
+    rect = pygame.Rect(margin, margin, fw, fh)
+    if st.get("app") is not None:
+        star_sticker.draw(surf, st["app"], g, rect, 1.0, st["dim"])
+    _award_seal(surf, g, rect, 1.0, st.get("app"))
+    return surf, margin
 
 
 def _award_seal(c, g, cart: pygame.Rect, alpha: float, app=None) -> None:

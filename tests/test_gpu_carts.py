@@ -61,19 +61,25 @@ class GpuCartsDrawn(unittest.TestCase):
         pygame.draw.rect(s, (220, 40, 40, 255), s.get_rect(), border_radius=8)
         return s
 
-    def _frame(self, yaw):
+    def _frame(self, yaw, mode="layer", decal=None, fade=0.0):
         class App:
             mode = "shelf"
         c = self.screen
         c.fill((20, 30, 120))
+        self.g.mode = mode
         self.g.begin(App(), True)
         self.g.active = True
         above = self.g.split(c)
-        self.assertIsNot(above, c)
-        self.assertIs(self.g.after(c), above)        # what draws after the games goes on the layer above
+        if mode == "layer":
+            self.assertIsNot(above, c)
+            self.assertIs(self.g.after(c), above)    # what draws after the games goes on the layer above
+        else:
+            self.assertIs(above, c)                  # decal: everything stays on the canvas, the carts go over it
+            self.assertIs(self.g.after(c), c)
         ref = self._cart()
         self.g.cart("k", ref, tilt3d.MEDIA["gba"], tilt3d._outline(ref, ("k", False)), (200, 40, 40),
-                    180, 120, 120, yaw, 0.0, False, 1.0, tilt3d.FOCAL)
+                    180, 120, 120, yaw, 0.0, False, 1.0, tilt3d.FOCAL, decal)
+        self.g.fade(fade)
         pygame.draw.rect(above, (255, 255, 255, 255), (170, 110, 20, 20))   # a "title" over the cart
         gpu_carts.SHOT[0] = True
         self.assertTrue(self.g.present())
@@ -104,6 +110,35 @@ class GpuCartsDrawn(unittest.TestCase):
         both = cpu_mask.overlap_area(gpu, (-box.x, -box.y))
         union = cpu_mask.count() + gpu.count() - both
         self.assertGreater(both / union, 0.9)                              # (the white "title" square is ~3 % of it)
+
+    def test_decal_mode_carts_over_the_canvas(self):
+        _, shot = self._frame(20.0, mode="decal")
+        r, g, b = shot.get_at((180, 120))[:3]
+        self.assertGreater(r, 150)                   # the cart covers what the canvas has there (the "title" square)
+        self.assertLess(g, 100)
+        self.assertEqual(shot.get_at((5, 5))[:3], (20, 30, 120))
+
+    def test_a_sticker_turns_with_the_cart(self):
+        d = pygame.Surface((120 + 20, 80 + 20), pygame.SRCALPHA)
+        d.fill((0, 0, 0, 0))
+        pygame.draw.circle(d, (250, 220, 0, 255), (10 + 100, 10 + 20), 12)   # a star sticker near the top right corner
+        _, flat = self._frame(0.0001, mode="decal", decal=(d, 10))
+        _, turned = self._frame(28.0, mode="decal", decal=(d, 10))
+
+        def yellow(shot):
+            pts = [(x, y) for y in range(0, 240, 2) for x in range(0, 360, 2)
+                   if shot.get_at((x, y))[0] > 200 and shot.get_at((x, y))[1] > 180 and shot.get_at((x, y))[2] < 80]
+            return pts
+        a, b = yellow(flat), yellow(turned)
+        self.assertTrue(a and b)
+        ax = sum(p[0] for p in a) / len(a)
+        bx = sum(p[0] for p in b) / len(b)
+        self.assertAlmostEqual(ax, 120 + 100, delta=1.5)                  # where the flat cart has it (cart left 120 + 100)
+        self.assertNotAlmostEqual(ax, bx, delta=1)                         # moved with the turn (~2.6 px at 28 degrees)
+
+    def test_the_launch_veil_darkens_gpu_carts(self):
+        _, shot = self._frame(20.0, mode="decal", fade=0.8)
+        self.assertLess(shot.get_at((150, 120))[0], 80)
 
     def test_an_error_turns_it_off_for_good(self):
         class App:

@@ -98,6 +98,7 @@ def _load_sdl():
         "SDL_RenderPresent": (None, [vp]),
         "SDL_RenderReadPixels": (i, [vp, vp, u32, vp, i]),
         "SDL_GetError": (ctypes.c_char_p, []),
+        "SDL_RenderSetVSync": (i, [vp, i]),
         "SDL_GetRendererOutputSize": (i, [vp, ctypes.POINTER(i), ctypes.POINTER(i)]),
         "SDL_RenderGetViewport": (None, [vp, ctypes.POINTER(_Rect)]),
         "SDL_RenderSetViewport": (i, [vp, ctypes.POINTER(_Rect)]),
@@ -129,7 +130,9 @@ class GpuCarts:
         self._layer = {}                            # "below" / "above" -> (texture, size, format)
         self._edge_cache: dict = {}
         self._quads: dict = {}
-        self.stats = {"frames": 0, "uploads": 0, "ms": 0.0}
+        self.stats = dict(STATS0)
+        self.mode = os.environ.get("CARTSHELF_GPU_CARTS_MODE", "decal")     # "decal" (g2) / "layer" (g1)
+        self.veil = 0.0
 
     # -- set-up -----------------------------------------------------------------------------------------------
 
@@ -189,11 +192,16 @@ class GpuCarts:
 
     def begin(self, app, plain: bool) -> None:
         """Renderer._draw, first thing: may this frame use the GPU? `plain` = the normal shelf scene."""
-        self.split_done, self.jobs, self.below = False, [], None
+        self.split_done, self.jobs, self.below, self.veil = False, [], None, 0.0
         self.active = bool(self.ren) and not self.paused and plain and app.mode == "shelf"
 
     def split(self, c: pygame.Surface) -> pygame.Surface:
-        """The first turned cart: from here on, draw on the clear layer (returned). The canvas stays the below layer."""
+        """The first turned cart. "layer": from here on, draw on the clear layer (returned); the canvas stays the layer
+        below. "decal" (g2, the default): go on drawing on the canvas, the GPU carts go over it (nothing that draws
+        after them may cover them: Renderer._draw keeps toasts / level cards / bin drops to CPU frames)."""
+        if self.mode == "decal":
+            self.below, self.split_done = c, True
+            return c
         if self.split_done:
             return self.above
         if self.above is None or self.above.get_size() != c.get_size():
@@ -204,31 +212,45 @@ class GpuCarts:
 
     def after(self, c: pygame.Surface) -> pygame.Surface:
         """Whatever draws after the shelf's games: the layer to draw on."""
-        return self.above if self.split_done and c is self.below else c
+        return self.above if self.split_done and self.mode == "layer" and c is self.below else c
+
+    def fade(self, amount: float) -> None:
+        """The launch veil drawn after the games (ui._scene): in decal mode the GPU carts darken with it."""
+        if self.split_done and self.mode == "decal":
+            self.veil = max(0.0, min(1.0, amount))
 
     def cart(self, key, ref: pygame.Surface, media_thick: float, outline, edge_rgb, x: float, cy: float, width: float,
-             yaw: float, pitch: float, dim: bool, alpha: float, focal: float) -> None:
-        self.jobs.append((key, ref, media_thick, outline, edge_rgb, x, cy, width, yaw, pitch, dim, alpha, focal))
+             yaw: float, pitch: float, dim: bool, alpha: float, focal: float, decal=None) -> None:
+        """Queue a turned cart. `decal` = (surface, margin): its stickers / seal drawn flat round the cart's front
+        (margin px on each side, screen size); drawn on the cart's front plane, so they turn with it."""
+        self.jobs.append((key, ref, media_thick, outline, edge_rgb, x, cy, width, yaw, pitch, dim, alpha, focal, decal))
 
     def present(self) -> bool:
         """Instead of pygame.display.flip() when this frame has GPU carts. False = nothing done (flip as usual)."""
         if not self.split_done:
             return False
         t0 = time.perf_counter()
-        sdl, ren = self.sdl, self.ren
+        sdl, ren, st = self.sdl, self.ren, self.stats
         try:
             below = self._upload("below", self.below)
-            above = self._upload("above", self.above, blend=True)     # (get_bounding_rect to send less cost more: 1.4 ms on a PC)
+            above = self._upload("above", self.above, blend=True) if self.mode == "layer" else None
+            t1 = time.perf_counter()
             sdl.SDL_SetRenderDrawColor(ren, 0, 0, 0, 255)
-            sdl.SDL_RenderClear(ren)
+            sdl.SDL_RenderClear(ren)                              # (a tiled GPU like the Mali starts each frame cheapest from a clear)
             sdl.SDL_RenderCopy(ren, below, None, None)
             for job in self.jobs:
                 self._draw_cart(*job)
-            sdl.SDL_RenderCopy(ren, above, None, None)
+            if above is not None:
+                sdl.SDL_RenderCopy(ren, above, None, None)
             if SHOT[0] is not None:
                 SHOT[1] = self.read_screen()
                 SHOT[0] = None
+            t2 = time.perf_counter()
             sdl.SDL_RenderPresent(ren)
+            t3 = time.perf_counter()
+            st["upload_ms"] += (t1 - t0) * 1000
+            st["draw_ms"] += (t2 - t1) * 1000
+            st["swap_ms"] += (t3 - t2) * 1000
         except (OSError, ValueError, pygame.error) as exc:      # any trouble: the CPU path from now on
             log.warning("gpu carts: off after an error: %s", exc)
             self.ren = None
@@ -239,6 +261,17 @@ class GpuCarts:
         self.stats["frames"] += 1
         self.stats["ms"] += (time.perf_counter() - t0) * 1000
         return True
+
+    def vsync(self, on=None):
+        """Set SDL's present-on-vblank (remote `gpu vsync 0|1`, an A/B), then return it as SDL reports it (None: unknown)."""
+        if not self.ren:
+            return None
+        if on is not None and self.sdl.SDL_RenderSetVSync(self.ren, 1 if on else 0) != 0:
+            raise pygame.error(self.sdl.SDL_GetError().decode(errors="replace"))
+        info = _RendererInfo()
+        if self.sdl.SDL_GetRendererInfo(self.ren, ctypes.byref(info)) != 0:
+            return None
+        return bool(info.flags & 0x4)                    # SDL_RENDERER_PRESENTVSYNC
 
     def read_screen(self) -> pygame.Surface:
         """What is on the renderer now (tests, screenshots), as a pygame surface."""
@@ -339,7 +372,7 @@ class GpuCarts:
             self._edge_cache.pop(next(iter(self._edge_cache)))
         return segs
 
-    def _draw_cart(self, key, ref, thick, outline, edge_rgb, x, cy, width, yaw, pitch, dim, alpha, focal):
+    def _draw_cart(self, key, ref, thick, outline, edge_rgb, x, cy, width, yaw, pitch, dim, alpha, focal, decal=None):
         W, H = ref.get_size()
         k = width / W                              # picture pixels -> screen pixels
         a, b = math.radians(yaw), math.radians(pitch)
@@ -347,6 +380,7 @@ class GpuCarts:
         f = focal * W
         T = thick * W
         al = max(0, min(255, int(255 * alpha)))
+        lightness = 1.0 - self.veil                # the launch veil (decal mode)
         pack = _VERTEX.pack_into
 
         def proj(px, py, pz):                      # same camera as tilt3d._turn, centred on (x, cy), scaled by k
@@ -366,7 +400,7 @@ class GpuCarts:
                         front[q], back[q] = proj(px, py, 0.0), proj(px, py, T)
             buf = bytearray(_VERTEX.size * 4 * len(segs))
             o = 0
-            dk = 0.6 if dim else 1.0
+            dk = (0.6 if dim else 1.0) * lightness
             er, eg, eb = edge_rgb
             for i, j, _, _, lit in segs:
                 lt = lit * dk
@@ -376,8 +410,8 @@ class GpuCarts:
                     o += _VERTEX.size
             self._geometry(None, buf, 4 * len(segs), self._quad_index(len(segs)))
         # the front: COLUMNS columns, each a quad whose corners are projected exactly
-        m = 150 if dim else 255
-        mb = 158 if dim else 255
+        m = int((150 if dim else 255) * lightness)
+        mb = int((158 if dim else 255) * lightness)
         buf = bytearray(_VERTEX.size * 2 * (COLUMNS + 1))
         o = 0
         for i in range(COLUMNS + 1):
@@ -389,6 +423,43 @@ class GpuCarts:
             pack(buf, o + _VERTEX.size, bt[0], bt[1], m, m, mb, al, u, 1.0)
             o += 2 * _VERTEX.size
         self._geometry(self._texture(key, ref), buf, 2 * (COLUMNS + 1), self._front_index())
+        if decal is not None:                       # stickers / seal on the front plane (they turn with the cart)
+            surf, margin = decal
+            dw, dh = surf.get_size()
+            x0, y0 = (-margin - width / 2) / k, (-margin - (H * k) / 2) / k      # the decal's corner in picture pixels
+            sx, sy = dw / k, dh / k
+            ml = int(255 * lightness)
+            buf = bytearray(_VERTEX.size * 2 * (COLUMNS + 1))
+            o = 0
+            for i in range(COLUMNS + 1):
+                u = i / COLUMNS
+                t = proj(x0 + u * sx, y0, 0.0)
+                bt = proj(x0 + u * sx, y0 + sy, 0.0)
+                pack(buf, o, t[0], t[1], ml, ml, ml, al, u, 0.0)
+                pack(buf, o + _VERTEX.size, bt[0], bt[1], ml, ml, ml, al, u, 1.0)
+                o += 2 * _VERTEX.size
+            self._geometry(self._decal_texture(surf), buf, 2 * (COLUMNS + 1), self._front_index())
+            self.stats["decals"] += 1
+
+    def _decal_texture(self, surf):
+        """A streaming texture per decal size, refilled each frame (small: a cart's sticker area)."""
+        size = surf.get_size()
+        k = ("decal", size)
+        got = self._tex.get(k)
+        if got is None:
+            tex = self.sdl.SDL_CreateTexture(self.ren, self._format(surf), 1, *size)
+            if not tex:
+                raise pygame.error(self.sdl.SDL_GetError().decode(errors="replace"))
+            self.sdl.SDL_SetTextureBlendMode(tex, 1)
+            self.sdl.SDL_SetTextureScaleMode(tex, 1)
+            got = self._tex[k] = (tex, None)
+            while len(self._tex) > KEEP:
+                _, (old, _) = self._tex.popitem(last=False)
+                self.sdl.SDL_DestroyTexture(old)
+        else:
+            self._tex.move_to_end(k)
+        self._update(got[0], surf)
+        return got[0]
 
     def _quad_index(self, n):
         got = self._quads.get(n)
@@ -419,5 +490,6 @@ class GpuCarts:
 _VERTEX = struct.Struct("<ff4Bff")     # SDL_Vertex: position, colour, texture position (20 bytes)
 
 
+STATS0 = {"frames": 0, "uploads": 0, "ms": 0.0, "upload_ms": 0.0, "draw_ms": 0.0, "swap_ms": 0.0, "decals": 0}
 SHOT = [None, None]      # tests / remote: SHOT[0] = True asks the next GPU frame to read the screen into SHOT[1]
 GPU = GpuCarts()         # the one in use (App sets it up; shelf_fx and ui read it)
