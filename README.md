@@ -1,6 +1,6 @@
 <h1 align="center">CartShelf</h1>
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/banner-dark.png"><img src="docs/screenshots/banner-light.png" width="1280" alt="CartShelf on a TV, a laptop and a handheld"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/banner-dark.png"><img src="docs/screenshots/banner-light.png" width="1280" alt="CartShelf on a TV, a laptop, a handheld and a phone"></picture></p>
 
 <h3 align="center">Your games, back on the shelf.</h3>
 
@@ -12,7 +12,7 @@
 
 <p align="center"><a href="#what-it-does">What it does</a> · <a href="#where-it-runs">Where it runs</a> · <a href="#questions">Questions</a> · <a href="#get-it">Get it</a></p>
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/tour/landing-loop-dark.gif"><img src="docs/tour/landing-loop-light.gif" width="960" alt="CartShelf on a laptop, a TV and a handheld"></picture><br><sub>Screens show example shelves with made-up games.</sub></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/tour/landing-loop-dark.gif"><img src="docs/tour/landing-loop-light.gif" width="960" alt="A cart moves from the laptop to the TV, the phone and the handheld"></picture><br><sub>Screens show example shelves with made-up games. A phone version may come later.</sub></p>
 
 ## What it does
 
