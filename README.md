@@ -4,7 +4,9 @@
 
 <h3 align="center">Your games, back on the shelf.</h3>
 
-<p align="center">CartShelf turns your game library into a shelf.<br>Pick a cart, watch it slide into the slot, and play.</p>
+<p align="center">CartShelf is a free, open source game launcher (a frontend) for Windows and Knulli handhelds like the Anbernic RG SP.<br>It turns your game library into a shelf: pick a cart, watch it slide into the slot, and play.</p>
+
+<p align="center"><a href="https://cartshelf.app/"><b>cartshelf.app</b></a> · <a href="https://cartshelf.app/install.html">Install on a handheld</a></p>
 
 <p align="center"><a href="https://github.com/CartShelf/CartShelf/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/button-windows-dark.svg"><img src="docs/readme/button-windows-light.svg" width="250" alt="Download for Windows"></picture></a></p>
 
