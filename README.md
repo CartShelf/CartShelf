@@ -12,7 +12,7 @@
 
 <p align="center"><a href="#what-it-does">What it does</a> · <a href="#where-it-runs">Where it runs</a> · <a href="#questions">Questions</a> · <a href="#get-it">Get it</a></p>
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/tour/landing-loop-dark.gif"><img src="docs/tour/landing-loop-light.gif" width="960" alt="A cart moves from the laptop to the TV, the phone and the handheld"></picture><br><sub>Screens show example shelves with made-up games.</sub></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/tour/landing-loop-dark.gif"><img src="docs/tour/landing-loop-light.gif" width="960" alt="A cart moves from the laptop to the TV, the phone and the handheld"></picture><br><sub>Screens show example shelves with made-up games. A phone version may come later.</sub></p>
 
 ## What it does
 
@@ -32,7 +32,7 @@ Themes, wood, desk stickers, and a Cart Editor with matte, glossy, clear and gli
 
 Favorites, recent games, your own folders, search, sorting, filters, stars and play status.
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/find-dark.svg"><img src="docs/readme/find-light.svg" width="400" alt="A search box above three carts"></picture> <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/screen-phone-dark.png"><img src="docs/screenshots/screen-phone-light.png" width="122" alt="A shelf on a phone"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/find-dark.svg"><img src="docs/readme/find-light.svg" width="400" alt="A search box above three carts"></picture></p>
 
 **Also in it:** play time and most played games, kept in CartShelf's own files on your device. Kiosk mode for kids, gifts and shared machines. Backup and restore for your setup.
 
@@ -44,7 +44,6 @@ CartShelf is a frontend: it starts your games in the emulators you already have.
 |---|---|---|
 | **Windows PC** | **Beta**, free | Also shows your installed Steam, Epic and Minecraft games |
 | **Handheld** | **Beta**, free | Needs Knulli. Tested on the Anbernic RG SP; others untested |
-| **Android** | For patrons | Android 11+, 64-bit. Tested on one phone, the Galaxy Z Flip8 |
 
 > **Bring your own games.** CartShelf comes with no ROMs, BIOS files, firmware, keys, emulators or game art.
 
@@ -59,10 +58,10 @@ No. You bring your own. Only use game files you have the right to use; we can't 
 </details>
 
 <details>
-<summary><b>What is free, and what is for patrons?</b></summary>
+<summary><b>Is it free?</b></summary>
 <br>
 
-The Windows and handheld (Knulli) versions are free, for everyone. They are a beta: expect bugs. Android is for patrons: ready-made builds, updates while you are a member, and each build's complete source code under the GPL.
+Yes. The Windows and handheld (Knulli) versions are free, for everyone. They are a beta: expect bugs.
 
 </details>
 
@@ -71,14 +70,6 @@ The Windows and handheld (Knulli) versions are free, for everyone. They are a be
 <br>
 
 Not yet. The beta is unsigned, so Windows or a virus scanner may warn about it or block it. Download it only from this project's releases and compare its SHA-256 with the list there. Don't turn off your virus scanner for it; if it is blocked, leave it and tell us. See [code signing](docs/CODE_SIGNING.md).
-
-</details>
-
-<details>
-<summary><b>What happens if I stop being a patron?</b></summary>
-<br>
-
-A version you installed keeps working. You stop getting new Android builds; Windows and handheld stay free.
 
 </details>
 
@@ -122,7 +113,6 @@ The first public version is **0.9 beta**, for Windows and the Knulli handheld.
 
 - **Windows:** the setup or the zip from [Releases](https://github.com/CartShelf/CartShelf/releases)
 - **Handheld (Knulli):** `cartshelf.zip` from the same [Releases](https://github.com/CartShelf/CartShelf/releases) ([how to install](docs/HANDHELD.md))
-- **Android, for patrons:** the Patreon page comes later
 - **Questions and bug reports:** [GitHub Issues](https://github.com/CartShelf/CartShelf/issues)
 
 ## How CartShelf is made
@@ -305,9 +295,6 @@ own window. If it isn't there: run CartShelf's setup again and choose to add the
 as it is), or unzip ScrapeHelper next to the CartShelf folder. In the helper, after a run:
 - **Choose covers** lists the games it found no cover for (or only a guess, as for a ROM hack) and shows every cover your
   sources have side by side: pick one, skip, search with another name, or say nothing fits. Your picks stay on later runs.
-- **Send to your phone** makes a RetroShelf folder with just your art (and clips if you tick it) for CartShelf on <!-- RENAME-STEP2 -->
-  Android: copy it to the phone by cable, or to a card or stick, which the helper reads back and checks. Games, log-ins
-  and settings are never in it.
 
 **Hold MENU (RG SP).** A small symbol shows after a moment, then a card of what each button does on that page and what
 MENU does together with other keys (brightness, night light, power light). Press any combo and it goes.
@@ -320,12 +307,10 @@ Kiosk mode hides the settings. To get them back, on the shelf or the Systems pag
 |---|---|---|
 | A controller | **Y + L2 + R2** | **START** |
 | A keyboard | **V + 1 + 2** (the 1 and 2 of the number row) | **Tab** or **M** |
-| A phone's touch screen | the **top left and bottom right corners** for 5 seconds | nothing: the menu opens |
 
 Hold exactly those: a fourth button held with them doesn't unlock. If you chose
 your own unlock buttons, hold those (the keyboard's key for each button is in the
-table under [Try it on a PC](#try-it-on-a-pc)). The phone's corners only work if
-Kiosk mode was turned on with a finger.
+table under [Try it on a PC](#try-it-on-a-pc)).
 
 The full menu opens. To leave kiosk mode, go to **System > Advanced > Kiosk mode**
 (on the RG SP: **System > Advanced > Security > Kiosk mode**) and switch **Kiosk mode** off. Close the menu without doing that and it locks again.
@@ -338,7 +323,6 @@ CartShelf again. It is here:
 |---|---|
 | Windows | `%APPDATA%\CartShelf\config.json` |
 | RG SP | `/userdata/system/cartshelf/config.json` (on the card: `system/cartshelf/`) |
-| Android | `CartShelf/config.json` in the shared storage (`/storage/emulated/0`; a RetroShelf folder is copied over once) |
 | From the source code | `dev_data/config.json` |
 
 ## Press-code lock (RG SP)
@@ -564,7 +548,6 @@ python main.py
 ```
 
 On a PC this is a dry run of the handheld version: it reads `dev_roms/` and only shows what it would start. The Windows version
-starts from `tools/pc_main.py`. Tests: `python tools/dev/test_brief.py`. This repository holds the Windows and handheld versions;
-the Android version's own files go to the people who receive that app.
+starts from `tools/pc_main.py`. Tests: `python tools/dev/test_brief.py`. This repository holds the Windows and handheld versions.
 
 [Contributing](CONTRIBUTING.md) · [Handheld guide](docs/HANDHELD.md) · [Credits](CREDITS.md) · [Privacy](docs/PRIVACY.md) (draft) · [Code signing policy](docs/CODE_SIGNING.md)

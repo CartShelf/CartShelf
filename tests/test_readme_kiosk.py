@@ -60,22 +60,12 @@ class ReadmeKiosk(unittest.TestCase):
         self.assertFalse(k.on_start(lambda a: a in held | {"a"}))            # "a fourth button held with them doesn't unlock"
         self.assertTrue(k.on_start(lambda a: a in held))
 
-    @unittest.skip("needs the Android files, not in this repository")
-    def test_the_phone(self):
-        from cartshelf.android import kiosk_corners
-        cells = row("A phone's touch screen")
-        self.assertIn(bold(cells[1])[0], kiosk_corners.UNLOCK)
-        self.assertIn(f"{kiosk_corners.HOLD:g} seconds", cells[1])
-
     def test_the_places(self):
         self.assertIn(r"`%APPDATA%\CartShelf\config.json`", row("Windows")[1])
         self.assertEqual(profiles.PC.data_dir, profiles._appdata() / "CartShelf")
         with mock.patch.dict(os.environ, {"APPDATA": "C:/A"}):
             self.assertEqual(profiles._appdata(), Path("C:/A"))
         self.assertIn(f"`{profiles.RG_SP.data_dir.as_posix()}/config.json`", row("RG SP")[1])
-        base, name = profiles.ANDROID.data_dir.parent.as_posix(), profiles.ANDROID.data_dir.name
-        self.assertIn(f"`{name}/config.json`", row("Android")[1])
-        self.assertIn(f"`{base}`", row("Android")[1])
         self.assertEqual(row("From the source code")[1], f"`{profiles.DESKTOP_DEV.data_dir.name}/config.json`")
 
     def test_the_rows_and_the_setting(self):
