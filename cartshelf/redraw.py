@@ -65,9 +65,9 @@ IGNORE = {
     "app": {"t", "_last_frame", "_renders", "_redraw_why", "redraw", "_frame_present",
             "_remote_checked",                             # (the remote launch's poll time, every 0.5 s: SP re-run 2026-12-05)
             "_foreign_at", "_foreign_watch", "_sound_rested", "last_press"},                  # (rest.py's clocks: _foreign_at drew every 3 s on SP 2, 2026-12-10)                            # (the remote launch's poll time, every 0.5 s: SP re-run 2026-12-05)
-    "renderer": {"prefetch_ms", "_warmed", "_scratch", "_look_t",       # (_look_t: the Look pages' cart zoom's clock)
+    "renderer": {"prefetch_ms", "_warmed", "_scratch", "_looked", "_look_t",       # (_look_t: the Look pages' cart zoom's clock)
                  "_battery"},                              # ((read time, value): the value is in "battery" below; SP 2 2026-12-10)    # (prefetch's timing; warm_shelf's off-screen draw and its list)
-    "art": {"drawn_last", "loaded_last", "built_last", "made_last", "fits_last"},
+    "art": {"drawn_last", "loaded_last", "built_last", "made_last", "fits_last", "taken_last", "real", "_prep_near"},
 }
 # CartShelf objects whose values are clocks and counters, not the picture; what they show is in live / state by itself:
 # the frame log, the remote command's poll, the sounds, the screensaver (its state is in the key), the effects (App.animating),

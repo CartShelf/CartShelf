@@ -194,6 +194,37 @@ class AppPieces(unittest.TestCase):
         self.assertGreaterEqual(n, len(app.shelves))
         self.assertLessEqual({s.id for s in app.shelves}, set(app.renderer.consoles.base))
 
+    def test_the_systems_pages_first_visit_has_its_words_and_stand_ins(self):
+        """SP 6 0.9.18 t2 (2026-12-22): 260 ms in its first moving frame, 46-80 ms more for a stand-in at the first rest."""
+        from cartshelf import art
+        app = self.app(quick=False)
+        app.enter_shelf([s.id for s in app.shelves].index("gb"))
+        app.renderer.art.placeholders.clear()
+        art._texts.clear()
+        later = []
+        app.renderer.warm_up(app, later=later)
+        app.render()                                                    # (the shelf's own words: the first frame)
+        place = (app.mode, app.home_i, app.shelf_i)
+        while later:
+            later.pop(0)()
+        self.assertEqual((app.mode, app.home_i, app.shelf_i), place)
+        self.assertLessEqual({"gb", "nes"}, set(app.renderer.art.placeholders))
+        kept = set(art._texts)
+        app.mode = "home"
+        for i in range(len(app.shelves)):
+            app.home_i, app.home_cam = i, float(i)
+            app.render()
+        clock = time.strftime("%H:%M")
+        self.assertEqual([k for k in set(art._texts) - kept if clock not in map(str, k)], [])
+
+    def test_a_stand_in_made_ahead_is_in_the_prefetch_time(self):
+        app = self.app(quick=False)
+        app.mode, app.home_cam, app.renderer.prefetch_ms = "home", float(app.home_i), 0.0
+        app.renderer.art.placeholders.clear()
+        app.renderer.prefetch(app)
+        self.assertTrue(app.renderer.art.placeholders)
+        self.assertGreater(app.renderer.prefetch_ms, 0.0)
+
     def test_the_rescan_result_comes_in_pieces_with_the_same_end(self):
         self.app()
         pygame.quit()
@@ -244,6 +275,20 @@ class AppPieces(unittest.TestCase):
             app._finish_quiet_scan()
         build.assert_not_called()
         self.assertEqual(app._quiet_steps, [])
+
+    def test_a_long_chore_is_named_in_the_log(self):
+        """SP 6 2026-12-22: 181-258 ms updates that no log line explained."""
+        app = self.app()
+        with self.assertLogs("cartshelf.app", "INFO") as logs:
+            app._timed("the test's chore", lambda: __import__("time").sleep(0.06))
+            app._timed("a short one", lambda: None)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("main thread: the test's chore took ", logs.output[0])
+
+    def test_the_art_download_is_imported_ahead(self):
+        """Download art by itself starts on a frame 20 s after the start: importing it there held that frame."""
+        from cartshelf.app import START_IMPORTS
+        self.assertLessEqual({"port_origins", "scraper"}, set(START_IMPORTS))
 
 
 if __name__ == "__main__":

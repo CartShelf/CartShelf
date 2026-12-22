@@ -508,6 +508,13 @@ def chores(app, threaded: bool = True) -> list:
         except Exception as exc:  # noqa: BLE001 - never in the way of the start itself
             log.warning("start scripts not refreshed: %s", exc)
 
+    def helpers():
+        try:
+            from . import own_helpers
+            app._helpers_thread = own_helpers.start(data)   # the Wi-Fi helper an update left running from the old version, replaced
+        except Exception as exc:  # noqa: BLE001 - never in the way of the start itself
+            log.warning("helpers not looked at: %s", exc)
+
     def screens():
         try:
             from . import fail_screen
@@ -523,4 +530,4 @@ def chores(app, threaded: bool = True) -> list:
                 app.notify(note, 10)
             log.info("update: CartShelf %s started fine%s", __version__, " after a fall-back (note shown)" if note else "")
         return [ok_only]
-    return [news, ok, check, scripts, screens]
+    return [news, ok, check, scripts, helpers, screens]

@@ -194,15 +194,21 @@ def screen_left(app):
     """The library as the player left it: the last frame on the canvas, or, when the idle dim, the lamp or the screensaver was over it
     (a remote launch while nobody touched the handheld), the same screen drawn again without them. None when it can't be drawn."""
     saver = getattr(app, "saver", None)
-    if getattr(app, "lamp", None) is None and not getattr(saver, "active", False):
-        return app.canvas
+    from . import night_light
     import pygame
+    if getattr(app, "lamp", None) is None and not getattr(saver, "active", False):
+        due = getattr(app, "_tint_due", None)
+        if not due:
+            return app.canvas
+        surf = app.canvas.copy()             # the night light was put on as the frame was shown: the kept picture has it in it
+        night_light.tint(surf, due)
+        return surf
     try:
         surf = app.canvas.copy()
         app.renderer.draw(surf, app)
         tint = app.warmth_tint()
         if tint:
-            surf.fill(tint, special_flags=pygame.BLEND_RGB_MULT)
+            night_light.tint(surf, tint)
         return surf
     except Exception as exc:  # noqa: BLE001 - a picture must never stop a launch
         log.warning("game handoff: the screen not drawn again for the way back: %s", exc)

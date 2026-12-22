@@ -50,6 +50,20 @@ class IdleLightTests(unittest.TestCase):
         self.clock.t += 61
         self.saver.update()
 
+    def test_it_says_when_the_light_is_its_own_change(self):
+        self.assertFalse(self.light.moving())
+        self.idle()
+        self.assertTrue(self.light.moving())
+        self.light.moved -= 10
+        self.assertFalse(self.light.moving())
+        self.saver.note_input()                          # rising: until its last step, and a moment more
+        self.light.moved -= 10
+        self.assertTrue(self.light.moving())
+        self.light.finish()
+        self.assertTrue(self.light.moving())
+        self.light.moved -= 10
+        self.assertFalse(self.light.moving())
+
     def test_down_while_idle_and_exactly_back_on_the_press(self):
         self.idle()
         self.assertEqual(self.dev.level, 10)

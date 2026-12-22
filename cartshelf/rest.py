@@ -28,6 +28,8 @@ from pathlib import Path
 import threading
 import time
 
+from . import own_helpers
+
 REST_S = 30.0        # seconds without a press before the screen rests (= idle heat's IDLE_STILL_S, owner's "Stop when idle" 2026-12-08)
 REST_FPS = 2         # loop wakes a second while resting and nothing moves
 PREFETCH_S = 60.0    # seconds after the last press the cart prefetch keeps going
@@ -40,7 +42,8 @@ FOREIGN_EVERY = 5.0  # seconds between looks for a game CartShelf didn't start (
 FOREIGN_FULL = 60.0  # ... and between looks that read every process again (the others read only new ones)
 GAME_PATHS = ("/userdata/roms/",)    # a process with one of these in its command line is a game (emulatorlauncher -rom, a port's .sh)
 OWN_APP = str(Path(__file__).resolve().parent.parent) + os.sep   # CartShelf's own folder: a Port install lives under roms/ports/,
-# and its helpers (device/knulli/wifi-wake.sh ...) are no game (RG35XX SP test 2026-12-15: "a game outside CartShelf" after every start)
+# and its helpers (device/knulli/wifi-wake.sh ...) are no game (RG35XX SP test 2026-12-15: "a game outside CartShelf" after every start);
+# one still running from another CartShelf folder (an update moved the app) isn't either: own_helpers.is_helper
 
 _WAKE = [None]       # (no longer posted: kept so drop_wakes stays harmless)
 _WOKEN = threading.Event()   # wake() sets it; wait_for_event ends on it
@@ -121,7 +124,7 @@ def foreign_game(proc: str = "/proc", me: int | None = None, paths=GAME_PATHS, s
         except OSError:
             continue
         argv = " ".join(args)
-        if not is_game(args, paths) or (own and own in argv):
+        if not is_game(args, paths) or (own and own in argv) or own_helpers.is_helper(args):
             if seen is not None:
                 seen[d] = False
             continue

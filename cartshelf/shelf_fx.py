@@ -434,6 +434,11 @@ def draw_media(r, c, app, shelf, off) -> dict:
     if r.theme.real_shelf() != "off":            # the real shelf: the board and the games' shadows first (wall_scene.py)
         from . import wall_scene
         wall_scene.games(r, c, app, shelf, order, cx, zoom, real, FLOOR, focused)
+    elif r.theme.room():                         # the 3D room: soft shadows, foot lines and reflections (room.py)
+        from . import room
+        room.games(r, c, order, FLOOR)
+        for *_, st in order:                     # (its own shadows: not the flat oval too)
+            st["shadow"] = False
     if GPU.active and order:                  # the rows above every cart (and a jump tab over it) don't change this frame
         GPU.band_top(min((st["cy"] if "cy" in st else FLOOR - st["h"] / 2 - st["lift"]) - st["h"] * st["zoom"] / 2
                          for _, _, _, st in order) - P(jump_tab.TALL + 24 if app.jump_tab is not None else 24))
@@ -449,13 +454,13 @@ def draw_media(r, c, app, shelf, off) -> dict:
                 continue
         if app.jump_tab is not None and g is app.game:           # the tab after a jump, behind its cart
             jump_tab.draw(c, app, g, st["x"], FLOOR - st["h"] - st["lift"])
-        if GPU.active and _on_gpu(st):
+        if GPU.active and GPU.takes(g.key) and _on_gpu(st):
             c = GPU.split(c)                                     # the first turned cart: the rest goes on the layer above
         _draw_item(r, c, g, kind, st, FLOOR)
     # Standing still: make the next move's turns (CPU turns only). AFTER the games are drawn, so the turns on screen
     # now (the neighbours' resting turn) get the frame's build budget first; before, a fresh shelf showed its
     # neighbours flat until every prebake was done, then they snapped to their turn (2026-12-21, test_slot_door).
-    if animate and abs(sel - cam) < 1e-3 and not (focus or ent) and not GPU.active:
+    if animate and abs(sel - cam) < 1e-3 and not (focus or ent) and not GPU.active and not (GPU.ren and getattr(app, "lamp", None)):   # (under the spotlight for a moment only)
         for d_rest in (0, 1, -1, 2, -2):
             i = sel + d_rest
             if 0 <= i < n and tilt3d.wanted(games[i].system.media):
@@ -750,7 +755,7 @@ def _draw_item(r, c, g, kind, st, floor):
     h = st["h"] * st["zoom"]
     surf = None
     from .gpu_carts import GPU
-    if GPU.split_done and _on_gpu(st):
+    if GPU.split_done and GPU.takes(g.key) and _on_gpu(st):
         if st.get("disc3d") and kind == "disc":
             _gpu_disc(r, c, g, st, floor, h, GPU)
         else:
@@ -802,6 +807,24 @@ def _draw_item(r, c, g, kind, st, floor):
         c.set_clip(None)
     if pointer.ACTIVE[0] and st["alpha"] > 0.5:       # mouse / touch (pointer.py; PC only): this cart is here
         pointer.hit((st["x"] - w_ / 2, cy - h_ / 2, w_, h_), "item", st.get("i"))
+
+
+def rest_turns(app) -> None:
+    """The turns the picked cart's neighbours rest at, for the CPU, made before they are needed: at most one a call, none
+    once they are there."""
+    from .config import zoom_factor
+    from .ui import box_height
+    games, sel = app.shelf.games, app.index
+    zoom, real = zoom_factor(app.cfg.games_zoom), getattr(app.shelf, "real", False)
+    if not app.cfg.animations or not tilt3d.NEIGHBOURS[0]:
+        return
+    for d in (1, -1):
+        i = sel + d
+        if 0 <= i < len(games) and tilt3d.wanted(games[i].system.media):
+            g = games[i]
+            ref = app.renderer.art.get(g, box_height(g.system.media, zoom, real), real=real)
+            if tilt3d.make(ref, (g.key, True), g.system.media, *tilt3d.angles(float(d), 0.0), dim=True):
+                return
 
 
 def _on_gpu(st) -> bool:
@@ -857,12 +880,13 @@ def _gpu_disc(r, c, g, st, floor, h, gpu) -> None:
         sh = shadow(int(sw), int(max(20, 110 - lift * 2.5) * st["alpha"]))
         gpu.below.blit(sh, (st["x"] - sw / 2, floor - P(8)))
     geo = _disc_geo(r, g, st, ref)
-    roll = st["angle"]
+    roll, ring = st["angle"], gpu_discs.ring_of(g.system.media)
     if geo is None:                                    # not round (a photo of a case?): turns flat, no roll
         geo, roll = (ref.get_width() / 2, ref.get_height() / 2, max(ref.get_size()) / 2), 0.0
+        ring = None
     gpu.jobs.append(gpu_discs.DiscJob(g.key, ref, g.system.media, st["x"], cy, fw_, st.get("yaw", 0.0),
                                       st.get("pitch", 0.0), roll, st["dim"], st["alpha"], tilt3d.FOCAL, geo,
-                                      gpu_discs.ring_of(g.system.media), _decal(g, st, fw_, fh_)))
+                                      ring, _decal(g, st, fw_, fh_)))
     if pointer.ACTIVE[0] and st["alpha"] > 0.5:
         pointer.hit((st["x"] - fw_ / 2, cy - fh_ / 2, fw_, fh_), "item", st.get("i"))
 

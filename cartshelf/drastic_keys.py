@@ -214,7 +214,7 @@ def now(data_dir) -> dict:
 
 
 def set_row(data_dir, row: str, btn: str | None) -> str:
-    """Move `row` to MENU + `btn`; '' when done, else the words of the shown row already there (Kenny: never two on one combo)."""
+    """Move `row` to MENU + `btn`; '' when done, else the words of the shown row already there (owner: never two on one combo)."""
     c = current(data_dir)
     other = owner_of(c, btn, but=row) if btn else ""
     if other in {k for k, _, _ in ROWS}:

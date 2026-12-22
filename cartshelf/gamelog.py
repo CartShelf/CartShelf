@@ -70,6 +70,12 @@ def days(cfg) -> int:
     return value if isinstance(value, int) and value >= 0 else DEFAULT_DAYS
 
 
+def prune_days(cfg) -> int:
+    """How long old logs stay: the setting, or DEFAULT_DAYS when it is Off (Off stops new logs; crash reports not sent yet stay,
+    SP 6 2026-12-21: Off + a restart deleted them all)."""
+    return days(cfg) or DEFAULT_DAYS
+
+
 def enabled(cfg) -> bool:
     """On the Knulli handheld, not a dry run, and not turned off."""
     if days(cfg) <= 0 or getattr(cfg, "dry_run", False) or getattr(cfg, "demo", False):

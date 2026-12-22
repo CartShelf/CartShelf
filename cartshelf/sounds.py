@@ -206,7 +206,7 @@ class Sounds:
             # making them is pure Python maths (~15 ms on a PC, far more on the RG SP):
             # done in the background so start-up isn't slower; silent until ready
             import threading
-            self._maker = threading.Thread(target=self._make, args=(self._format,), daemon=True)
+            self._maker = threading.Thread(target=self._make, args=(self._format,), name="sound-make", daemon=True)
             self._maker.start()
 
     def _make(self, fmt) -> None:

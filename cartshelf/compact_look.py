@@ -355,7 +355,11 @@ def draw(r, c: pygame.Surface, app) -> None:
         r.slot_moving = False
     if not real and r.theme.scene in ("wall", "desk"):  # Stationary edgeless (stored "off"): the still shelf past both edges (wall_scene.still_band)
         from . import wall_scene
-        band, y = wall_scene.still_band(back, r.theme.wood(), r.wall_dy)
+        if r.theme.room():
+            from . import room
+            band, y = room.band(back, r.theme.wood(), r.wall_dy)
+        else:
+            band, y = wall_scene.still_band(back, r.theme.wood(), r.wall_dy)
         c.blit(band, (0, y))
     elif not real:
         c.blit(r.plank(), (0, floor))

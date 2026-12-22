@@ -79,6 +79,10 @@ class WrapTest(Base):
         plain = [a for i, a in enumerate(out) if not launcher._is_pad_arg(out, i)]
         self.assertEqual(plain[plain.index("--") + 1:], ["emulatorlauncher", "-system", "gba"])
 
+    def test_off_keeps_old_logs_for_the_default_days(self):
+        self.assertEqual(gamelog.prune_days(cfg(self.data, days=0)), gamelog.DEFAULT_DAYS)
+        self.assertEqual(gamelog.prune_days(cfg(self.data, days=3)), 3)
+
     def test_days_setting(self):
         self.assertEqual(gamelog.days(cfg(self.data, days=14)), 14)
         self.assertEqual(gamelog.days(cfg(self.data, days="x")), gamelog.DEFAULT_DAYS)

@@ -217,6 +217,27 @@ class Foreign(unittest.TestCase):
                           (101, 100, ["ffmpeg", "-i", "/userdata/roms/ports/videos/Game.mp4"])])
         self.assertIsNone(rest.foreign_game(proc, me=100))
 
+    def test_our_helper_from_any_cartshelf_folder(self):
+        """SP 5 2026-12-22: the built-in update moved the app from roms/ports to system/cartshelf; the Wi-Fi helper started at power-on
+        ran on from the old folder and counted as a game at every start."""
+        old = "/userdata/roms/ports/cartshelf/app/device/knulli/"
+        procs = [(1, 0, ["init"]), (100, 1, ["python3", "main.py"]),
+                 (300, 1, ["/bin/bash", old + "wifi-wake.sh", "run", "/userdata/system/cartshelf"]),
+                 (301, 1, ["/bin/sh", old + "charger-pause.sh", "watch", "/userdata/system/cartshelf"]),
+                 (302, 1, ["/bin/bash", "/userdata/roms/ports/cartshelfport/app/device/knulli/wifi-wake.sh", "run", "/x"])]
+        proc = self.make(procs)
+        for own in ("/userdata/system/cartshelf/app/", "/userdata/roms/ports/cartshelf/app/"):    # after the update, and before it
+            seen: dict = {}
+            self.assertIsNone(rest.foreign_game(proc, me=100, own=own, seen=seen))
+            self.assertIn("300", seen)                                     # (not read again at every look)
+
+    def test_a_game_that_looks_a_little_like_a_helper(self):
+        for args in (["bash", "/userdata/roms/ports/Game.sh"], ["bash", "/userdata/roms/ports/game/device/knulli/game.sh"],
+                     ["bash", "/userdata/roms/ports/Game.sh", "/userdata/roms/ports/cartshelf/app/device/knulli/wifi-wake.sh"],
+                     ["/userdata/roms/ports/game/wifi-wake.sh"], ["bash", "/userdata/roms/ports/wifi-wake.sh"]):
+            proc = self.make([(1, 0, ["init"]), (100, 1, ["python3", "main.py"]), (200, 1, args)])
+            self.assertIsNotNone(rest.foreign_game(proc, me=100, own="/userdata/system/cartshelf/app/"), args)
+
     def test_is_game(self):
         """SP 1 2026-12-10: a test's key helper named a game path as an argument and counted as a game."""
         yes = (["bash", "/userdata/roms/ports/Game.sh"], ["/userdata/roms/ports/Game/game.aarch64", "-x"],
@@ -323,6 +344,9 @@ class Foreign(unittest.TestCase):
             app.update(0.016, time.monotonic())                 # (no new ask yet: only the answer is read)
         self.assertIn("Game.sh", app.foreign_game)
         self.assertTrue(app.at_rest)
+        with mock.patch("cartshelf.app.on_device") as asked:      # (a look at the SD card in every frame: SP 6 2026-12-22)
+            app.update(0.016, time.monotonic())
+        asked.assert_not_called()
         self.assertTrue(threads and threads[0] is not threading.main_thread())
 
     def test_the_sweep_after_a_find_is_off_the_main_thread(self):
@@ -586,6 +610,29 @@ class R5(RestMode):
             self.events = []
         self.assertEqual(calls, ["suspend", "resume"])
         self.assertFalse(app._sound_rested)
+
+    def test_sound_device_stays_closed_beside_an_outside_game(self):
+        """SP 5 2026-12-22: with "a game outside CartShelf" every press opened the sound device and update() closed it again in the
+        same frame: 252 ms of a 318-361 ms frame. One close when the game is found, one open once it has ended."""
+        app = self.app
+        calls = []
+        app.sounds.ok = True
+        app.sounds.suspend = lambda *a: (calls.append("suspend"), setattr(app.sounds, "ok", False))
+        app.sounds.resume = lambda: (calls.append("resume"), setattr(app.sounds, "ok", True))
+        press = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT, mod=0, unicode="", scancode=0)
+        with mock.patch.object(rest, "applies", return_value=True), mock.patch.object(app, "_look_for_foreign"), \
+                mock.patch("cartshelf.app._mixer_open", return_value=False):
+            app.foreign_game = "bash /userdata/roms/ports/Game.sh"
+            for _ in range(4):
+                self.events = [press]
+                app.step()
+                self.events = []
+                app.step()
+            self.assertEqual(calls, ["suspend"])
+            app.foreign_game = None                                        # the game has ended, a press a moment ago: awake
+            app.step()
+            self.assertEqual(calls, ["suspend", "resume"])
+            self.assertFalse(app.at_rest)
 
     def test_not_on_the_pc(self):
         app = self.app

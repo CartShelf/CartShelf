@@ -631,13 +631,14 @@ start)
 		&& { es_at_boot; start_es; exit 0; }  # OLD-NAME: turned off before the rename
 	log_battery_saver
 	move_settings && log "settings in $DATA"
+	swap_update                                 # an update CartShelf staged (or a swap cut short): before anything else
 	# Wi-Fi back after a wake or a dropped connection (device/knulli/wifi-wake.sh): it only sleeps between checks, so it never
 	# keeps the handheld awake. Off switch: an empty file wifi-wake.off in the settings folder.
+	# After swap_update: started before it, it ran from the folder the update had just replaced (2026-12-22).
 	if [ -f "$APP/device/knulli/wifi-wake.sh" ]; then
 		/bin/bash "$APP/device/knulli/wifi-wake.sh" run "$DATA" > /dev/null 2>&1 < /dev/null &
 		log "Wi-Fi wake watcher started"
 	fi
-	swap_update                                 # an update CartShelf staged (or a swap cut short): before anything else
 	[ -f "$APP/main.py" ] || fall_back "CartShelf not found"
 	if ! python3 -c "import pygame" 2>/dev/null; then
 		show_fail knulli                        # the note CartShelf drew ahead: a Knulli update changed Python / pygame

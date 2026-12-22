@@ -95,7 +95,7 @@ class Config:
     ingame_look: str = "themed"  # its background: "themed" = the user's own wall / desk (R1), "black" = the plain dark panel (owner 2026-12-01)
     ingame_keep_running: bool = False  # the game behind the open menu: False = Pause game (frozen), True = Keep running (owner 2026-12-03; watcher.RUN_KEY)
     game_log_days: int = 7     # the handheld: days game logs, crash reports and core files are kept (gamelog.py; 0 = no game logs)
-    gpu_carts: bool | None = None   # turned 3D carts drawn by the GPU (gpu_carts.py): None = on on Knulli, else off
+    gpu_carts: bool | None = None   # turned 3D carts drawn by the GPU (gpu_carts.py): None = on on Knulli (older: Gladiator II), else off
     sleep_never: bool = False  # the SP, for testing only (System > Advanced): Knulli never puts it to sleep by itself (knulli_saver.py)
     sleep_control: bool = True  # the SP: CartShelf sets Knulli's dimming / sleep (knulli_saver.py); a new install: Off until chosen (welcome.py)
     welcome: str = ""         # the SP's first-launch page (welcome.py): "pending" on a new install until Continue, then "done"

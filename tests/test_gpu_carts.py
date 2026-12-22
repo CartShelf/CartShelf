@@ -213,7 +213,7 @@ class GpuCartsDrawn(unittest.TestCase):
         _, shot = self._frame(14.0, mode="decal")
         self.assertEqual(shot.get_at((5, 5))[:3], (20, 30, 120))   # each turn's texture holds this frame's canvas
 
-    def test_an_error_turns_it_off_for_good(self):
+    def test_an_error_in_the_frame_itself_turns_it_off_for_good(self):
         class App:
             mode = "shelf"
         g = gpu_carts.GpuCarts()
@@ -221,7 +221,7 @@ class GpuCartsDrawn(unittest.TestCase):
         g.begin(App(), True)
         g.split(self.screen)
         g.cart("x", self._cart(), 0.1, [(0, 0)], (1, 1, 1), 0, 0, 10, 10.0, 0.0, False, 1.0, 3.2)
-        g._geometry = lambda *a: (_ for _ in ()).throw(pygame.error("boom"))
+        g._upload = lambda *a, **k: (_ for _ in ()).throw(pygame.error("boom"))      # (one cart's: test_gpu_carts_odd.py)
         self.assertFalse(g.present())
         self.assertIsNone(g.ren)
 

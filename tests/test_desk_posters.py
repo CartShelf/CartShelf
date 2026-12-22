@@ -1,5 +1,6 @@
 """Posters in the Desk Editor (owner, 2026-11-25): a chosen game's own art, or Rotating; placed, moved, tilted, sized and removed
-like stickers; taped on a wall, pinned on a desk, flat (no shadow); saved where older builds keep them; not on the handheld."""
+like stickers; taped on a wall, pinned on a desk, a light shadow like the stickers' (owner 12-21); saved where older builds keep them;
+on the handheld too since 12-21 (styles, poster_pick.py: tests/test_poster_pick.py)."""
 import json
 import os
 import sys
@@ -221,7 +222,8 @@ class LookTests(unittest.TestCase):
             c.fill((200, 190, 170))
             calls.clear()
             desk_look.draw_stickers(c, [desk.Placement("poster:a", 360, 200)])
-            self.assertEqual(len(calls), 1, (scene, calls))               # the poster, nothing behind it
+            self.assertEqual(len(calls), 2, (scene, calls))               # its light shadow (owner 12-21), then the poster
+            self.assertEqual(calls[0], calls[1])
             s = poster_look.picture(self.path, 0, 1.0, mount)
             reds = sum(1 for x in range(s.get_width()) for y in range(s.get_height() // 5)
                        if s.get_at((x, y))[:3] == poster_look.PIN)

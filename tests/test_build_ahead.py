@@ -8,6 +8,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -134,7 +135,64 @@ class BuildAhead(unittest.TestCase):
             if not c.loader.pending():
                 break
             time.sleep(0.01)
-        self.assertLessEqual(len(c._ahead), 40)
+        self.assertLessEqual(len(c._ahead), art.AHEAD_MAX)
+
+    # -- art while scrolling (owner, 2026-12-22) -------------------------
+    def sized(self, g, theme):
+        c = art.ArtCache(theme=theme)
+        c.rest_size = lambda media, dim, real=False: 108 if dim else 172
+        return c
+
+    def test_the_resting_sizes_come_with_the_cart_to_the_byte(self):
+        g, theme = self.game("gba")
+        c, plain = self.sized(g, theme), self.sized(g, theme)
+        c._ready(g)
+        self.wait(c, c._label_args(g))
+        c._base(g)
+        plain._base(g)
+        with mock.patch.object(art, "_at_rest", side_effect=AssertionError("resized on the main thread")):
+            got = [c.get_exact(g, q, dim) for q, dim in ((172, False), (108, True))]
+        for surf, (q, dim) in zip(got, ((172, False), (108, True))):
+            self.same(surf, plain.get_exact(g, q, dim))
+
+    def test_a_whole_cart_photo_comes_ready_too(self):
+        g, theme = self.game("gba")
+        c = self.sized(g, theme)
+        args = (g.label, 300, 220, "gba", art.PLAIN)
+        with mock.patch.object(c, "_label_args", return_value=args):
+            c._ready(g)
+            self.wait(c, args)
+            self.assertIn(g.key, c._ahead)
+            c._base(g)
+        self.assertIn((g.key, 172, False), c.scaled)
+
+    def test_several_finished_carts_appear_in_one_moving_frame(self):
+        theme = Theme()
+        games = [self.game("gba")[0] for _ in range(5)]
+        c = self.sized(games[0], theme)
+        for g in games:
+            c._ready(g)
+        for g in games:
+            self.wait(c, c._label_args(g))
+        c.begin_frame()
+        with mock.patch.object(art, "use_draft", return_value=True):
+            for g in games:
+                c.get(g, 172)
+        self.assertEqual(sum(g.key in c.base for g in games), art.TAKE_MAX)
+
+    def test_looking_ahead_asks_nearest_first_and_drops_those_gone_by(self):
+        games = [self.game("gba")[0] for _ in range(8)]
+        c = self.sized(games[0], Theme())
+        c.loader.thread = []                       # no threads: the queue as it is asked for
+        for g in games[:4]:
+            c._ready(g)
+        c.look_ahead([games[4], games[5], games[3]], games[6:])
+        self.assertEqual(list(c.loader.jobs), [c._label_args(games[n]) for n in (4, 5, 3)])
+        self.assertEqual(c.loader.busy, set(c.loader.jobs))
+        self.assertEqual(set(c.loader.after), set(c.loader.jobs))
+        self.assertEqual(c._prep_near, games[6:])
+        c._ready(games[0])                         # back on the screen: asked for again
+        self.assertIn(c._label_args(games[0]), c.loader.jobs)
 
 
 if __name__ == "__main__":

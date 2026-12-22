@@ -24,6 +24,7 @@ import ctypes
 import logging
 import math
 import os
+import re
 import struct
 import sys
 import time
@@ -42,6 +43,8 @@ BAND = os.environ.get("CARTSHELF_GPU_CARTS_BAND", "1") == "1"   # upload only th
 BAND_REFRESH = 15     # ... and the whole canvas into each texture at least this often (frames), for anything slow up there
 KEEP = 24             # cart textures kept (picked + neighbours of the last few games)
 PIXELFORMAT_ABGR8888 = 0x16762004
+BLENDMODE_MOD = 4
+BAD_MOST = 3          # this many carts may fail and be left to the CPU; one more and the graphics chip itself is taken for broken
 
 
 class _Vertex(ctypes.Structure):
@@ -61,18 +64,56 @@ class _Rect(ctypes.Structure):
 
 
 KNULLI_CONF = "/userdata/system/knulli.conf"
+# Older Knulli has no knulli.conf: its settings file is batocera.conf, which Batocera itself has too. So it is known by its
+# version line, and only the release this was tested on (Gladiator II, RG35XX SP).
+OLDER_CONF = "/userdata/system/batocera.conf"
+OLDER_VERSION = "/usr/share/batocera/batocera.version"
+OLDER_NAMES = ("gladiator-ii",)
+REFUSED: list = [None]      # why the graphics chip can't be used in this run (App._open_display): the CPU draws until CartShelf restarts
+
+FAIL_FILE = "/tmp/cartshelf_gpu_fail"      # a test on the handheld: the next screen fails once, as the word in it says
+FAILS = ("screen", "chip", "draw", "cart")     # it is refused | no graphics chip behind it | the first GPU frame can't be drawn | one cart can't
+
+
+def forced_failure() -> str:
+    """The failure asked for in FAIL_FILE, "" = none (always, but for a test). The file goes first, so it happens once."""
+    try:
+        with open(FAIL_FILE, encoding="utf-8", errors="replace") as f:
+            word = f.read(20).strip().lower()
+        os.unlink(FAIL_FILE)
+    except OSError:
+        return ""
+    if word not in FAILS:
+        return ""
+    log.warning("gpu carts: a test asked for a failure: %s", word)
+    return word
+
+
+def _older_knulli() -> bool:
+    if not os.path.isfile(OLDER_CONF):
+        return False
+    try:
+        with open(OLDER_VERSION, encoding="utf-8", errors="replace") as f:
+            line = f.readline(200)
+    except OSError:
+        return False
+    line = "-".join(line.lower().replace("_", " ").replace("-", " ").split())
+    return any(re.search(rf"(^|-){name}(-|$)", line) for name in OLDER_NAMES)
 
 
 def wanted(cfg) -> bool:
     """CARTSHELF_GPU_CARTS=1/0 first, then config.json "gpu_carts": true/false; not set = on on Knulli (owner's pick
-    2026-12-21: on by default on Knulli SPs, after SP 6 g2 met 17 ms) and off elsewhere (muOS, ROCKNIX, PCs)."""
+    2026-12-21: on by default on Knulli SPs, after SP 6 g2 met 17 ms) and off elsewhere (muOS, ROCKNIX,
+    Batocera, PCs). Off for the rest of a run whose screen turned out to have no working graphics chip (REFUSED)."""
+    if REFUSED[0] is not None:
+        return False
     env = os.environ.get("CARTSHELF_GPU_CARTS")
     if env is not None:
         return env == "1"
     v = getattr(cfg, "gpu_carts", None)
     if v is not None:
         return bool(v)
-    return os.path.isfile(KNULLI_CONF)
+    return os.path.isfile(KNULLI_CONF) or _older_knulli()
 
 
 def _sdl_path():
@@ -107,6 +148,9 @@ def _load_sdl():
         "SDL_SetTextureScaleMode": (i, [vp, i]),
         "SDL_SetRenderDrawColor": (i, [vp, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint8]),
         "SDL_RenderClear": (i, [vp]),
+        "SDL_GetRenderDrawBlendMode": (i, [vp, ctypes.POINTER(i)]),
+        "SDL_SetRenderDrawBlendMode": (i, [vp, i]),
+        "SDL_RenderFillRect": (i, [vp, vp]),
         "SDL_RenderCopy": (i, [vp, vp, vp, vp]),
         "SDL_RenderGeometry": (i, [vp, vp, ctypes.POINTER(_Vertex), i, ctypes.POINTER(ctypes.c_int), i]),
         "SDL_RenderPresent": (None, [vp]),
@@ -136,14 +180,16 @@ class GpuCarts:
         self.why = "not started"
         self.driver = ""
         self.active = False           # this frame may use it (begin)
+        self.fail = ""                # a test's failure for this screen (forced_failure): "chip" | "draw" | "cart"
         self.paused = False           # remote `gpu off`: the CPU turn for an A/B in the same run
         self.split_done = False       # this frame has turned carts on the GPU
         self.below = None             # the canvas (drawn up to the first turned cart; shadows still go here)
         self.above = None             # the clear layer for everything after
         self.jobs: list = []
+        self.bad: dict = {}          # game key -> why the GPU couldn't draw its cart: the CPU draws that one (takes)
         self._tex: OrderedDict = OrderedDict()     # (key, dim, w, h) -> (SDL_Texture*, the surface it came from)
         self._layer = {}                            # "below" / "above" -> (texture, size, format)
-        self._band: dict = {}                       # ring texture -> (band top it was last filled from, frames since full)
+        self._band: dict = {}                       # ring texture -> (band top it was last filled from, frames since full, the rows above it)
         self.top = None                             # this frame's band top (band_top), None = the whole canvas
         self._edge_cache: dict = {}
         self._quads: dict = {}
@@ -160,6 +206,7 @@ class GpuCarts:
         self._turn = 0
         self.mode = os.environ.get("CARTSHELF_GPU_CARTS_MODE", "decal")     # "decal" (g2) / "layer" (g1)
         self.veil = 0.0
+        self.flip_all = False         # remote `gpu flip 1` (a test, off by default): frames without GPU carts go through show() too, night light on or not
 
     # -- set-up -----------------------------------------------------------------------------------------------
 
@@ -167,7 +214,10 @@ class GpuCarts:
         """After the screen opened (App._open_display): find the window's SDL renderer. False = CPU path."""
         self.lost()                       # (a new screen: whatever the old renderer held went with it)
         if not wanted(cfg):
-            self.why = "off (config gpu_carts / CARTSHELF_GPU_CARTS)"
+            self.why = f"off: {REFUSED[0]}" if REFUSED[0] else "off (config gpu_carts / CARTSHELF_GPU_CARTS)"
+            return False
+        if self.fail == "chip":
+            self.fail, self.why = "", "no graphics chip (a test asked for it)"
             return False
         try:
             soft = os.environ.get("CARTSHELF_GPU_CARTS_SOFT") == "1"     # tests: SDL's software renderer stands in for a GPU
@@ -215,6 +265,7 @@ class GpuCarts:
         self._tex.clear()
         self._layer.clear()
         self._band.clear()
+        self.bad.clear()
         self._vs_now, self._vs_tries = None, 0
 
     def _forget(self):
@@ -254,6 +305,19 @@ class GpuCarts:
         y = max(0, int(y))
         self.top = y if self.top is None else min(self.top, y)
 
+    def _check_rows(self) -> None:
+        """Remote `gpu check 1`: is what the chip shows above the carts what the canvas has there? Slow (it reads the screen back)."""
+        pic, want = self.read_screen(), self.below
+        off = max(max(abs(a - b) for a, b in zip(pic.get_at((x, y))[:3], want.get_at((x, y))[:3]))
+                  for y in range(0, min(self.top, want.get_height()), 4) for x in range(8, want.get_width(), 24))
+        CHECK["frames"] += 1
+        CHECK["wrong"] += off > 10
+        CHECK["worst"] = max(CHECK["worst"], off)
+
+    def forget_rows(self) -> None:
+        """The whole canvas changed (its own night light tint): the next frames upload all of it, not only from band_top down."""
+        self._band.clear()
+
     def split(self, c: pygame.Surface) -> pygame.Surface:
         """The first turned cart. "layer": from here on, draw on the clear layer (returned); the canvas stays the layer
         below. "decal" (g2, the default): go on drawing on the canvas, the GPU carts go over it (nothing that draws
@@ -284,8 +348,79 @@ class GpuCarts:
         (margin px on each side, screen size); drawn on the cart's front plane, so they turn with it."""
         self.jobs.append((key, ref, media_thick, outline, edge_rgb, x, cy, width, yaw, pitch, dim, alpha, focal, decal))
 
-    def present(self) -> bool:
-        """Instead of pygame.display.flip() when this frame has GPU carts. False = nothing done (flip as usual)."""
+    def takes(self, key) -> bool:
+        """This game's cart may go to the GPU (False: it failed there before, on this screen)."""
+        return key not in self.bad
+
+    def _skip(self, key, exc) -> None:
+        """One cart couldn't be drawn: missing from this frame, the CPU's from the next. Several = the chip: all off."""
+        log.warning("gpu carts: the CPU draws one cart after an error: %s (%s)", exc, key)
+        self.bad[key] = str(exc)
+        if len(self.bad) > BAD_MOST:
+            raise pygame.error(f"{len(self.bad)} carts failed, the last: {exc}")
+
+    def state(self) -> str:
+        """`why`, with the carts left to the CPU (the remote `gpu` command)."""
+        n = len(self.bad)
+        return f"{self.why} ({n} cart{'s' if n > 1 else ''} on the CPU after an error)" if n else self.why
+
+    def can_show(self) -> bool:
+        """The window's renderer is ours: a frame can be shown through it (show), GPU carts or not (`gpu off` too)."""
+        return bool(self.ren) and self._same_screen()
+
+    def show(self, canvas: pygame.Surface, tint) -> bool:
+        """Instead of pygame.display.flip() for a frame without GPU carts while the night light is on (night_light.py): the
+        canvas, as the flip uploads and copies it, then the tint over it. False = nothing done (flip as usual)."""
+        if not self.ren:
+            return False
+        sdl, ren = self.sdl, self.ren
+        try:
+            self._turn = (self._turn + 1) % self.ring
+            pic = self._upload(f"below{self._turn}", canvas)
+            sdl.SDL_SetRenderDrawColor(ren, 0, 0, 0, 255)
+            sdl.SDL_RenderClear(ren)
+            self._copy(pic)
+            if tint:
+                self._tint(tint)
+            if SHOT[0] is not None:
+                self.below = canvas                 # (read_screen's size)
+                SHOT[1] = self.read_screen()
+                SHOT[0] = None
+            sdl.SDL_RenderPresent(ren)
+        except (OSError, ValueError, pygame.error) as exc:
+            log.warning("gpu carts: off after an error (night light): %s", exc)
+            self.ren = None
+            self.why = f"off after an error: {exc}"
+            return False
+        return True
+
+    def _copy(self, tex) -> None:
+        """A whole layer onto the screen. A refusal is an error (the CPU path from then on), not a black picture."""
+        if self.fail == "draw":
+            self.fail = ""
+            raise pygame.error("a test asked for it")
+        if self.sdl.SDL_RenderCopy(self.ren, tex, None, None) != 0:
+            raise pygame.error(self.sdl.SDL_GetError().decode(errors="replace"))
+
+    def _tint(self, rgb) -> None:
+        """Everything drawn so far multiplied by `rgb` (the night light): one rectangle. The renderer's own draw colour and
+        blend mode are put back: pygame's flip clears with that colour, gpu_discs' plain triangles use that blend mode."""
+        sdl, ren = self.sdl, self.ren
+        was = ctypes.c_int()
+        sdl.SDL_GetRenderDrawBlendMode(ren, ctypes.byref(was))
+        try:
+            if sdl.SDL_SetRenderDrawBlendMode(ren, BLENDMODE_MOD) != 0:
+                raise pygame.error(sdl.SDL_GetError().decode(errors="replace"))
+            sdl.SDL_SetRenderDrawColor(ren, *rgb, 255)
+            if sdl.SDL_RenderFillRect(ren, None) != 0:
+                raise pygame.error(sdl.SDL_GetError().decode(errors="replace"))
+        finally:
+            sdl.SDL_SetRenderDrawBlendMode(ren, was.value)
+            sdl.SDL_SetRenderDrawColor(ren, 0, 0, 0, 255)
+
+    def present(self, tint=None) -> bool:
+        """Instead of pygame.display.flip() when this frame has GPU carts. False = nothing done (flip as usual). `tint`: the
+        night light's colour, when the canvas hasn't got it yet (night_light.py)."""
         if not self.split_done:
             self._band.clear()                 # a CPU frame between: the textures no longer hold the rows above
             if self.ren and self.vs_pref == "gpu" and self._vs_now:
@@ -301,14 +436,25 @@ class GpuCarts:
             t1 = time.perf_counter()
             sdl.SDL_SetRenderDrawColor(ren, 0, 0, 0, 255)
             sdl.SDL_RenderClear(ren)                              # (a tiled GPU like the Mali starts each frame cheapest from a clear)
-            sdl.SDL_RenderCopy(ren, below, None, None)
+            self._copy(below)
             for job in self.jobs:
-                if callable(job):              # a shape's own job (gpu_discs.DiscJob, 0.9.17)
-                    job(self)
-                else:
-                    self._draw_cart(*job)
+                own = callable(job)            # a shape's own job (gpu_discs.DiscJob, 0.9.17)
+                try:
+                    if self.fail == "cart":
+                        self.fail = ""
+                        raise pygame.error("a test asked for it")
+                    if own:
+                        job(self)
+                    else:
+                        self._draw_cart(*job)
+                except (ArithmeticError, ValueError, struct.error, pygame.error) as exc:
+                    self._skip(job.key if own else job[0], exc)
             if above is not None:
-                sdl.SDL_RenderCopy(ren, above, None, None)
+                self._copy(above)
+            if CHECK is not None and self.top:
+                self._check_rows()
+            if tint:
+                self._tint(tint)
             if SHOT[0] is not None:
                 SHOT[1] = self.read_screen()
                 SHOT[0] = None
@@ -394,14 +540,22 @@ class GpuCarts:
 
     def _band_area(self, name, surf):
         """The part of the canvas to upload into ring texture `name`: from the higher of this frame's band top and the
-        one it was last filled from (rows that held a cart then may be plain wall now), to the bottom; None = all."""
+        one it was last filled from (rows that held a cart then may be plain wall now), to the bottom; None = all.
+        The rows above are compared with the ones in that texture: anything may have changed them (the idle spotlight, MENU's
+        symbol, a status chip), and the two textures then showed old and new in turn, a flashing strip (SP 5 2026-12-22)."""
         top, got = self.top, self._band.get(name)
-        if not BAND or top is None or top <= 0 or got is None or got[1] >= BAND_REFRESH or name not in self._layer:
-            self._band[name] = (top if BAND and top else 0, 0)
-            return None
-        y = min(top, got[0])
-        self._band[name] = (top, got[1] + 1)
         w, h = surf.get_size()
+        pitch = surf.get_pitch()
+        keep = min(top, h) if BAND and top and top > 0 else 0
+        rows = ctypes.string_at(surf._pixels_address, keep * pitch) if keep else b""
+        if not keep or got is None or got[1] >= BAND_REFRESH or name not in self._layer:
+            self._band[name] = (keep, 0, rows)
+            return None
+        y = min(keep, got[0])
+        if (rows != got[2]) if keep == got[0] else (rows[:y * pitch] != got[2][:y * pitch]):
+            self._band[name] = (keep, 0, rows)
+            return None
+        self._band[name] = (keep, got[1] + 1, rows)
         self.stats["band_rows"] += y
         return pygame.Rect(0, y, w, h - y) if y > 0 else None
 
@@ -589,7 +743,13 @@ class GpuCarts:
 
     def _geometry(self, tex, buf, n, idx):
         va = (_Vertex * n).from_buffer(buf)
-        if self.sdl.SDL_RenderGeometry(self.ren, tex, va, n, idx, len(idx)) != 0:
+        if self.sdl.SDL_RenderGeometry(self.ren, tex, va, n, idx, len(idx)) == 0:
+            return
+        # SDL refuses a texture position even a hair outside 0..1 (rounding): brought inside and drawn once more
+        out = [p for p in va if not (0.0 <= p.u <= 1.0 and 0.0 <= p.v <= 1.0)] if tex else []
+        for p in out:
+            p.u, p.v = max(0.0, min(1.0, p.u)), max(0.0, min(1.0, p.v))
+        if not out or self.sdl.SDL_RenderGeometry(self.ren, tex, va, n, idx, len(idx)) != 0:
             raise pygame.error(self.sdl.SDL_GetError().decode(errors="replace"))
 
 
@@ -604,5 +764,6 @@ _VERTEX = struct.Struct("<ff4Bff")     # SDL_Vertex: position, colour, texture p
 
 STATS0 = {"frames": 0, "uploads": 0, "ms": 0.0, "upload_ms": 0.0, "draw_ms": 0.0, "swap_ms": 0.0, "decals": 0,
           "band_rows": 0}    # band_rows: canvas rows not uploaded again (band_top), summed over frames
+CHECK = None             # remote `gpu check 1`: {"frames", "wrong", "worst"} of the rows above the carts (_check_rows)
 SHOT = [None, None]      # tests / remote: SHOT[0] = True asks the next GPU frame to read the screen into SHOT[1]
 GPU = GpuCarts()         # the one in use (App sets it up; shelf_fx and ui read it)

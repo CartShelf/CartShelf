@@ -1,5 +1,95 @@
 {
   "_about": "Made by tools/release_notes.py sync from the GitHub releases' 'Notable changes' lists: edit the release notes, not this file. Newest version first; inside a version, most important first. rank 1 = notable, 3 = smaller (shown only after a one-version update). importance 1-100 = how much a slide matters across versions (a long jump shows the 6 highest): set in the release's notes file (never shown on the page or a card), then kept here.",
+  "0.9.18": [
+    {
+      "icon": "",
+      "head": "3D room",
+      "line": "Your shelf can stand in a room, with soft shadows, reflections and light from a window.",
+      "where": "START > Look > Theme > Background > Real shelf",
+      "rank": 1,
+      "importance": 72
+    },
+    {
+      "icon": "",
+      "head": "Game posters",
+      "line": "Hang posters made from your own game art on the wall, framed, as a record, and more.",
+      "where": "START > Look > Theme > Background > Stickers & posters",
+      "rank": 1,
+      "importance": 68
+    },
+    {
+      "icon": "",
+      "head": "Art while you scroll",
+      "line": "Carts and discs have their art ready before they come into view.",
+      "where": "Automatic",
+      "rank": 1,
+      "importance": 55
+    },
+    {
+      "icon": "",
+      "head": "Art for ports",
+      "line": "A port with the same name as a console game can now get that game's art.",
+      "where": "START > This game > Download art",
+      "rank": 1,
+      "importance": 48
+    },
+    {
+      "icon": "",
+      "head": "Slow after updating",
+      "line": "Scrolling no longer stays slow after a CartShelf update.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 39
+    },
+    {
+      "icon": "",
+      "head": "Smoother 3D carts",
+      "line": "On Knulli Gladiator II, carts and discs turn more smoothly while you scroll.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 37
+    },
+    {
+      "icon": "",
+      "head": "Smooth night light",
+      "line": "The night light no longer slows down scrolling.",
+      "where": "START > Display & Sound > Night light",
+      "rank": 3,
+      "importance": 38
+    },
+    {
+      "icon": "",
+      "head": "Discs stay smooth",
+      "line": "An off-centre disc picture no longer slows down every 3D cart and disc.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 36
+    },
+    {
+      "icon": "",
+      "head": "Waking the shelf",
+      "line": "The top of the screen no longer flashes when the idle spotlight opens.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 35
+    },
+    {
+      "icon": "",
+      "head": "No store cards",
+      "line": "A download card from a shop is no longer used as a game's cart; it gets its box art.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 34
+    },
+    {
+      "icon": "",
+      "head": "Game logs Off",
+      "line": "Switching game logs Off now keeps the ones you have; they still clear themselves after a week.",
+      "where": "START > System > Checks > Game logs",
+      "rank": 3,
+      "importance": 15
+    }
+  ],
   "0.9.17": [
     {
       "icon": "",

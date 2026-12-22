@@ -421,7 +421,11 @@ class ConsoleCache:
         base = self._base(shelf_id)
         return base.get_width() / base.get_height()
 
-    def get(self, shelf_id: str, height: float, dim: bool = False):
+    def get(self, shelf_id: str, height: float, dim: bool = False, rest: float | None = None):
+        """`rest`: the height it rests at when it looks like this (chosen / dimmed beside). While things move it is stretched from
+        that one kept picture, as the carts are (art.ArtCache.get), so a console needs two smooth resizes ever. Every 24 px step on
+        the way used to be its own (15-20 ms each on the SP), and with many systems they pushed each other out of `scaled`: made
+        again on every pass (SP 6 0.9.18 t2: Systems page frames of 110-129 ms)."""
         q = max(8, int(round(height / 4)) * 4)
         key = (shelf_id, q, dim)
         surf = self.scaled.get(key)
@@ -429,6 +433,11 @@ class ConsoleCache:
             self.scaled.move_to_end(key)
             return surf
         from .art import draft, use_draft
+        from .art import DRAFT
+        if rest is not None and DRAFT[0]:
+            src = self.get_exact(shelf_id, max(8, int(round(rest / 4)) * 4), dim)
+            return src if src.get_height() == q else \
+                pygame.transform.scale(src, (max(1, round(src.get_width() * q / src.get_height())), q))
         if use_draft():   # moving, or enough exact resizes this frame: see art.draft
             return draft(lambda size: self.get_exact(shelf_id, size, dim), q)
         return self.get_exact(shelf_id, q, dim)

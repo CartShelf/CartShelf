@@ -394,7 +394,7 @@ class Knulli(Tmp):
 
     def test_no_game_while_it_updates(self):
         from cartshelf import app as app_mod
-        fake = SimpleNamespace(notify=mock.Mock(), cpu_boost=mock.Mock())   # launch() drops the CPU floor first (cpu_boost.py)
+        fake = SimpleNamespace(notify=mock.Mock(), cpu_boost=mock.Mock(), job=None)   # launch() drops the CPU floor first (cpu_boost.py)
         knulli_check._running.set()
         try:
             app_mod.App.launch(fake, SimpleNamespace(demo=False))
@@ -612,6 +612,7 @@ class FailScreens(Tmp):
                 mock.patch.object(self_update, "mark_ok", side_effect=lambda *a: done.append("ok")), \
                 mock.patch("cartshelf.update_check.after_start", side_effect=lambda *a: done.append("check")), \
                 mock.patch.object(self_update, "_refresh_quietly", side_effect=lambda: done.append("scripts")), \
+                mock.patch("cartshelf.own_helpers.start", side_effect=lambda *a: done.append("helpers")), \
                 mock.patch.object(fail_screen, "start", side_effect=lambda *a: done.append("screens")):
             steps = app._start_chores = self_update.chores(app)
             self.assertEqual(done, [])                                      # nothing yet
@@ -621,7 +622,7 @@ class FailScreens(Tmp):
                 n += 1
                 time.sleep(0.001)
             app._scripts_thread.join(10)
-            self.assertEqual(sorted(done), sorted(["news", "ok", "check", "scripts", "screens"]))
+            self.assertEqual(sorted(done), sorted(["news", "ok", "check", "scripts", "helpers", "screens"]))
             self.assertLess(done.index("news"), done.index("ok"))          # what's new before the ok mark
             self.assertEqual(where, ["start-marks"])                        # (its file reads off the frame: round 3)
             app._after = {"code": 0}
@@ -686,11 +687,11 @@ class FailScreens(Tmp):
         threads = []
         real_thread = threading.Thread
 
-        def spy(*a, **k):
-            t = real_thread(*a, **k)
-            threads.append(t)
-            return t
-        with mock.patch.object(threading, "Thread", spy):
+        class Spy(real_thread):                # (a class: a module imported here may define a Thread of its own)
+            def __init__(self, *a, **k):
+                super().__init__(*a, **k)
+                threads.append(self)
+        with mock.patch.object(threading, "Thread", Spy):
             app_mod._start_imports()
             for t in threads:
                 t.join(10)
