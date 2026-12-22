@@ -12,7 +12,7 @@
 
 <p align="center"><a href="#what-it-does">What it does</a> · <a href="#where-it-runs">Where it runs</a> · <a href="#questions">Questions</a> · <a href="#get-it">Get it</a></p>
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cartshelf.app/media/readme-shelf-dark.gif"><img src="https://cartshelf.app/media/readme-shelf-light.gif" width="960" alt="A cart moves from the laptop to the TV, the phone and the handheld"></picture><br><sub>Screens show an example library. Games are not included.</sub></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="https://cartshelf.app/media/readme-fast-dark.gif"><img src="https://cartshelf.app/media/readme-fast-light.gif" width="960" alt="A cart moves from the laptop to the TV, the phone and the handheld"></picture><br><sub>Screens show an example library. Games are not included.</sub></p>
 
 ## What it does
 
