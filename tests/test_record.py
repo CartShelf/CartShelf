@@ -23,7 +23,7 @@ CONVERTED = {
     "cartshelf.state": ("State",), "cartshelf.systems": ("System",), "cartshelf.app": ("Shelf",),
     "cartshelf.library": ("Game", "LinkGame"), "cartshelf.time_chip": ("Chip",), "cartshelf.wake": ("Waking",),
     "cartshelf.sort_shuffle": ("Shuffle",), "cartshelf.studio_move": ("Move",), "cartshelf.lamp": ("Lamp",),
-    "cartshelf.anim": ("Fx",), "cartshelf.star_sticker": ("Peel",),
+    "cartshelf.anim": ("Fx",), "cartshelf.star_sticker": ("Peel",), "cartshelf.game_places": ("Places",),
     "cartshelf.motion": ("Timed", "ToastIn", "Dots", "Roll", "Glide", "Step", "Paint"),
     "cartshelf.desk": ("Placement",), "cartshelf.jump_tab": ("Tab",), "cartshelf.bin_drop": ("Drop",),
     "cartshelf.seal_stamp": ("Stamp",), "cartshelf.menus": ("Item", "Menu"), "cartshelf.handoff": ("Hold",),

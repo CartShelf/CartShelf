@@ -25,6 +25,7 @@ from .theme import Theme
 from .systems import SYSTEMS, System
 from .systems import for_build as systems_for_build
 from . import profiles
+from . import night_light
 from .ui import Renderer
 
 log = logging.getLogger(__name__)
@@ -189,7 +190,9 @@ def _night_light_free(app) -> bool:
     return game_pages.night_light_free(app)
 
 
-START_IMPORTS = ("self_update", "whats_new", "update_check", "port_store_ui", "port_store", "fail_screen")
+START_IMPORTS = ("self_update", "whats_new", "update_check", "port_store_ui", "port_store", "fail_screen",
+                 "studio", "console_editor",      # (the Systems page's hints ask console_editor: its first frame imported both)
+                 "port_origins", "scraper")       # (Download art by itself, 20 s after the start: http and ssl, on a frame of a moving shelf)
 
 
 START_IMPORTS_AFTER_S = 0.4   # the first frames first: the imports wait this long (SP 4 2026-12-19, round 3: they took CPU from the first frames)
@@ -219,6 +222,8 @@ def _start_imports():
 class App:
     def __init__(self, cfg: Config, headless: bool = False):
         from . import start_steps
+        from . import poster_look
+        poster_look.BACKGROUND = not headless      # posters made on their own thread (a headless run draws them at once)
         self._steps = None if headless else start_steps.Steps()   # cartshelf.log's "start-up steps" line at the first frame
         self.cfg = cfg
         safe_fs.only_for(cfg.data_dir, getattr(cfg, "secrets_dir", None))
@@ -320,12 +325,14 @@ class App:
         self._auto_art_at = None if headless else time.monotonic() + AUTO_ART_DELAY   # App._auto_art: first try after start-up
         self._auto_art_seen = set()                                  # game keys a self-started job already went through
         self._art_asked_keys = None                                  # App._art_asked (read on first use)
+        self._asked_lock = threading.Lock()                          # ... and added to from the art job's thread
         self._auto_art_found = 0                                     # found by self-started runs not yet told (a game stopped one)
         self.scanning: ScanProgress | None = None   # START > Rescan games in progress
         self._quiet = None   # the background rescan after starting from the saved library
         self._first_frame = threading.Event()   # set by the first render; headless (no frames): set now
         if headless:
             self._first_frame.set()
+        poster_look.after_first_frame(self._first_frame)   # (SP 6 t1: making 4 posters in the first frame's time: 234 ms vs 81)
         self._quiet_steps, self._quiet_lib = [], None   # its result swapped in a piece per update (_finish_quiet_scan)
         self.video = None          # the video snap playing (video.Player), see _update_video
         self._clip_done = None     # the game whose preview had its minute (CLIP_MAX_S): label art until another is picked
@@ -368,6 +375,10 @@ class App:
         self.desk = desk.load(desk.path_for(cfg.data_dir))   # stickers on the desk (desk.py)
         self.desk_upright = desk.load_upright(desk.path_for(cfg.data_dir))   # ...and an upright phone's
         self.desk_editor = None    # Theme > Desk stickers, while it's open
+        self.poster_pick = None    # a poster's game and picture being chosen (poster_pick.py), the Desk Editor waiting
+        if self.cfg.data_dir:      # pictures fetched for a poster and not picked, left by a crash or a power-off: gone
+            from . import poster_pick
+            poster_pick.clear_fetched(self.cfg.data_dir)
         self.program_pics: dict = {}   # PC: what the pictures of the user's programs on the Systems page were made of
         self.search = None         # the search screen, while it's open (search.py)
         self.search_shelf = None   # the "Search" shelf of the last search's matches
@@ -403,6 +414,9 @@ class App:
         self.android_game = None      # Android: (game key, start time) of a game an emulator is showing
         self._epic_poll = None          # PC: pc/epic_covers.poll (new Epic covers -> quiet rescan)
         self.systems = systems_for_build(build)
+        if cfg.profile == "portmaster" or os.environ.get("CARTSHELF_FIND_GAMES"):   # other firmwares: game_places.py (never imported on the SP)
+            from . import game_places
+            game_places.install(cfg)
         if build == "pc":
             from . import pc
             pc.setup(cfg)   # ES-DE's ROM folder when the user has none of their own; launcher icons
@@ -578,6 +592,8 @@ class App:
             threading.Thread(target=video.sweep, kwargs={"me": -1}, name="video-sweep", daemon=True).start()
         if self.levels is not None:
             self.levels.on_post = rest.wake       # a volume / brightness card ends a resting wait at once (rest.py)
+            if self.idle_light is not None:
+                self.levels.own_light = self.idle_light.moving     # the light coming back from idle is no brightness key
         if on_device() and not headless and os.path.exists("/dev/disp"):
             # the in-game menu's hardware layer: asked on a new board / screen (the first setup, a card moved to another
             # handheld), in the background; the answer is kept in the data folder (ingame/layer.probe; owner 2026-12-15)
@@ -630,6 +646,7 @@ class App:
         return prof.build == "android"
 
     def _open_display(self):
+        gpu_screen = False        # the handheld: opened for the graphics chip (gpu_carts.py)
         if self._android():   # Android: the whole screen; the canvas is its own surface (resize_canvas, present)
             self.window = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
             from .android import orientation
@@ -640,10 +657,17 @@ class App:
             if self.cfg.fullscreen and gpu_carts.wanted(self.cfg) and os.environ.get("CARTSHELF_GPU_CARTS_SCALED", "1") == "1":
                 # turned carts on the GPU (gpu_carts.py, prototype): the same screen through SDL's own renderer, so the
                 # carts can be drawn on it; the CPU path (pygame.display.flip) uploads the canvas exactly as SDL did before
+                gpu_carts.GPU.fail = gpu_carts.forced_failure()
                 try:
+                    if gpu_carts.GPU.fail == "screen":
+                        raise pygame.error("a test asked for it")
                     self.window = pygame.display.set_mode((self.cfg.width, self.cfg.height), pygame.FULLSCREEN | pygame.SCALED)
+                    gpu_screen = True
                 except pygame.error as exc:
                     log.warning("gpu carts: SCALED screen refused (%s): the plain one", exc)
+                    gpu_carts.REFUSED[0] = f"screen refused: {exc}"
+                    pygame.display.quit()      # (nothing of the refused one left behind)
+                    pygame.display.init()
                     self.window = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
                 pygame.mouse.set_visible(False)
             elif self.cfg.fullscreen:
@@ -695,7 +719,15 @@ class App:
         log.info("screen: %s, %sx%s, %s bits, masks %s", pygame.display.get_driver(),
                  *self.window.get_size(), fmt[0], fmt[1])
         from .gpu_carts import GPU
-        GPU.attach(self.cfg)
+        if not GPU.attach(self.cfg) and gpu_screen:
+            # no working graphics chip behind it: SDL would draw that screen in software, slowly or not at all. The plain
+            # screen instead, made anew as after a game, and no second try in this run.
+            gpu_carts.REFUSED[0] = GPU.why
+            log.warning("gpu carts: %s: the plain screen instead", GPU.why)
+            GPU.lost()
+            pygame.display.quit()
+            pygame.display.init()
+            return self._open_display()
         log.info("gpu carts: %s%s", GPU.why, f" ({GPU.driver})" if GPU.driver else "")
         first = getattr(self, "_screen_fmt", None)
         if first is None:
@@ -839,6 +871,7 @@ class App:
         if bg is None:
             return
         from . import boot_look
+        self._tint_due = None
         self.canvas.blit(bg, (0, 0))
         boot_look.draw(self.canvas, fraction, label, self._splash_bar_y)
         self.present()
@@ -1050,10 +1083,17 @@ class App:
             self._shown = display_mode.gpu_shown(self._gpu, low, lift)
         frame_times.cut("present_blit")
         frame_times.look(self.canvas, self)   # the region mode only (`frames regions`): this frame against the last, untimed
-        if not GPU.present():                 # a frame with turned carts on the GPU is shown by gpu_carts (its own layers)
+        due = getattr(self, "_tint_due", None)   # the night light, where the canvas hasn't got it yet
+        if not GPU.present(due):              # a frame with turned carts on the GPU is shown by gpu_carts (its own layers)
             if skipped:
                 win.blit(self.canvas, (0, 0))   # (it couldn't: the copy after all)
-            pygame.display.flip()
+            own = due or (GPU.flip_all and win.get_size() == self.canvas.get_size() and GPU.can_show())
+            if not own or not GPU.show(self.canvas, due):
+                if due:                       # (the renderer has just gone: on the CPU after all, once)
+                    night_light.tint(win, due)
+                    if win is self.canvas:
+                        self._tint_due = None
+                pygame.display.flip()
         frame_times.cut("flip")
 
     # -- library ------------------------------------------------------------
@@ -1208,9 +1248,11 @@ class App:
         snap's ffmpeg ends (games first: SP 2 2026-12-10, ffmpeg beside a big port broke its memory margin).
         The look itself runs on rest.ForeignWatch's thread, asked for every rest.FOREIGN_EVERY s; each frame here only reads its
         last answer (SP 4 2026-12-19: on the main thread a look stalled behind start-up I/O, a 1093 ms frame on the Systems page)."""
-        if self._headless or not on_device() or not rest.applies(self):
+        if self._headless or not rest.applies(self):
             return
-        if self._foreign_watch is None:
+        if self._foreign_watch is None:          # (the device is asked for until the watch exists: a look at the SD card every frame
+            if not on_device():                  # showed up in SP 6's slow still frames, 2026-12-22)
+                return
             self._foreign_watch = rest.ForeignWatch(when_found=lambda: video.sweep())   # (leftover ffmpegs of ours: swept on the watch's thread)
         watch = self._foreign_watch
         tick = now >= self._foreign_at
@@ -1350,6 +1392,10 @@ class App:
 
         def shelves():
             self.build_shelves()   # keeps each shelf's selected game and the page you're on
+            # the changed games' pictures again: until now the shelves held the old games, drawn (and kept) once more from
+            # their old pictures; a game's first picture or first shape stayed its printed card until a restart (SP 5 s5)
+            for key in changed:
+                self.renderer.art.forget(key)
             self.cam = float(self.index)            # same game, maybe a new position: no scrolling
             self.home_cam = float(self.home_i)
             self.renderer._warmed.clear()
@@ -1591,9 +1637,17 @@ class App:
         if self.studio:
             self.studio.action(a)
             return
+        if self.poster_pick is not None:
+            from . import poster_pick
+            if poster_pick.action(self, a):
+                return
         if self.desk_editor:
-            if self.desk_editor.action(a) == "close":
+            got = self.desk_editor.action(a)
+            if got == "close":
                 self.close_desk_editor()
+            elif got == "poster_game":                    # a poster style chosen: its game on the shelf (poster_pick.py)
+                from . import poster_pick
+                poster_pick.start(self)
             return
         if self.search:
             self.search_action(a)
@@ -2385,9 +2439,10 @@ class App:
             log.warning("loading screen not drawn: %s", exc)
             self.canvas.fill((0, 0, 0))
             self.renderer._centered(self.canvas, f"Starting {game.title}", 30, 220, (255, 255, 255))
+        self._tint_due = None                  # (its tint goes on here, whatever the last frame's still waited for)
         tint = self.warmth_tint()
         if tint:
-            self.canvas.fill(tint, special_flags=pygame.BLEND_RGB_MULT)
+            night_light.tint(self.canvas, tint)
 
     def loading_action(self, a: str) -> None:
         """Buttons while the loading screen is up: B (or A / START on an error) closes it."""
@@ -2518,8 +2573,11 @@ class App:
         """A rotating poster is crossfading on the desk (poster_look): drawn at full speed for those two seconds."""
         if not self.desk or self.build == "lite":
             return False
-        from . import poster_look
-        return poster_look.fading(self.desk)
+        from . import poster_look, poster_pick
+        pick = self.poster_pick
+        if pick is not None:
+            poster_pick.poll(self)
+        return poster_look.fading(self.desk) or poster_look.making() or (pick is not None and pick.busy)
 
     @property
     def _small_motion(self) -> bool:
@@ -2640,9 +2698,8 @@ class App:
         if saver is not None and saver.mode == "show":
             from . import screensaver
             saver.set_art(screensaver.collect_art(self.all_games()))
-        if self.build != "lite":                                  # posters in the Desk Editor: the user's own art (poster.py)
-            from . import poster, poster_look
-            poster_look.set_state(source=poster.Source(self.all_games()))
+        from . import poster, poster_look                        # posters in the Desk Editor: the user's own art (poster.py)
+        poster_look.set_state(source=poster.Source(self.all_games()))      # (the handheld too since 0.9.17, owner 12-21)
         if getattr(self, "_headless", True):
             return
         try:
@@ -3095,10 +3152,25 @@ class App:
         from . import art_menus
         art_menus.start_art(self, games, force)
 
+    CHORE_LOG_MS = 50.0          # a background chore's piece on the main thread this long gets a line in the log
+
+    def _timed(self, what: str, do, *args) -> None:
+        """One chore of _poll_background; a long one is named in the log with its length (SP 6 2026-12-22: 181-258 ms updates that
+        no log line explained)."""
+        t = time.perf_counter()
+        do(*args)
+        ms = (time.perf_counter() - t) * 1000
+        if ms >= self.CHORE_LOG_MS:
+            log.info("main thread: %s took %.0f ms", what, ms)
+
     def _poll_background(self):
-        self._finish_background()
-        self._finish_scan(time.monotonic())
-        self._finish_quiet_scan()
+        self._timed("a background job's result", self._finish_background)
+        self._timed("the rescan's result", self._finish_scan, time.monotonic())
+        steps = len(getattr(self, "_quiet_steps", None) or ())      # (which piece: 4 or more = saved keys, 3 = new games, 1 = shelves)
+        self._timed(f"the background rescan's result, {steps} steps left", self._finish_quiet_scan)
+        self._timed("the art job", self._poll_art)
+
+    def _poll_art(self):
         if self._signin_result:
             self.notify(self._signin_result, 4)
             self._signin_result = None
@@ -3133,6 +3205,10 @@ class App:
         """Games Download art by itself already asked about, found or not (owner 2026-12-19: one automatic pass when the
         ROMs are found, then Download art by hand). Kept in <data_dir>/cache/art_asked.json, so a game no site has is
         not asked again at every start (ScreenScraper counts every request); a new game is asked once."""
+        with self._asked_lock:
+            return self._load_asked()
+
+    def _load_asked(self) -> set:
         if self._art_asked_keys is None:
             import json
             try:
@@ -3143,20 +3219,89 @@ class App:
         return self._art_asked_keys
 
     def _remember_asked(self, keys) -> None:
+        """Keep `keys` in art_asked.json. Called on the art job's thread as each answer comes in (ScrapeJob.on_asked) and once
+        more when it ends (nothing new by then: no write on the main thread)."""
         import json
-        asked = self._art_asked()
-        if not keys or set(keys) <= asked:
-            return
-        asked.update(keys)
-        path = self.cfg.data_dir / "cache" / "art_asked.json"
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(sorted(asked)), encoding="utf-8")
-            from . import safe_fs
-            safe_fs.replace(tmp, path)
-        except OSError as exc:
-            log.warning("art_asked.json not saved: %s", exc)
+        with self._asked_lock:
+            asked = self._load_asked()
+            if not keys or set(keys) <= asked:
+                return
+            asked.update(keys)
+            text = json.dumps(sorted(asked))
+            path = self.cfg.data_dir / "cache" / "art_asked.json"
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(text, encoding="utf-8")
+                from . import safe_fs
+                safe_fs.replace(tmp, path)
+            except OSError as exc:
+                log.warning("art_asked.json not saved: %s", exc)
+
+    def _forget_asked(self, keys) -> None:
+        """Ask again for these games (every kind of asked key): art_asked.json rewritten. Any thread."""
+        import json
+        from .scraper import PORT_ASKED, SS_ASKED
+        drop = {p + k for k in keys for p in ("", PORT_ASKED, SS_ASKED)}
+        with self._asked_lock:
+            asked = self._load_asked()
+            if not asked & drop:
+                return
+            asked -= drop
+            path = self.cfg.data_dir / "cache" / "art_asked.json"
+            try:
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(sorted(asked)), encoding="utf-8")
+                from . import safe_fs
+                safe_fs.replace(tmp, path)
+            except OSError as exc:
+                log.warning("art_asked.json not saved: %s", exc)
+
+    def _store_cards_checked(self) -> bool:
+        """Saved store / download cards moved aside, once, on a thread, before the first art run (store_cards.py, owner
+        2026-12-22); their games are asked again, so they get their box art, and the shelves pick the change up. False while
+        that runs."""
+        state = getattr(self, "_store_sweep", None)
+        if state == "done":
+            return True
+        if state == "running":
+            return False
+        if isinstance(state, list):
+            self._store_sweep = "done"
+            if state:
+                self._start_quiet_scan()
+                return False                         # (the art run waits for the rescan)
+            return True
+        from . import store_cards
+        if (self.cfg.data_dir / "cache" / store_cards.SWEPT).exists():
+            self._store_sweep = "done"
+            return True
+        from .library import rom_stem
+        from .shapes import base_of
+        games = [(g.key, base_of(g.system).id, rom_stem(g.path)) for g in self.all_games()
+                 if getattr(g, "path", None) is not None and not getattr(g, "uri", "")]
+        picked = [own.get("label") for own in (getattr(self.theme, "cart_games", None) or {}).values()
+                  if isinstance(own, dict) and own.get("label") not in (None, "text")]
+        picked += [self.cfg.data_dir / p.art for p in self.desk or () if p.art]      # (a poster on the wall shows it)
+        self._store_sweep = "running"
+        data_dir = self.cfg.data_dir
+
+        def work():
+            moved = []
+            try:
+                moved = store_cards.sweep(data_dir, games, picked)
+                if moved:
+                    self._forget_asked(moved)
+            except Exception:
+                log.exception("store card check failed")
+            self._store_sweep = moved
+        threading.Thread(target=work, name="store-cards", daemon=True).start()
+        return False
+
+    def _asked_now(self) -> set:
+        """A copy of the asked keys (the art job's thread adds to them)."""
+        with self._asked_lock:
+            return set(self._load_asked())
 
     def _art_soon(self):
         """A scan just finished: new games get their art right after it, not at the next 20 s try (owner 2026-12-19:
@@ -3174,13 +3319,18 @@ class App:
             return
         if self.playing is not None or self.accounts is None or getattr(self.cfg, "dry_run", False):
             return
-        asked = self._art_asked()
-        from .scraper import SS_ASKED
+        if not self._store_cards_checked():
+            return
+        asked = self._asked_now()
+        from .port_origins import is_candidate
+        from .scraper import PORT_ASKED, SS_ASKED
         ss = self.accounts.ss_use
-        # asked again once signed in (ScrapeJob._todo: real scans for box-art games, the second scan for the rest; no request without)
+        # asked again once signed in (ScrapeJob._todo: real scans for box-art games, the second scan for the rest; no request without);
+        # a port once more, looked up as the console game it is named after (port_origins.py, owner 2026-12-22)
         games = [g for g in self.all_games()
                  if g.key not in self._auto_art_seen and not getattr(g, "uri", "")
-                 and (g.key not in asked or (ss and SS_ASKED + g.key not in asked))]
+                 and (g.key not in asked or (ss and SS_ASKED + g.key not in asked)
+                      or (PORT_ASKED + g.key not in asked and is_candidate(g)))]
         self._auto_art_at = now + AUTO_ART_DELAY
         if not games:
             return
@@ -3188,6 +3338,7 @@ class App:
         from .scraper import ScrapeJob
         self.job = ScrapeJob(games, self.cfg.labels_dir, self.accounts, logos=getattr(self.cfg, "logo_labels", True), auto=True,
                              id_only=getattr(self.cfg, "ss_id_only", False), ss_asked=asked)
+        self.job.on_asked = self._remember_asked
         self.job.start()
 
     def rescan_now(self):
@@ -3291,6 +3442,7 @@ class App:
             self.notify("Dry run: " + " ".join(cmd))
             return
         log.info("%s: %s", doing, cmd)
+        self._tint_due = None
         self.canvas.fill((0, 0, 0))
         self.renderer._centered(self.canvas, doing + "...", 30, 220, (255, 255, 255))
         self.present()
@@ -3374,13 +3526,16 @@ class App:
             from .android import desk_touch
             self.desk_editor = desk_touch.editor(self)
         else:
-            from . import own_stickers
-            self.desk_editor = desk.Editor(self.desk, posters=self.poster_keys(), own=own_stickers.names())   # (the folder read now: new files show)
+            from . import desk_look, own_stickers
+            self.desk_editor = desk.Editor(self.desk, posters=self.poster_keys(), own=own_stickers.names(),   # (the folder read now: new files show)
+                                           rotating=self.build != "lite", styles=True,   # (posters' styles, owner 12-21)
+                                           outline=desk_look.outline,       # (never on top of each other, owner 12-21)
+                                           window=self.theme.room())          # (the window light: 3D room only)
+            from . import poster_pick
+            self.desk_editor.fits_style = lambda p, shape: poster_pick.placed_fits(self, p, shape)   # (X skips styles it can't fill)
 
     def poster_keys(self):
-        """The games the Desk Editor's poster picker offers (those with art of their own); None = no posters (the handheld)."""
-        if self.build == "lite":
-            return None
+        """The games the Desk Editor's poster picker offers (those with art of their own; the handheld too since owner 12-21)."""
         from . import poster_look
         return list(poster_look.STATE["source"].order)
 
@@ -3401,6 +3556,9 @@ class App:
             else:
                 self.desk = editor.placements
             desk.save(desk.path_for(self.cfg.data_dir), self.desk, self.desk_upright if editor.field is not None else None)
+            if self.cfg.data_dir:
+                from . import poster_pick
+                poster_pick.tidy(self.cfg.data_dir, self.desk)       # pictures no poster uses any more
             self.renderer.reset_theme()     # the desk picture is cached with its stickers
 
     def close_studio(self, back: bool = False):
@@ -3455,6 +3613,8 @@ class App:
         self._warmth_save = time.monotonic()
         self.sounds.play("change")
 
+    _tint_due = None      # the night light's colour the canvas hasn't got yet: _present puts it on (night_light.py)
+    _tint_own = None      # ... and the one the last drawn canvas has in it
     WARMTH_MAX = (0.0, 0.15, 0.35)   # at 100%: green and blue turned down this much
 
     def warmth_tint(self):
@@ -3527,6 +3687,7 @@ class App:
             state = (n, int(now - start), stopping is not None)
             if state != shown:
                 shown = state
+                self._tint_due = None
                 self.canvas.fill((16, 16, 22))
                 self.renderer._centered(self.canvas, "Stopping..." if state[2] else "Running the settings self-test...", 30, 190, (240, 240, 240))
                 self.renderer._centered(self.canvas, f"{n} settings checked, {state[1]} s so far", 20, 238, (190, 190, 196))
@@ -3550,6 +3711,7 @@ class App:
         env = launcher.game_env()
         env["CARTSHELF_PARENT"] = str(os.getpid())
         env["CARTSHELF_NO_SELFTEST"] = "1"   # the menu has its own settings self-test item
+        self._tint_due = None
         self.canvas.fill((16, 16, 22))
         self.renderer._centered(self.canvas, "Running diagnostics...", 30, 200, (240, 240, 240))
         self.renderer._centered(self.canvas, "About a minute. Please don't press any buttons.", 20, 246,
@@ -3606,6 +3768,7 @@ class App:
             self.notify("RetroArch isn't installed on this device", 4)
             return
         self.state.save()
+        self._tint_due = None
         self.canvas.fill((16, 16, 22))
         self.renderer._centered(self.canvas, "Opening RetroArch...", 30, 200, (240, 240, 240))
         self.renderer._centered(self.canvas, "Quit RetroArch saves your changes and brings you back.", 20, 246, (190, 190, 196))
@@ -3870,6 +4033,8 @@ class App:
                 and rest.prefetch_allowed(self, now)):    # (a minute after the last press it stops: rest.py)
             self.renderer.prefetch(self)   # nothing moving: ready the next carts (labels
             #                                load on a background thread: art.LabelLoader)
+        elif self.cam != target and not self.menu:
+            self.renderer.look_ahead(self)
         self.home_cam += (self.home_i - self.home_cam) * k
         if abs(self.home_i - self.home_cam) < 0.002:
             self.home_cam = float(self.home_i)
@@ -3982,13 +4147,28 @@ class App:
         job = getattr(self, "_fail_job", None)
         if job is not None and job.step():         # the fail screens, when an install changed them: one drawn a frame, then a thread
             self._fail_job = None
-        from . import poster_look
-        poster_look.set_state(scene=self.theme.scene, on=self.build != "lite")   # posters: taped on a wall, pinned on a desk
+        from . import poster_look, window_light
+        room = self.theme.room()
+        if room != getattr(self, "_room_was", None):              # the window light belongs to the 3D room (window_light.follow)
+            window_light.follow(self, room, start=getattr(self, "_room_was", None) is None)
+            self._room_was = room
+        poster_look.set_state(scene=self.theme.scene, on=True, data_dir=self.cfg.data_dir)   # posters: plain on a wall, pinned on a desk (handheld too, 12-21)
+        if self.poster_pick is not None:                          # a poster's art fetch done: its styles grow (poster_pick.py)
+            from . import poster_pick
+            poster_pick.poll(self)
         page = getattr(self, "page", None)
         prompt = getattr(self, "resume_prompt", None)
         ptr = getattr(self, "pointer", None)
         jump_list = ptr is not None and ptr._jump(self)
         still = prompt is not None or page is not None and self.entry is None   # typing for a page: drawn live below
+        # night light: put on by the graphics chip as the frame is shown (free there), else on the canvas below (night_light.py)
+        warm = self.warmth_tint()
+        self._tint_due = warm if warm and night_light.at_present(self) else None
+        own = None if self._tint_due else warm     # the tint in the canvas itself: another one = every row is another one, so the
+        if own != self._tint_own:                  # GPU's kept rows above the carts (gpu_carts.band_top) don't hold any more
+            self._tint_own = own
+            from .gpu_carts import GPU
+            GPU.forget_rows()
         if still:
             self._render_still(page, prompt)
         elif jump_list:                           # Android + finger: covers the screen (android/jump_back.py)
@@ -3999,9 +4179,8 @@ class App:
             if self.pointer is not None:          # PC mouse / touch: the quick switcher's "Recent" chip (pointer.py)
                 self.pointer.draw(self, self.canvas)
         if not still:
-            tint = self.warmth_tint()
-            if tint:   # night light: CartShelf's own screens only (games keep their colours)
-                self.canvas.fill(tint, special_flags=pygame.BLEND_RGB_MULT)
+            if warm and not self._tint_due:   # night light: CartShelf's own screens only (games keep their colours)
+                night_light.tint(self.canvas, warm)
         if getattr(self, "kiosk_screen", None) or getattr(self, "combo_entry", None):
             from . import kiosk_look
             if self.kiosk_screen == "corners":
@@ -4056,8 +4235,9 @@ class App:
         """A full-screen page (Info, Play stats, Backup) or the resume prompt: drawn once, then copied each frame
         until it changes (SP 2026-11-22: redrawing the shelf under them every frame held them at 22-29 fps).
         A page covers the screen (a solid dark ground, tidy-up 2A); the prompt sits over a still of the shelf."""
+        tint = None if self._tint_due else self.warmth_tint()       # (what this picture itself gets)
         key = (id(page), id(prompt[1]) if prompt else None, getattr(prompt[1], "index", None) if prompt else None,
-               (page or {}).get("version", 0), self.canvas.get_size(), self.warmth_tint())
+               (page or {}).get("version", 0), self.canvas.get_size(), tint)
         still = getattr(self, "_still", None)
         if still is not None and still[0] == key:
             self.canvas.blit(still[1], (0, 0))
@@ -4071,9 +4251,8 @@ class App:
         else:
             self.renderer.draw(self.canvas, self)
             prompt[1].draw(self.canvas)               # it dims the screen itself
-        tint = self.warmth_tint()
         if tint:
-            self.canvas.fill(tint, special_flags=pygame.BLEND_RGB_MULT)
+            night_light.tint(self.canvas, tint)
         self._still = (key, self.canvas.copy())
 
     def run(self):
@@ -4307,8 +4486,10 @@ class App:
                 return
             events = events or self._wait()
         events = rest.drop_wakes(events)
-        if self._sound_rested and any(e.type in REST_ENDERS for e in events):
-            self._rest_sound(False)           # before the press is handled: its own sound plays
+        if self._sound_rested and self.foreign_game is None and any(e.type in REST_ENDERS for e in events):
+            self._rest_sound(False)           # before the press is handled: its own sound plays. (Not beside a game started outside
+            #                                   CartShelf: update() rests again in the same frame, and each press opened and closed
+            #                                   the sound device, ~0.3 s a frame, beside the game too: SP 5 2026-12-22)
         frame_times.cut("wait")
         start = time.perf_counter()
         self.perf.begin(start)

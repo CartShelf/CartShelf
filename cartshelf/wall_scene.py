@@ -26,6 +26,7 @@ COLOURS = {"cream": (226, 212, 184), "sage": (160, 174, 146), "blue": (152, 178,
 # "off" is the stored value of Stationary edgeless (owner 2026-11-28: "call the setting stationary edgeless instead of off"): old theme.json
 # files keep working; it draws still_band, the cheap still shelf past both edges
 MOTIONS = [("sliding", "Sliding"), ("stationary", "Stationary"), ("off", "Stationary edgeless")]
+ROOM = ("room", "3D room")        # the house wall only (room.py, owner 2026-12-21)
 
 FLOOR = 336                       # ui.FLOOR: where the games stand
 TOP, EDGE, FRONT = 312, 338, 376  # the board: back of its top face, its front edge, the foot of its front
@@ -207,9 +208,10 @@ def _blur(s, r):
 
 # -- the wall (static) ------------------------------------------------------------------------------------------------------
 
-def wall(w: int, h: int, paint: str = "cream", with_brackets: bool = True, seed: int = 4, dy: int = 0) -> pygame.Surface:
+def wall(w: int, h: int, paint: str = "cream", with_brackets: bool = True, seed: int = 4, dy: int = 0, panes: bool = True) -> pygame.Surface:
     """Painted plaster, window light, a picture rail, the darker panelled lower wall; the brackets and their shadow unless
-    the real shelf is off there. `dy`: the shelf's floor that much lower than on the normal canvas (the upright phone's low shelf,
+    the real shelf is off there. `panes`: False = no window light thrown on the wall (the 3D room: its window light is a wall item the
+    user places, room.py; owner 2026-12-21). `dy`: the shelf's floor that much lower than on the normal canvas (the upright phone's low shelf,
     compact_look): the lower wall and the brackets go with it."""
     colour = COLOURS.get(paint, COLOURS["cream"]) if isinstance(paint, str) else COLOURS["cream"]   # (a hand-edited theme.json)
     rng = random.Random(seed)
@@ -227,12 +229,13 @@ def wall(w: int, h: int, paint: str = "cream", with_brackets: bool = True, seed:
     big = _a(max(1, w // 4), max(1, h // 4))                              # window light: four panes thrown on the wall, soft
     k = 4 / scale.S
     ox, slant = ws * .60, 46
-    for row in range(2):
+    for row in range(2 if panes else 0):
         for col in range(2):
             x0, y0 = ox + col * 66 - row * 34, 46 + row * 104
             pts = [(x0, y0), (x0 + 58, y0 + 4), (x0 + 58 - slant * .62, y0 + 96), (x0 - slant * .62, y0 + 92)]
             pygame.draw.polygon(big, (255, 244, 214, 34), [(px / k, py / k) for px, py in pts])
-    s.blit(pygame.transform.smoothscale(pygame.transform.smoothscale(big, (max(1, w // 14), max(1, h // 14))), (w, h)), (0, 0))
+    if panes:
+        s.blit(pygame.transform.smoothscale(pygame.transform.smoothscale(big, (max(1, w // 14), max(1, h // 14))), (w, h)), (0, 0))
     rail = P(20)                                                          # picture rail
     s.fill(_shade(colour, .90), (0, rail, w, P(7)))
     s.fill(_shade(colour, 1.06), (0, rail, w, max(1, P(1))))
@@ -536,6 +539,8 @@ def shadow(c, surf, key, x: float, lift: float, tint=None, alpha: float = 1.0, r
 
 def forget() -> None:
     """A theme change: shadow pictures and board pieces are made again when needed."""
+    from . import room
+    room.forget()
     _kept.clear()
     _shadows.clear()
     _biggest.clear()

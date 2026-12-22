@@ -222,6 +222,7 @@ def startup(cfg, pygame):
 def message(app, pygame, line1, line2=""):
     from .art import font
     c = app.canvas
+    app._tint_due = None          # (a plain message, not the last frame's night light)
     c.fill((20, 20, 26))
     for i, text in enumerate((line1, line2)):
         img = font(30 if i == 0 else 20).render(text, True, (240, 240, 240))

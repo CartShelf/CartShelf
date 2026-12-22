@@ -17,6 +17,7 @@ Ideas for later (not built): `screenshot`, `open <menu>`. `selftest` blocks Cart
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -128,7 +129,9 @@ def where(app) -> str:
 
 @command("gpu", "turned carts on the GPU (gpu_carts.py, prototype): status | on | off (A/B in one run; the screen stays SCALED) | "
                 "reset (zero the counters) | mode decal|layer | vsync gpu|all|off (1 = gpu, 0 = off) | band 0|1 (upload only the "
-                "rows from the carts down) | side 0|1 (0 = only the picked cart turns; A/B for speed)")
+                "rows from the carts down) | side 0|1 (0 = only the picked cart turns; A/B for speed) | "
+                "check 1|0 (compare the rows above the carts on screen with the canvas, slow; `gpu check` = the count so far) | "
+                "flip 0|1 (1 = frames without turned carts are shown the way the night light shows them; A/B, not saved)")
 def _gpu(app, args, reply):
     import pygame
     from .gpu_carts import GPU, STATS0
@@ -155,12 +158,22 @@ def _gpu(app, args, reply):
         gpu_carts.BAND = args[1] == "1"
         GPU._band.clear()
         return reply(f"ok gpu band {args[1]}")
+    if args[:1] == ["check"] and args[1:] in ([], ["0"], ["1"]):
+        from . import gpu_carts
+        c = gpu_carts.CHECK
+        said = f"{c['wrong']} of {c['frames']} frames wrong, worst {c['worst']}" if c else "off"
+        if args[1:]:
+            gpu_carts.CHECK = {"frames": 0, "wrong": 0, "worst": 0} if args[1] == "1" else None
+        return reply(f"ok gpu check {'on' if args[1:] == ['1'] else said}")
+    if len(args) == 2 and args[0] == "flip" and args[1] in ("0", "1"):
+        GPU.flip_all = args[1] == "1"
+        return reply(f"ok gpu flip {args[1]}")
     if len(args) == 2 and args[0] == "side" and args[1] in ("0", "1"):
         from . import tilt3d
         tilt3d.NEIGHBOURS[0] = args[1] == "1"
         return reply(f"ok gpu side {args[1]}")
     if args not in ([], ["status"]):
-        return reply("error gpu takes status, on, off, reset, mode decal|layer, vsync gpu|all|off, band 0|1 or side 0|1")
+        return reply("error gpu takes status, on, off, reset, mode decal|layer, vsync gpu|all|off, band 0|1, side 0|1, check 0|1 or flip 0|1")
     from . import gpu_carts, tilt3d
     st = GPU.stats
     n = st["frames"] or 1
@@ -168,12 +181,78 @@ def _gpu(app, args, reply):
         vs = GPU.vsync()
     except pygame.error:
         vs = None
-    reply(f"ok gpu {'paused' if GPU.paused and GPU.ren else GPU.why} mode={GPU.mode} renderer={GPU.driver or '-'} vsync={GPU.vs_pref}:{vs} ring={GPU.ring} "
+    reply(f"ok gpu {'paused' if GPU.paused and GPU.ren else GPU.state()} mode={GPU.mode} renderer={GPU.driver or '-'} vsync={GPU.vs_pref}:{vs} ring={GPU.ring} "
           f"frames={st['frames']} present_avg_ms={st['ms'] / n:.2f} (upload {st['upload_ms'] / n:.2f} draw {st['draw_ms'] / n:.2f} "
           f"swap {st['swap_ms'] / n:.2f}) uploads={st['uploads']} decals={st['decals']} "
           f"band={'on' if gpu_carts.BAND else 'off'}:{st.get('band_rows', 0) / n:.0f}rows "
           f"side={'on' if tilt3d.NEIGHBOURS[0] else 'off'} pygame={pygame.version.ver} "
           f"sdl={'.'.join(map(str, pygame.get_sdl_version()))} video={pygame.display.get_driver()}")
+
+
+@command("art", "game art on the shelf (art.py): status (blank carts drawn since the last reset, labels waiting) | reset | "
+                "cold (reset + an empty label folder, the kept labels untouched: a first visit) | warm (back to the kept labels) | "
+                "ahead 0|1 (0 = about as before 0.9.18: no art made ahead while scrolling; not saved; A/B in one run)")
+def _art(app, args, reply):
+    from . import art
+    cache = app.renderer.art
+    if args == ["reset"]:
+        cache.standins = 0
+        with cache.loader.lock:
+            cache.loader.done.clear()
+        cache.clear()                        # every cart loads again from the kept labels, so both runs of an A/B start alike
+    elif args in (["cold"], ["warm"]):
+        cache.standins = 0
+        if not cache.cold(args == ["cold"]):
+            return reply("error art: no label folder")
+    elif len(args) == 2 and args[0] == "ahead" and args[1] in ("0", "1"):
+        art.AHEAD[0] = args[1] == "1"
+    elif args:
+        return reply("error art takes nothing, reset, cold, warm, or ahead 0|1")
+    reply(f"ok art{' cold,' if cache._kept_dir else ''} ahead {int(art.AHEAD[0])}, blank carts drawn {cache.standins}, labels waiting {len(cache.loader.busy)}, "
+          f"prepared {cache.prepped}")
+
+
+@command("threads", "every thread of CartShelf with its share of one core since the last `threads` (thread_names.py); names them for top -H")
+def _threads(app, args, reply):
+    import threading
+    from . import thread_names
+    if args:
+        return reply("error threads takes no arguments")
+    for t in threading.enumerate():
+        thread_names.tag(t)
+    now, got = time.monotonic(), thread_names.times()
+    if not got:
+        return reply("error threads: not known on this system")
+    since, _THREADS[:] = list(_THREADS), [now, got]
+    if not since:
+        return reply("ok threads: counting from now; ask again")
+    span, was = max(0.001, now - since[0]), since[1]
+    use = sorted(((s - was.get(n, 0.0)) / span * 100, n) for n, s in got.items())
+    reply(f"ok threads over {span:.1f} s: " + ", ".join(f"{n} {p:.0f}%" for p, n in reversed(use) if p >= 0.5))
+
+
+_THREADS: list = []          # [when, {name: seconds}] at the last `threads`
+
+
+@command("warmth", "the night light (night_light.py): status | 0-100 (not saved) | way auto|gpu|sdl|fill (fill = as before 0.9.18; "
+                   "A/B in one run) | time (what each CPU way costs a frame here)")
+def _warmth(app, args, reply):
+    from . import night_light
+    from .gpu_carts import GPU
+    if len(args) == 1 and args[0].isdecimal() and int(args[0]) <= 100:
+        app.cfg.warmth = int(args[0])            # (the redraw check sees it; config.json keeps the person's own level)
+        return reply(f"ok warmth {app.cfg.warmth}")
+    if len(args) == 2 and args[0] == "way" and args[1] in ("auto", "gpu", "sdl", "fill"):
+        night_light.WAY[0] = None if args[1] == "auto" else args[1]
+        app.redraw.force("night light")
+        return reply(f"ok warmth way {args[1]}")
+    if args == ["time"]:
+        got = night_light.cost(app.canvas, (255, 235, 210))
+        return reply("ok warmth time " + " ".join(f"{k}={ms:.2f}" for k, ms in got.items()) + " (ms a frame)")
+    if args not in ([], ["status"]):
+        return reply("error warmth takes status, 0-100, way auto|gpu|sdl|fill, or time")
+    now = "off" if not app.warmth_tint() else "gpu" if app._tint_due else "canvas"
+    reply(f"ok warmth {app.cfg.warmth} on={now} way={night_light.WAY[0] or 'auto'} gpu={'yes' if GPU.can_show() else GPU.why}")
 
 
 @command("restart", "restart the handheld exactly like START > Quit > Reboot")

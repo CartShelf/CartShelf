@@ -54,7 +54,7 @@ class Theme:
     accent_val: int = 82
     scene: str = "shelf"            # "shelf": wall + wooden shelf, "desk": carts on a desktop, "wall": a painted house wall
     wall_paint: str = "cream"       # the house wall (wall_scene.PAINTS)
-    wall_shelf: str = "sliding"     # the real shelf on the house wall: "sliding", "stationary", or "off" = Stationary edgeless (wall_scene.MOTIONS)
+    wall_shelf: str = "sliding"     # the real shelf on the house wall: "sliding", "stationary", "off" = Stationary edgeless, "room" = 3D room (wall_scene.MOTIONS)
     desk_shelf: str = "off"         # the same on a desk; Stationary edgeless until chosen (owner 2026-11-28: the still shelf on desks too)
     desk_style: str = "wood"        # "wood" (desk_wood below) or one of desk_styles.STYLES
     desk_wood: str = "walnut"
@@ -189,7 +189,11 @@ class Theme:
     def real_shelf(self) -> str:
         """The real shelf (wall_scene.py) in this scene: "off", "sliding" or "stationary"."""
         got = {"wall": self.wall_shelf, "desk": self.desk_shelf}.get(self.scene, "off") if isinstance(self.scene, str) else "off"
-        return got if got in ("off", "sliding", "stationary") else "off"
+        return got if got in ("off", "sliding", "stationary") else "off"   # "room" (the 3D room, room.py): the still band's ways
+
+    def room(self) -> bool:
+        """The 3D room (room.py, owner 2026-12-21): the house wall's Real shelf "3D room"."""
+        return self.scene == "wall" and self.wall_shelf == "room"
 
     def wood(self) -> tuple:
         h, s, v = WOODS.get(self.shelf_wood, (self.shelf_hue, self.shelf_sat, self.shelf_val))

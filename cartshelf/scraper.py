@@ -115,6 +115,8 @@ DEFAULT_MEDIA_ORDER = ("support-texture", "support-2D", "box-2D")
 PHYSICAL_MEDIA = ("support-texture", "support-2D")   # a scan of the real cart / disc / label (not box art)
 SS_ASKED = "ss2:"  # art_asked.json: "ss2:<game key>" = ScreenScraper was asked for this game's real media, both scans (signed in;
                    # "ss:" was the first pass, main scan only: those games are asked once more for the second scan)
+PORT_ASKED = "port:"   # art_asked.json: "port:<game key>" = a port was looked up as its console game (port_origins.py, 2026-12-22;
+                       # ports asked before that had nothing found and are asked once more)
 SECOND_NAME = "ss-label"   # a disc's label scan, the second picture: cartphotos/<system>/<rom>/ss-label.png (Cart Studio's extras)
 REGION_ORDER = ("us", "wor", "eu", "ss", "uk", "jp")
 DISC_SYSTEMS = {"psx", "pcenginecd", "segacd", "saturn", "dreamcast", "psp", "ps2", "gc", "wii", "wiiu", "ps3", "xbox"}
@@ -254,6 +256,30 @@ class ScreenScraper:
                           crc=rom.crc, md5=rom.md5, sha1=rom.sha1)
         return media_list(text) if text else []
 
+    def search(self, name: str) -> list:
+        """ScreenScraper's search for `name` on every system (a port's console original: port_origins.py): [(our system id or
+        "", {"names": [...], "medias": [...]})], best match first. Parsed whole on the job's thread (one answer per port,
+        asked once: not media_list's every-game case)."""
+        text = self._text("jeuRecherche.php", recherche=name)
+        if not text:
+            return []
+        try:
+            games = (json.loads(text).get("response") or {}).get("jeux") or []
+        except (ValueError, AttributeError):
+            raise ScrapeError(f"ScreenScraper sent something unexpected: {text[:120]}") from None
+        ours = {}
+        for sid, ss_id in SS_SYSTEMS.items():
+            ours.setdefault(str(ss_id), sid)
+        out = []
+        for g in games:
+            if not isinstance(g, dict) or not g.get("id"):
+                continue
+            ss_id = str((g.get("systeme") or {}).get("id", ""))
+            names = [n.get("text", "") for n in g.get("noms") or [] if isinstance(n, dict)]
+            medias = [{k: m.get(k) for k in ("type", "url", "region")} for m in g.get("medias") or [] if isinstance(m, dict)]
+            out.append((ours.get(ss_id, ""), {"names": names, "medias": medias}))
+        return out
+
 
 _MEDIA = None
 
@@ -290,6 +316,33 @@ def pick_media(medias: list, order) -> dict | None:
         found.sort(key=lambda m: rank.get(m.get("region", ""), len(rank)))
         return found[0]
     return None
+
+
+def media_candidates(medias: list, order) -> list:
+    """Every media of the types in `order`, type by type, each in region order (pick_media's first is the first here)."""
+    rank = {r: i for i, r in enumerate(REGION_ORDER)}
+    out = []
+    for kind in order:
+        found = [m for m in medias if m.get("type") == kind and m.get("url")]
+        found.sort(key=lambda m: rank.get(m.get("region", ""), len(rank)))
+        out += found
+    return out
+
+
+def fetch_media(get, medias: list, order, what: str = "") -> tuple:
+    """(media, picture bytes) of the first media in `order`, or (None, None). A scan of the real cart / disc
+    that is a store or download card is skipped for the next one (store_cards.py, owner 2026-12-22): the game's other cart
+    pictures first, then the next kind (box art)."""
+    from . import store_cards
+    for media in media_candidates(medias, order):
+        status, data = get(media["url"])
+        if status != 200 or not image_ext(data):
+            return None, None                    # (as before: no second request when the site doesn't give a picture)
+        if media.get("type") in PHYSICAL_MEDIA and store_cards.is_store_card(data):
+            log.info("store card skipped%s (%s, %s)", f" for {what}" if what else "", media.get("type"), media.get("region", ""))
+            continue
+        return media, data
+    return None, None
 
 
 # -- TheGamesDB ---------------------------------------------------------------
@@ -472,6 +525,18 @@ def existing_label(labels_dir: Path, game) -> Path | None:
     return None
 
 
+def _write(target: Path, data: bytes) -> None:
+    """A picture written whole (a .part file first), the other picture type of the same name removed."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".part")
+    tmp.write_bytes(data)
+    from . import safe_fs
+    safe_fs.replace(tmp, target)
+    for other in LABEL_EXTS:
+        if other != target.suffix:
+            target.with_suffix(other).unlink(missing_ok=True)
+
+
 def save_label(labels_dir: Path, game, data: bytes, kind: str = "label") -> Path:
     ext = image_ext(data)
     if not ext:
@@ -518,6 +583,9 @@ class ScrapeJob(threading.Thread):
         self.logos = logos     # also the game's logo for the logo label (logo_label.py), where box art is its best picture
         self.auto = auto       # started by CartShelf itself (App._auto_art): quiet, and gives up when there's no network
         self.asked = []        # keys of the games this job asked the sites about (found or not): App keeps them in art_asked
+        self.on_asked = None   # called on this thread with each game's new keys as its answer comes in (App._remember_asked:
+                               # SP 6 2026-12-22, a restart mid-run asked every game again from the first)
+        self._flushed = 0
         self.labels_dir = labels_dir
         self.force = force
         self.get = get
@@ -531,6 +599,17 @@ class ScrapeJob(threading.Thread):
 
     def cancel(self):
         self._cancel.set()
+
+    def _flush_asked(self) -> None:
+        """The keys asked since the last call, handed to on_asked (saved at once, so a restart carries on where it stopped). A
+        game whose lookup failed on the network never got its keys: it is asked again."""
+        new = self.asked[self._flushed:]
+        self._flushed = len(self.asked)
+        if new and self.on_asked is not None:
+            try:
+                self.on_asked(new)
+            except Exception:                   # (saving never stops the downloads)
+                log.exception("art_asked not saved")
 
     def media_order(self, game) -> tuple:
         return MEDIA_ORDER.get(game.system.media, DEFAULT_MEDIA_ORDER)
@@ -551,11 +630,9 @@ class ScrapeJob(threading.Thread):
             order = self.media_order(game)
             if physical_only:
                 order = tuple(k for k in order if k in PHYSICAL_MEDIA)
-            media = pick_media(medias, order)
+            media, data = fetch_media(self.get, medias, order, game.key)
             if media:
-                status, data = self.get(media["url"])
-                if status == 200 and image_ext(data):
-                    return data, SS_KINDS.get(media.get("type"), "art")
+                return data, SS_KINDS.get(media.get("type"), "art")
         if physical_only:
             return None, None
         if self.tgdb and game.system.id in TGDB_PLATFORMS:
@@ -608,11 +685,8 @@ class ScrapeJob(threading.Thread):
         medias = getattr(self, "_medias", None) or []
         if kind is None or self.has_second(game):
             return False
-        media = pick_media(medias, (kind,))
-        if not media:
-            return False
-        status, data = self.get(media["url"])
-        ext = image_ext(data) if status == 200 else None
+        media, data = fetch_media(self.get, medias, (kind,), game.key)
+        ext = image_ext(data) if media else None
         if not ext:
             return False
         t = self.second_target(game, kind)
@@ -649,15 +723,92 @@ class ScrapeJob(threading.Thread):
                 return False, have
         return False, None
 
+    @staticmethod
+    def _origin(game):
+        from . import port_origins
+        return port_origins.is_candidate(game) or None
+
+    def port_targets(self, game) -> tuple:
+        """(the folder of its real disc / cart pictures, box art's path without its extension): cartphotos/ports/<rom>/, where
+        shape-<media>.png gives the port that console's shape (shapes.real_shape), and boxart/ports/<rom>."""
+        stem = rom_stem(game.path)
+        return kind_dir(self.labels_dir, "cart") / game.system.id / stem, kind_dir(self.labels_dir, "art") / game.system.id / stem
+
+    def _port(self, game, p) -> None:
+        """A port named as a console game (owner 2026-12-22; port_origins.find): its real disc / cart scan
+        (ScreenScraper's support-2D, signed in) and its box art. Never over a picture the user put there: with any shape-*
+        picture already there no scan is saved, whatever `force` says; box art is CartShelf's own download (boxart/), redone
+        only with force (This game > Download art, Replace all art). No whole-name match: nothing changes."""
+        from . import port_origins
+        from .library import SHAPE_CART_PREFIX
+        folder, box = self.port_targets(game)
+        try:
+            has_shape = any(f.name.casefold().startswith(SHAPE_CART_PREFIX) for f in folder.iterdir())
+        except OSError:
+            has_shape = False
+        has_box = any(box.with_name(box.name + e).is_file() for e in LABEL_EXTS)
+        need_shape, need_box = not has_shape and self.ss is not None, not has_box or self.force
+        if not need_shape and not need_box:
+            p.skipped += 1
+            return
+        match = None
+        try:
+            match = port_origins.find(game, self.ss, self.libretro)
+        except StopScraping as exc:
+            if not self.auto:
+                raise
+            log.warning("ScreenScraper stopped (%s): the rest from libretro", exc)
+            self.ss = None
+            match = port_origins.find(game, None, self.libretro)
+        self.asked += [game.key, PORT_ASKED + game.key] + ([SS_ASKED + game.key] if self.ss else [])
+        if match is None:
+            log.info("no console game named as %s", game.key)
+            p.missing += 1
+            return
+        found = False
+        if need_shape:
+            media, data = fetch_media(self.get, match.medias, ("support-2D",), game.key)
+            if media:
+                ext = image_ext(data)
+                if ext:
+                    _write(folder / (SHAPE_CART_PREFIX + match.media + ext), data)
+                    found = True
+                    log.info("%s scan saved for %s (as the %s game)", match.media, game.key, match.system)
+        if need_box:
+            data = match.box
+            media = None if data else pick_media(match.medias, ("box-2D",))
+            if media:
+                status, data = self.get(media["url"])
+                data = data if status == 200 and image_ext(data) else None
+            if data:
+                save_label(self.labels_dir, game, data, "art")
+                found = True
+                log.info("box art saved for %s (as the %s game)", game.key, match.system)
+        if found:
+            p.found += 1
+        else:
+            p.missing += 1
+
     def run(self):
         p = self.progress
         offline = 0
         try:
             for game in self.games:
+                self._flush_asked()
                 if self._cancel.is_set():
                     p.message = "Stopped"
                     break
                 p.current = game.title
+                if self._origin(game):          # a port named as a console game: scraped as that game (port_origins.py)
+                    try:
+                        self._port(game, p)
+                    except StopScraping:
+                        raise
+                    except (ScrapeError, OSError) as exc:
+                        p.errors += 1
+                        log.warning("art for %s failed: %s", game.key, exc)
+                    p.done += 1
+                    continue
                 look, have = self._todo(game)
                 if not look and have is None:
                     p.skipped += 1
@@ -725,6 +876,7 @@ class ScrapeJob(threading.Thread):
         except StopScraping as exc:
             p.message = str(exc)
             log.warning("art download stopped: %s", exc)
+        self._flush_asked()
         if not p.message:
             p.message = (f"Art: {p.found} new, {p.missing} not found"
                          + (f", {p.errors} failed" if p.errors else ""))
@@ -780,26 +932,37 @@ class ArtFetch(threading.Thread):
 
     def run(self):
         game = self.game
+        from . import port_origins
         try:
-            if self.ss and game.system.id in SS_SYSTEMS:
+            system, stem, medias = game.system.id, rom_stem(game.path), None
+            if port_origins.is_candidate(game):     # a port named as a console game: that game's pictures (owner 2026-12-22)
                 try:
-                    medias = self.ss.medias(game.system.id, rom_info(game.path, game.system.id))
+                    match = port_origins.find(game, self.ss, self.libretro)
+                except StopScraping as exc:
+                    log.warning("ScreenScraper stopped (%s): libretro only", exc)
+                    self.message = str(exc)
+                    match = port_origins.find(game, None, self.libretro)
+                if match is None:
+                    system, medias = "", []
+                else:
+                    system, medias = match.system, match.medias
+                    stem = match.libretro or f"{match.name} (USA)"
+            elif self.ss and system in SS_SYSTEMS:
+                try:
+                    medias = self.ss.medias(system, rom_info(game.path, system))
                 except StopScraping as exc:
                     log.warning("ScreenScraper stopped (%s): libretro only", exc)
                     self.message, medias = str(exc), []
-                for kind in self.kinds:
-                    if self._cancel.is_set():
-                        break
-                    media = pick_media(medias, (kind,))
-                    if media:
-                        status, data = self.get(media["url"])
-                        if status == 200:
-                            self._save(kind, data)
-            stem = rom_stem(game.path)
             for kind in self.kinds:
-                if self._cancel.is_set() or kind in self.found or kind not in LIBRETRO_KINDS:
+                if self._cancel.is_set() or not medias:
+                    break
+                media, data = fetch_media(self.get, medias, (kind,), game.key)
+                if media:
+                    self._save(kind, data)
+            for kind in self.kinds:
+                if self._cancel.is_set() or kind in self.found or kind not in LIBRETRO_KINDS or not system:
                     continue
-                data = self.libretro.fetch(game.system.id, stem, LIBRETRO_KINDS[kind])
+                data = self.libretro.fetch(system, stem, LIBRETRO_KINDS[kind])
                 if data:
                     self._save(kind, data)
         except (ScrapeError, OSError) as exc:

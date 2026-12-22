@@ -39,6 +39,7 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 STICKERS = ("heart", "star5", "rocket", "ghost", "alien")   # the owner-approved five, each once
+WINDOW = "window"    # the window light (window_light.py, owner 2026-12-21): on the sheet like a sticker, never turned or peeled
 GRID = 8
 LEFT, RIGHT, TOP, BOTTOM = 40, 680, 40, 360    # centres: the whole sticker (~70 px) on screen, above the title line
 TURN = 15
@@ -51,6 +52,9 @@ GLIDE = ((0, GRID), (3, 2 * GRID), (6, 4 * GRID), (9, 6 * GRID))
 HELD_GAP = 0.15     # presses further apart than this are taps, not a held D-pad: the run starts over
 START = (360, 200)                                          # where a new sticker appears
 POSTER = "poster"                                           # the sheet's tile that opens the poster picker
+BEHIND = ("window",)                                        # behind everything: anything may sit on it (the window light, 3D room)
+STYLE = "style:"                                            # the style picker's items: "style:<shape>" (poster_look.SHAPES)
+GAME = "game:"         # the poster picker's "a game's art" item: the game first, then its styles (poster_pick.py, owner 12-22)
 POSTER_TURN = 5                                             # posters turn in smaller steps (owner: "rotate them if needed")
 
 
@@ -73,6 +77,8 @@ class Placement:
     angle: int = 0
     peel: bool = False
     size: float = 1.0
+    shape: str = ""             # a poster's style (poster_look.SHAPES; "" = its art's own shape), owner 2026-12-21
+    art: str = ""               # a poster's chosen picture (poster_pick.py; "" = its game's own art)
 
     def clamp(self) -> "Placement":
         from .poster import is_poster
@@ -81,12 +87,15 @@ class Placement:
             self.x, self.y = snap(self.x, LEFT, RIGHT), snap(self.y, TOP, BOTTOM)
             self.angle = int(round(int(self.angle) / POSTER_TURN) * POSTER_TURN) % 360
             self.peel = False
+            from .poster_look import SHAPES
+            self.shape = self.shape if self.shape in SHAPES else ""
+            self.art = self.art if isinstance(self.art, str) else ""
             return self
         more = round(HALF * max(0.0, self.size - 1))
         self.x = snap(self.x, LEFT + more, RIGHT - more)
         self.y = snap(self.y, TOP + more, BOTTOM - more)
         self.angle = int(round(int(self.angle) / TURN) * TURN) % 360
-        return self
+        return _still(self)
 
 
 class Upright(Placement):
@@ -97,7 +106,14 @@ class Upright(Placement):
         self.size = a_size(self.size)
         self.x, self.y = (int(max(0, min(FULL, round(v)))) for v in (self.x, self.y))
         self.angle = int(round(int(self.angle) / TURN) * TURN) % 360
-        return self
+        return _still(self)
+
+
+def _still(p):
+    """The window light never turns or peels (owner 2026-12-21)."""
+    if p.sticker == WINDOW:
+        p.angle, p.peel = 0, False
+    return p
 
 
 def path_for(data_dir) -> Path:
@@ -148,10 +164,11 @@ def _list(items, kind, posters: bool = False) -> list:
         try:
             p = kind(str(item["sticker"]), int(item["x"]), int(item["y"]),
                      int(item.get("angle", 0)), bool(item.get("peel", False)),
-                     item.get("size", 1.0) if (kind is Upright or posters) else 1.0).clamp()
+                     item.get("size", 1.0) if (kind is Upright or posters) else 1.0,
+                     *((str(item.get("shape", "") or ""), str(item.get("art", "") or "")) if posters else ())).clamp()
         except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
             continue
-        ok = is_poster(p.sticker) and len(out) < MAX if posters else (p.sticker in STICKERS or is_own(p.sticker))   # (own: own_stickers.py)
+        ok = is_poster(p.sticker) and len(out) < MAX if posters else (p.sticker in STICKERS or p.sticker == WINDOW or is_own(p.sticker))   # (own: own_stickers.py)
         if ok and p.sticker not in seen:   # each sticker (and poster) once
             seen.add(p.sticker)
             out.append(p)
@@ -197,12 +214,12 @@ def save(path: Path, placements: list, upright: list | None = None) -> None:
         posters = [p for p in placements if is_poster(p.sticker)]
         placements = stickers_only(placements)
         more["sizes"] = {p.sticker: p.size for p in placements if p.size != 1.0}
-        more["posters"] = [asdict(p) for p in posters]
+        more["posters"] = [{k: v for k, v in asdict(p).items() if v != "" or k not in ("shape", "art")} for p in posters]
         if upright is not None:
-            more["upright"] = [asdict(p) for p in upright]
+            more["upright"] = [{k: v for k, v in asdict(p).items() if k not in ("shape", "art")} for p in upright]
         more = {k: v for k, v in more.items() if v or k not in ("sizes", "posters")}
         data = {k: v for k, v in raw.items() if k not in ("version", "stickers", "more")}
-        data = {"version": 1, "stickers": [{k: v for k, v in asdict(p).items() if k != "size"} for p in placements], **data}
+        data = {"version": 1, "stickers": [{k: v for k, v in asdict(p).items() if k not in ("size", "shape", "art")} for p in placements], **data}
         copy = path.with_name("desk_more.json")
         files = [(path, data)]
         if more or "more" in raw or copy.exists():          # (nothing new used: the file is as it always was)
@@ -224,15 +241,25 @@ def save(path: Path, placements: list, upright: list | None = None) -> None:
 class Editor:
     """The desk editor (Theme > Desk stickers)."""
 
-    def __init__(self, placements: list, clock=time.monotonic, field=None, posters=None, own=()):
+    def __init__(self, placements: list, clock=time.monotonic, field=None, posters=None, own=(), rotating: bool = True, styles: bool = False,
+                 outline=None, window: bool = False):
         """`posters`: the game keys that have art, for the picker (poster.Source.order); None = no posters here (the handheld,
         an upright phone's places): the sheet has the stickers only."""
         self.clock = clock
+        self.window = window                      # the window light on the sheet: the 3D room only (window_light.follow)
         self.field = field                        # an upright phone's free band (android/desk_touch.py); None = the desk as always
         self.kind = Placement if field is None else Upright
         self.start = START if field is None else (FULL // 2, FULL // 2)
         self.posters = None if field is not None else posters
         self.own = list(own or ())                 # the user's own stickers (own_stickers.names(), read as the editor opens)
+        self.rotating = rotating                   # "Rotating" in the poster picker (not on the handheld: its fades keep frames drawing)
+        self.styles = styles                       # the picker shows the poster styles (owner 12-21): A = choose a game on the shelf;
+                                                   # X on a poster steps through the styles
+        self.want = None                           # the style chosen there, while the app has the game and art picked (poster_pick.py)
+        self.fits_style = None                     # (placement, shape) -> its picture fills that style (the app: poster_pick.placed_fits)
+        self.outline = outline                     # placement -> (pygame.Mask, (x, y)): its real shape on the wall; None = no overlap
+                                                   # check (owner 12-21: stickers and posters never overlap each other; the window
+                                                   # light isn't a placement, so anything may sit on it)
         if self.posters is None:
             placements = stickers_only(placements)
         self.placements = [self.kind(**asdict(p)) for p in placements]
@@ -255,14 +282,43 @@ class Editor:
 
     @property
     def sheet_items(self) -> list:
-        """The sheet's tiles: the five stickers, the user's own (own_stickers.py), then "Poster" where posters can go."""
-        return list(STICKERS) + self.own + ([POSTER] if self.posters is not None else [])
+        """The sheet's tiles: the five stickers, the user's own (own_stickers.py), the window light (3D room), then "Poster" where posters can go."""
+        return list(STICKERS) + self.own + ([WINDOW] if self.window else []) + ([POSTER] if self.posters is not None else [])
 
     @property
     def pick_items(self) -> list:
-        """The poster picker's choices: "Rotating" (a new one), then each game with art (its poster name)."""
+        """The poster picker's choices. Styles (`styles`, owner 12-21): each poster style ("style:<shape>"), then "Rotating" where it
+        goes. Else the old list: "Rotating" (a new one), then each game with art (its poster name)."""
         from .poster import ROTATING, for_game
-        return [ROTATING] + [for_game(k) for k in (self.posters or ())]
+        if self.styles:                          # the game first, its styles after (poster_pick.py, owner 12-22)
+            return [GAME] + ([ROTATING] if self.rotating else [])
+        return ([ROTATING] if self.rotating else []) + [for_game(k) for k in (self.posters or ())]
+
+    def put_poster(self, key: str, shape: str = "", art: str = "") -> bool:
+        """The game picked on the shelf (poster_pick.py): its poster in that style and picture, held to be placed. Already up:
+        that one takes the new style and picture and is lifted. False (and a message) at MAX posters."""
+        from .poster import MAX, for_game
+        name = for_game(key)
+        self.picking = self.sheet = False
+        self.want = None
+        if self.placed(name):
+            self.selected = next(i for i, p in enumerate(self.placements) if p.sticker == name)
+            p = self.chosen
+            if self._apart(lambda: (setattr(p, "shape", shape), setattr(p, "art", art), p.clamp())):
+                self.message = "Already up: moving it"
+            else:
+                p.art = art                                # (the new picture at least; the style would overlap)
+                self.message = "Already up: that style would overlap, kept its style"
+            self.changed = True
+        elif self.poster_count() >= MAX:
+            self.message = f"{MAX} posters at most: remove one first"
+            return False
+        else:
+            self._add(name)
+            self.chosen.shape, self.chosen.art = shape, art
+            self.chosen.clamp()
+        self._lift()
+        return True
 
     def poster_count(self) -> int:
         from .poster import is_poster
@@ -291,6 +347,8 @@ class Editor:
         if a in ("left", "right"):
             self.sheet_sel = (self.sheet_sel + (1 if a == "right" else -1)) % len(items)
         elif a == "a" and items[self.sheet_sel] == POSTER:
+            if self.styles and not self.rotating:     # nothing else to choose there: straight to the game (owner 12-22)
+                return self._to_game()
             self.picking = True
         elif a == "a":
             name = items[self.sheet_sel]
@@ -313,6 +371,8 @@ class Editor:
             self.pick_sel = (self.pick_sel + (1 if a == "right" else -1)) % len(items)
         elif a in ("l", "r"):
             self.pick_sel = max(0, min(len(items) - 1, self.pick_sel + (10 if a == "r" else -10)))
+        elif a == "a" and items[self.pick_sel] == GAME:
+            return self._to_game()
         elif a == "a":
             name = items[self.pick_sel]
             if name != ROTATING and self.placed(name):       # that game's poster is up already: lift it
@@ -329,6 +389,15 @@ class Editor:
             self.picking = False                     # back to the stickers and the Poster tile
         return None
 
+    def _to_game(self):
+        """The app: back to the shelf to choose the game, then its style and picture (poster_pick.py)."""
+        from .poster import MAX
+        if self.poster_count() >= MAX:
+            self.message = f"{MAX} posters at most: remove one first"
+            return None
+        self.want = None
+        return "poster_game"
+
     def _held_action(self, a: str):
         p = self.chosen
         if a in ("up", "down", "left", "right"):
@@ -341,9 +410,15 @@ class Editor:
             dy = {"up": -step, "down": step}.get(a, 0)
             if self.field is not None:
                 dx, dy = self.field.way(p, dx, dy)
-            p.x, p.y = p.x + dx, p.y + dy
-            p.clamp()
-            self.changed = True
+            while True:                  # up to the next one's edge: a shorter step when the whole one would overlap
+                if self._apart(lambda: (setattr(p, "x", p.x + dx), setattr(p, "y", p.y + dy), p.clamp())):
+                    self.changed = True
+                    break
+                if max(abs(dx), abs(dy)) <= GRID:
+                    break
+                dx, dy = (dx // 2 // GRID * GRID if dx else 0), (dy // 2 // GRID * GRID if dy else 0)
+                dx = dx or (GRID if a == "right" else -GRID if a == "left" else 0)
+                dy = dy or (GRID if a == "down" else -GRID if a == "up" else 0)
         elif a in ("l", "r"):
             self.turn(1 if a == "r" else -1)
         elif a == "select":
@@ -362,7 +437,11 @@ class Editor:
         return None
 
     def _free_action(self, a: str):
-        if a in ("up", "down", "left", "right"):
+        if a in ("l", "r") and self.placements:      # the strip of what's on the wall (left to right): the next / last one
+            order = self.wall_order()
+            at = order.index(self.selected) if self.selected in order else -1
+            self.selected = order[(at + (1 if a == "r" else -1)) % len(order)]
+        elif a in ("up", "down", "left", "right"):
             nxt = self._nearest_towards(a)
             if nxt is not None:
                 self.selected = nxt
@@ -385,34 +464,62 @@ class Editor:
     def turn(self, steps: int):
         from .poster import is_poster
         p = self.chosen
+        if p is not None and p.sticker == WINDOW:                   # the window light never turns (owner 2026-12-21)
+            self.message = "The window stays straight"
+            return
         if p is not None:
-            if is_poster(p.sticker):
-                p.angle += steps * POSTER_TURN
-                p.clamp()
-            else:
-                p.angle = (p.angle + steps * TURN) % 360
-            self.changed = True
+            def go():
+                if is_poster(p.sticker):
+                    p.angle += steps * POSTER_TURN
+                    p.clamp()
+                else:
+                    p.angle = (p.angle + steps * TURN) % 360
+            if self._apart(go):
+                self.changed = True
 
     def straighten(self):
         """Straight again (angle 0)."""
         p = self.chosen
+        if p is not None and p.sticker == WINDOW:
+            return
         if p is not None:
-            self.changed = self.changed or p.angle != 0
-            p.angle = 0
-            self.message = "Straight"
+            was = p.angle
+            if self._apart(lambda: setattr(p, "angle", 0)):
+                self.changed = self.changed or was != 0
+                self.message = "Straight"
 
     def resize(self, steps: int):
         p = self.chosen
         if p is not None:
-            was, p.size = p.size, p.size + steps * SIZE_STEP
-            p.clamp()
-            self.changed = self.changed or p.size != was
-            self.message = f"Size {round(p.size * 100)} %"
+            was = p.size
+            if self._apart(lambda: (setattr(p, "size", p.size + steps * SIZE_STEP), p.clamp())):
+                self.changed = self.changed or p.size != was
+                self.message = f"Size {round(p.size * 100)} %"
 
     def fold(self):
-        from .poster import is_poster
-        if self.chosen is not None and is_poster(self.chosen.sticker):
+        """X: a sticker's corner peels; a poster (in the style editor) takes the next style."""
+        from .poster import is_poster, is_rotating
+        if self.chosen is not None and is_poster(self.chosen.sticker) and self.styles and not is_rotating(self.chosen.sticker):
+            from .poster_look import SHAPES, SHAPE_NAMES
+            p = self.chosen
+            start = SHAPES.index(p.shape) if p.shape in SHAPES else -1
+            for k in range(1, len(SHAPES)):                 # the next style that fits here (SP 6 t1: a wider one that would overlap
+                nxt = SHAPES[(start + k) % len(SHAPES)]     # a neighbour was refused and X seemed to do nothing): skip it
+                if self.fits_style is not None and not self.fits_style(p, nxt):
+                    continue                                # (its picture doesn't fill that style: owner 12-22, no filler)
+                if self._apart(lambda: setattr(p, "shape", nxt)):
+                    self.changed = True
+                    skipped = k - 1
+                    self.message = SHAPE_NAMES[p.shape] + (f"  ({skipped} skipped: too big here)" if skipped else "")
+                    log.info("poster style -> %s (%d skipped: they'd overlap)", p.shape or "own", skipped)
+                    break
+            else:
+                self.message = "No other style fits here: move it to more space"
+                log.info("poster style: none other fits without overlapping")
+        elif self.chosen is not None and is_poster(self.chosen.sticker):
             self.message = "Posters lie flat"
+        elif self.chosen is not None and self.chosen.sticker == WINDOW:
+            self.message = "Light can't peel"
         elif self.chosen is not None:
             self.chosen.peel = not self.chosen.peel
             self.changed = True
@@ -428,6 +535,67 @@ class Editor:
         self.placements.append(self.kind(name, *self.start).clamp())
         self.selected = len(self.placements) - 1
         self.changed = True
+        self._free_spot()
+
+    # -- never on top of each other (owner 2026-12-21) -----------------------------------------------------------------------
+
+    def _overlap(self, i: int) -> int:
+        """How much of the placement i overlaps the others (pixels of their real shapes); 0 without an outline."""
+        if self.outline is None or i is None or self.placements[i].sticker in BEHIND:
+            return 0
+        try:
+            mine = self.outline(self.placements[i])
+            if mine is None:
+                return 0
+            total = 0
+            for k, other in enumerate(self.placements):
+                if k == i or other.sticker in BEHIND:
+                    continue
+                theirs = self.outline(other)
+                if theirs is None:
+                    continue
+                total += mine[0].overlap_area(theirs[0], (theirs[1][0] - mine[1][0], theirs[1][1] - mine[1][1]))
+            return total
+        except Exception:  # noqa: BLE001 - a shape that can't be told never blocks the editor
+            return 0
+
+    def _apart(self, change) -> bool:
+        """Make `change` to the chosen one if it overlaps nothing after it, or less than before (a wall saved with overlaps: they
+        can be pulled apart, never pushed further in). False = undone, with a message."""
+        p = self.chosen
+        if p is None:
+            return False
+        before = asdict(p)
+        was = self._overlap(self.selected)
+        change()
+        now = self._overlap(self.selected)
+        if now and now >= was:
+            for k, v in before.items():
+                setattr(p, k, v)
+            self.message = "Stickers and posters can't overlap"
+            return False
+        return True
+
+    def _free_spot(self) -> None:
+        """A new one: where it appears, else the nearest free place round it (left to right, then further out)."""
+        if not self._overlap(self.selected):
+            return
+        p = self.chosen
+        x0, y0 = p.x, p.y
+        for r in range(1, 40):
+            ring = [(dx, dy) for dx in range(-r, r + 1) for dy in range(-r, r + 1) if max(abs(dx), abs(dy)) == r]
+            for dx, dy in sorted(ring, key=lambda d: (d[0] ** 2 + d[1] ** 2, d[1], d[0])):
+                p.x, p.y = x0 + dx * 2 * GRID, y0 + dy * 2 * GRID
+                p.clamp()
+                if not self._overlap(self.selected):
+                    return
+        p.x, p.y = x0, y0
+        p.clamp()
+        self.message = "No free space: move something first"
+
+    def wall_order(self) -> list:
+        """The placements left to right (then top to bottom): the order of the strip along the bottom."""
+        return sorted(range(len(self.placements)), key=lambda i: (self.placements[i].x, self.placements[i].y, i))
 
     # -- helpers ------------------------------------------------------------------------------
 

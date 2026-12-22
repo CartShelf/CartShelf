@@ -230,6 +230,16 @@ def move_angles(d_rest: int) -> list:
 _baked: OrderedDict = OrderedDict()     # (game key, distance, size) whose one-step turns are all made
 
 
+def make(ref, key, media: str, yaw: float, pitch: float, dim: bool = False) -> bool:
+    """This turn, whatever the frame's budget; False = it was there already."""
+    qy, qp = _q(yaw), _q(pitch)
+    if (key, ref.get_width(), qy, qp) in _cache:
+        return False
+    new_frame()
+    _get(ref, key, media, qy, qp, dim=dim)
+    return True
+
+
 def prebake(gkey, d_rest: int, ref_h: float, media: str, picture) -> bool:
     """While the shelf stands still: make the next turn a one-step move will need for this game (`picture(dim)`
     gives its picture at the picked size), at most the frame's budget. True = all of its turns are made (nothing

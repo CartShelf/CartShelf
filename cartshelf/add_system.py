@@ -112,7 +112,8 @@ def this_hideable(app, system):
     from . import art_download
     art = art_download.menus()
     menu = Menu(THIS, [info("System", lambda: system.name), info("Games", lambda: str(n))]
-                + ([art.system_row(app, system)] if art is not None and n and system.id != "ports" else [])   # (owner 2026-12-21)
+                + ([art.system_row(app, system)] if art is not None and n and any(map(art.can_download, app.library.get(system.id, [])))
+                   else [])   # (owner 2026-12-21)
                 + [Item("Hide this system", action=lambda: set_hidden(app, system, True), close=True, help=HIDE_HELP)])
     menu.pictures = [system.id] * 3
     return menu

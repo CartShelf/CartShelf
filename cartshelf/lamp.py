@@ -43,6 +43,7 @@ class Lamp:
     shown: float = 0.0                 # how far it has closed
     ready: dict = field(default_factory=dict)      # SP: level's number -> its picture, made ahead
     soft: bool = False                 # the PC's values
+    tint_due: tuple | None = None      # the night light's colour `still` hasn't got (App._tint_due)
 
 
 def _here(app, under: bool = False) -> bool:
@@ -118,6 +119,9 @@ def ahead(app) -> None:
         if round(q * 200) not in m.ready:
             m.ready[round(q * 200)] = picture(m, q)
             return
+    if app.mode == "shelf":
+        from . import shelf_fx
+        shelf_fx.rest_turns(app)               # the carts beside it are the CPU's under the spotlight (ui._shade_over)
 
 
 def moving(app) -> bool:
@@ -249,6 +253,7 @@ def still(app) -> bool:
         m.still = None                 # whole frame, which makes the picture again
         return False
     app.canvas.blit(m.still, (0, 0))
+    app._tint_due = getattr(m, "tint_due", None)
     return True
 
 
@@ -262,5 +267,6 @@ def draw(app) -> bool:
         app.canvas.blit(picture(m, q), (0, 0), special_flags=pygame.BLEND_RGB_MULT)
     if q >= 1 and m.woke is None and app.video is None:            # (a video snap plays on in the dark)
         m.still = app.canvas.copy()
+        m.tint_due = getattr(app, "_tint_due", None)
         m.clock = _clock(app)
     return True

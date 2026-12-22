@@ -23,7 +23,7 @@ import math
 
 import pygame
 
-from . import badges, logo, own_stickers, pointer, poster, poster_look, scale
+from . import badges, logo, own_stickers, pointer, poster, poster_look, scale, window_light
 from . import menu_look as ml
 from .art import text
 from .scale import px as P
@@ -47,7 +47,7 @@ DARK = {"K": (44, 44, 54)}
 STICKERS = ["heart", "star5", "rocket", "ghost", "alien"]
 COLOURS = {"heart": (232, 84, 96), "star5": (244, 196, 64), "rocket": (90, 140, 220),
            "ghost": (176, 170, 214), "alien": (120, 200, 110)}
-NAMES = {"heart": "Heart", "star5": "Star", "rocket": "Rocket", "ghost": "Ghost", "alien": "Alien"}
+NAMES = {"heart": "Heart", "star5": "Star", "rocket": "Rocket", "ghost": "Ghost", "alien": "Alien", "window": window_light.TITLE}
 
 _cache: dict = {}
 
@@ -149,6 +149,8 @@ def sticker(name: str, peel: bool = False) -> pygame.Surface | None:
     """One sticker, unrotated, with its die-cut border (and folded corner when peeled). An own sticker (own_stickers.py): its picture
     fitted to a built-in's size with the same border, made once; None when its file is gone. One with its own light edge (own_edge)
     gets no second border: it's fitted to a bordered built-in's whole size instead."""
+    if window_light.is_window(name):
+        return window_light.picture()
     if own_stickers.is_own(name):
         tag, pic = _own(name)
         if pic is None:
@@ -210,11 +212,13 @@ def _fold(s: pygame.Surface) -> pygame.Surface:
 _sized: dict = {}           # stickers at another size, and their shadows: a pinch makes many, so the others' cache never fills with them
 
 
-def placed(name: str, angle: float, peel: bool, size: float = 1.0) -> pygame.Surface | None:
+def placed(name: str, angle: float, peel: bool, size: float = 1.0, shape: str = "", art: str = "") -> pygame.Surface | None:
     """A sticker turned to its angle (cached per 15 degree step, and per size step); a poster as it is now. None: an own sticker whose
     file is gone (nothing is drawn)."""
     if poster.is_poster(name):
-        return poster_look.placed(name, angle, size)
+        return poster_look.placed(name, angle, size, shape, art)
+    if window_light.is_window(name):             # soft light, never turned
+        return window_light.picture(size)
     tag = None
     if own_stickers.is_own(name):
         tag = _own(name)[0]
@@ -244,9 +248,13 @@ def _shadow(surf):
     return _keep(("shadow", id(surf)), lambda: _dark(surf))
 
 
-def draw_one(c, name, x, y, angle=0.0, peel=False, size=1.0) -> pygame.Surface:
-    if poster.is_poster(name):                   # flat on the wall or desk: no shadow
-        return poster_look.draw_one(c, name, x, y, angle, size)
+def draw_one(c, name, x, y, angle=0.0, peel=False, size=1.0, shape="", art="") -> pygame.Surface:
+    if poster.is_poster(name):                   # its style and chosen picture (poster_look)
+        return poster_look.draw_one(c, name, x, y, angle, size, shape, art)
+    if window_light.is_window(name):             # light on the wall: no shadow, never turned
+        s = window_light.picture(size)
+        c.blit(s, (int(x) - s.get_width() // 2, int(y) - s.get_height() // 2))
+        return s
     s = placed(name, angle, peel, size)
     if s is None:                                # an own sticker whose file is gone: skipped quietly
         return None
@@ -269,11 +277,72 @@ def _at(c, p, lift: int = 0):
 
 def draw_stickers(c, placements) -> None:
     """Every placed sticker (and poster) on the desk (call right after the desk is drawn). The handheld draws no posters."""
-    for p in placements or ():
+    for p in sorted(placements or (), key=lambda q: not window_light.is_window(q.sticker)):   # the window light under the rest
         if poster.is_poster(p.sticker) and not poster_look.STATE["on"]:
             continue
+        if window_light.is_window(p.sticker) and not window_light.ON[0]:   # (the 3D room's only)
+            continue
         x, y = _at(c, p)
-        draw_one(c, p.sticker, x, y, getattr(p, "angle", 0), getattr(p, "peel", False), getattr(p, "size", 1.0))
+        draw_one(c, p.sticker, x, y, getattr(p, "angle", 0), getattr(p, "peel", False), getattr(p, "size", 1.0),
+                 getattr(p, "shape", ""), getattr(p, "art", ""))
+
+
+_masks: dict = {}
+
+
+def outline(p):
+    """A placement's real shape on the wall for the editor's no-overlap rule (owner 12-21): (mask, top-left) in canvas pixels of the
+    720-unit desk space (no canvas offset: the same for all). Only what is solid counts (a record's round edge, a turned poster's
+    corners, a sticker's die-cut border); None = nothing to show (an own sticker whose file is gone)."""
+    s = placed(p.sticker, getattr(p, "angle", 0), getattr(p, "peel", False), getattr(p, "size", 1.0), getattr(p, "shape", ""),
+               getattr(p, "art", ""))
+    if s is None:
+        return None
+    got = _masks.get(id(s))
+    if got is None or got[0] is not s:
+        if len(_masks) > 64:
+            _masks.clear()
+        got = _masks[id(s)] = (s, pygame.mask.from_surface(s, 100))
+    return got[1], (P(p.x) - s.get_width() // 2, P(p.y) - s.get_height() // 2)
+
+
+STRIP_SMALLEST = 34      # the "on the wall" strip shrinks its tiles down to this to show every wall item (SP 6 t1: 8 items, the 8th was cut)
+
+
+def _strip_tile(p, side):
+    if poster.is_poster(p.sticker):
+        s = poster_look.placed(p.sticker, 0, 1.0, getattr(p, "shape", ""), getattr(p, "art", ""))
+        k = min(side / s.get_width(), side / s.get_height())
+        return _keep(("striptile", id(s), side), lambda: pygame.transform.smoothscale(
+            s, (max(1, round(s.get_width() * k)), max(1, round(s.get_height() * k)))))
+    t = _tile(p.sticker)
+    return None if t is None else _keep(("striptile", p.sticker, side), lambda: pygame.transform.smoothscale(t, (side, side)))
+
+
+def _on_wall(c, state) -> None:
+    """Along the bottom, what's on the wall left to right (owner 12-21): L / R step through it, so a sticker next to a poster is
+    one press away wherever it is."""
+    order = state.wall_order() if hasattr(state, "wall_order") else []
+    if not order:
+        return
+    sel = getattr(state, "selected", None)
+    at = order.index(sel) if sel in order else 0
+    gap = P(6)
+    room = c.get_width() - P(40)
+    tile = max(P(STRIP_SMALLEST), min(P(58), room // len(order) - gap))     # every item, smaller tiles when there are many
+    n = min(len(order), max(1, (room - gap) // (tile + gap)))                   # (only past ~19 items does it slide)
+    first = max(0, min(len(order) - n, at - n // 2))
+    w, h = n * (tile + gap) + gap, tile + 2 * gap
+    panel = pygame.Surface((w, h), pygame.SRCALPHA)
+    pygame.draw.rect(panel, (18, 19, 26, 225), panel.get_rect(), border_radius=P(12))
+    for k in range(n):
+        i = order[first + k]
+        r = pygame.Rect(gap + k * (tile + gap), gap, tile, tile)
+        pygame.draw.rect(panel, ml.CREAM if i == sel else ml.TILE, r, border_radius=P(10))
+        pic = _strip_tile(state.placements[i], tile - max(P(6), tile // 4))
+        if pic is not None:
+            panel.blit(pic, (r.centerx - pic.get_width() // 2, r.centery - pic.get_height() // 2))
+    c.blit(panel, ((c.get_width() - w) // 2, c.get_height() - h - P(44)))
 
 
 def _ring(c, x, y, r, held) -> None:
@@ -302,6 +371,10 @@ def _header(c, line: str, faint: bool = False) -> None:
     card.blit(t, (P(104), P(22) - t.get_height() // 2))
     if line:
         s = text(P(14), line, ml.GREY)
+        room = head.w - P(104) - P(12)
+        while s.get_width() > room and len(line) > 4:        # a long game name: cut with "..." (it ran off the card)
+            line = line[:-2].rstrip()
+            s = text(P(14), line + "...", ml.GREY)
         card.blit(s, (P(104), P(44) - s.get_height() // 2))
     if faint:
         card.set_alpha(70)
@@ -338,6 +411,8 @@ def _tile(name: str):
             k = P(52) / max(w, h)
             return pygame.transform.smoothscale(flat, (max(1, round(w * k)), max(1, round(h * k))))
         return _keep(("tile", name, tag, scale.S), fit)
+    if window_light.is_window(name):
+        return window_light.tile(P(52))
     if name not in STICKERS:
         return _keep(("tile", "poster", scale.S), _poster_tile)
     return _keep(("tile", name, scale.S), lambda n=name: pygame.transform.smoothscale(sticker(n), (P(52), P(52))))
@@ -395,7 +470,8 @@ def _picker(c, chosen: int, items) -> None:
         i = first + k
         r = pygame.Rect(gap + k * (tile + gap), gap, tile, tile)
         pygame.draw.rect(panel, ml.CREAM if i == chosen else ml.TILE, r, border_radius=P(12))
-        pic = poster_look.tile(items[i], P(60))
+        pic = poster_look.style_tile("frame", P(60)) if items[i] == "game:" else \
+            poster_look.style_tile(items[i][len("style:"):], P(60)) if items[i].startswith("style:") else poster_look.tile(items[i], P(60))
         panel.blit(pic, (r.centerx - pic.get_width() // 2, r.centery - pic.get_height() // 2))
     at = ((c.get_width() - w) // 2, c.get_height() - h - P(44))
     c.blit(panel, at)
@@ -425,7 +501,8 @@ def draw_editor(c, state, desk: pygame.Surface | None = None) -> None:
     for i, p in enumerate(placements):
         lift = (i == sel and held)
         x, y = _at(c, p, P(4) if lift else 0)  # a held sticker lifts a little off the desk
-        s = draw_one(c, p.sticker, x, y, getattr(p, "angle", 0), getattr(p, "peel", False), getattr(p, "size", 1.0))
+        s = draw_one(c, p.sticker, x, y, getattr(p, "angle", 0), getattr(p, "peel", False), getattr(p, "size", 1.0),
+                     getattr(p, "shape", ""), getattr(p, "art", ""))
         if s is None:                          # an own sticker whose file is gone: nothing there to see or click
             continue
         pointer.hit((x - s.get_width() // 2, y - s.get_height() // 2, s.get_width(), s.get_height()), "sticker", i)
@@ -440,11 +517,15 @@ def draw_editor(c, state, desk: pygame.Surface | None = None) -> None:
         if picking:
             picks = state.pick_items
             name = picks[min(int(getattr(state, "pick_sel", 0)), len(picks) - 1)]
-            line = "Rotating: changes on its own, slowly" if poster.is_rotating(name) else poster_name(name)
+            line = "Rotating: changes on its own, slowly" if poster.is_rotating(name) else \
+                "A game's art: pick the game, then its style" if name == "game:" else \
+                f"Poster style: {poster_look.SHAPE_NAMES.get(name[len('style:'):], '')}" if name.startswith("style:") else poster_name(name)
         elif sheet:
             on = items[int(getattr(state, "sheet_sel", 0)) % len(items)]
             line = own_stickers.title(on) if own_stickers.is_own(on) else \
-                "Poster: a game's art, or rotating" if on not in STICKERS else "Choose a sticker"
+                "Window light: soft light on the wall" if window_light.is_window(on) else \
+                ("Poster: a game's art, in a style" if getattr(state, "styles", False) else "Poster: a game's art, or rotating") \
+                if on not in STICKERS else "Choose a sticker"
         elif sel is not None and sel < len(placements) and poster.is_poster(placements[sel].sticker):
             name = poster_name(placements[sel].sticker)
             line = f"Moving: {name}" if held else name
@@ -462,14 +543,22 @@ def draw_editor(c, state, desk: pygame.Surface | None = None) -> None:
     _header(c, line, faint=under)
     if picking:
         _picker(c, int(getattr(state, "pick_sel", 0)), state.pick_items)
-        _hints(c, [("< >", "Choose"), ("L R", "Jump"), ("A", "Put up"), ("B", "Back")])
+        if getattr(state, "styles", False):
+            _hints(c, [("< >", "Choose"), ("A", "Choose a game"), ("B", "Back")])
+        else:
+            _hints(c, [("< >", "Choose"), ("L R", "Jump"), ("A", "Put up"), ("B", "Back")])
     elif sheet:
         _sheet(c, int(getattr(state, "sheet_sel", 0)) % len(items), used, items)
         _hints(c, [("< >", "Choose"), ("A", "Pick up"), ("B", "Back")])
     elif held and sel is not None and sel < len(placements) and poster.is_poster(placements[sel].sticker):
-        _hints(c, [("D-pad", "Move"), ("L R", "Turn"), ("SELECT", "Straight"), ("L2 R2", "Size"), ("A", "Put up"), ("Y", "Remove")])
+        style = [("X", "Style")] if getattr(state, "styles", False) and not poster.is_rotating(placements[sel].sticker) else []
+        _hints(c, [("D-pad", "Move"), ("L R", "Turn"), ("SELECT", "Straight"), ("L2 R2", "Size"), ("A", "Put up")] + style + [("Y", "Remove")])
     elif held:
         _hints(c, [("D-pad", "Move"), ("L R", "Turn"), ("SELECT", "Straight"), ("L2 R2", "Size"), ("X", "Peel"), ("A", "Stick"),
                    ("Y", "Remove")])
     else:
-        _hints(c, [("D-pad", "Select"), ("A", "Lift"), ("SELECT", "Add"), ("B", "Done")])
+        if getattr(state, "outline", None) is not None:
+            _on_wall(c, state)
+            _hints(c, [("L R", "On the wall"), ("D-pad", "Nearest"), ("A", "Lift"), ("SELECT", "Add"), ("B", "Done")])
+        else:
+            _hints(c, [("D-pad", "Select"), ("A", "Lift"), ("SELECT", "Add"), ("B", "Done")])

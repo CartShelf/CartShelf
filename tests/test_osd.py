@@ -1,9 +1,11 @@
 """Volume / brightness pop-up: the watcher, with fake files instead of the device's."""
 import sys
+import os
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -135,6 +137,220 @@ class WatcherTests(unittest.TestCase):
         self.state["unsure_until"] = 0           # the wait is over
         self.w.step(self.state)
         self.assertEqual(self.w.latest[:2], ("volume", 100))
+
+    def wake_by_an_unknown_press(self, own):
+        self.state["volume"] = 100
+        self.volume[0] = 100
+        self.w.own_light = lambda: own
+        self.w.step(self.state)
+        self.light[0] = 10
+        self.press(None)
+        self.w.step(self.state)
+        for level in (30, 50, 70):               # the light on its way back from idle (idle_light.py)
+            self.light[0] = self.bright[0] = level
+            self.w.step(self.state)
+
+    def test_a_volume_key_that_wakes_from_idle_shows_no_brightness(self):
+        # 2026-12-22: CartShelf's own light coming back was taken for the brightness key
+        self.wake_by_an_unknown_press(own=True)
+        self.assertIsNone(self.w.latest)
+        self.state["unsure_until"] = 0
+        self.w.step(self.state)
+        self.assertEqual(self.w.latest[:2], ("volume", 100))
+
+    def test_the_same_press_with_the_light_changed_by_the_key_does(self):
+        self.wake_by_an_unknown_press(own=False)
+        self.assertEqual(self.w.latest[:2], ("brightness", 70))
+
+    def test_a_known_brightness_key_shows_its_card_while_the_light_comes_back(self):
+        self.w.own_light = lambda: True
+        self.w.step(self.state)
+        self.press("brightness")
+        self.w.step(self.state)
+        self.assertEqual(self.w.latest[0], "brightness")
+
+    def quick_tap(self, change=None):
+        """An unrecognised press, let go before it is told: the light changes (change) or nothing does."""
+        self.state["volume"] = self.volume[0] = 100
+        self.w.step(self.state)
+        self.press(None)
+        self.w.step(self.state)
+        self.held.unlink()
+        self.w.step(self.state)
+        if change is None:
+            self.state["unsure_until"] = 0
+        else:
+            self.light[0] = self.bright[0] = change
+        self.w.step(self.state)
+
+    def test_a_quick_brightness_tap_is_not_followed_for_good(self):
+        # 2026-12-22: every idle and wake after such a tap showed the brightness card, whatever button woke it
+        self.quick_tap(change=40)
+        self.assertEqual(self.w.latest[:2], ("brightness", 40))
+        self.light[0] = self.bright[0] = 45                     # still fading in: followed
+        self.w.step(self.state)
+        self.assertEqual(self.w.latest[:2], ("brightness", 45))
+        self.assertGreater(self.state["follow_until"], 0)
+        self.state["follow_until"] = 0                          # the fade is over
+        self.w.step(self.state)
+        self.w.latest = None
+        for level in (10, 20, 30, 45):                          # idle, then the light back with a D-pad press
+            self.light[0] = self.bright[0] = level
+            self.w.step(self.state)
+        self.assertIsNone(self.w.latest)
+        self.assertFalse(self.w.active(self.state, time.monotonic()))
+
+    def test_a_quick_volume_tap_ends_too(self):
+        self.quick_tap()
+        self.assertEqual(self.w.latest[:2], ("volume", 100))
+        self.w.latest = None
+        self.assertFalse(self.w.active(self.state, time.monotonic() + self.w.VOLUME_FOLLOW + 0.1))
+
+    def test_a_new_card_is_logged_once_with_its_reason(self):
+        with self.assertLogs("cartshelf.osd", "INFO") as got:
+            self.quick_tap(change=40)
+            self.light[0] = self.bright[0] = 45
+            self.w.step(self.state)
+        self.assertEqual(len(got.output), 1)
+        self.assertIn("brightness card: 40 % (the light changed after a press)", got.output[0])
+
+
+class LeftBehindTests(unittest.TestCase):
+    """2026-12-22, on older Knulli: the held file stayed after a press, and the light was followed for minutes. The same order
+    of presses, idle and wake on a made-up clock, with CartShelf's real idle_light and each step of its fade."""
+
+    def setUp(self):
+        from cartshelf import idle_light, screensaver
+        self.ss = screensaver
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.now, self.pct, self.n = 1000.0, 20, 0
+        self.held = Path(tmp.name) / "held"
+        self.kind = "brightness"
+        for m in (osd, idle_light):
+            p = mock.patch.object(m, "time", mock.Mock(monotonic=lambda: self.now, sleep=lambda s: None))
+            p.start()
+            self.addCleanup(p.stop)
+        self.light = idle_light.IdleLight(mock.Mock(live_brightness=lambda: self.pct, set_backlight=self.set_light),
+                                          mock.Mock(data_dir=tmp.name, idle_backlight=10))
+        self.asked = 0
+        self.w = osd.LevelWatcher(self.volume, lambda: self.pct, held=self.held, backlight=lambda: self.pct,
+                                  which=lambda: self.kind, light_percent=lambda: self.pct, sleep=lambda s: None,
+                                  key_up=Path(tmp.name) / "up")
+        self.w.own_light = self.light.moving
+        self.state = self.w._seed()
+        self.cards = []
+        post = self.w._post
+        self.w._post = lambda kind, value, why: (self.cards.append((kind, value)), post(kind, value, why))
+
+    def volume(self):
+        self.asked += 1
+        return 50
+
+    def set_light(self, percent):
+        self.pct = percent
+        self.w.step(self.state)                 # the watcher's thread looks in the middle of it
+        return True
+
+    def run_for(self, seconds, step=1 / 30):
+        end = self.now + seconds
+        while self.now < end:
+            self.now += step
+            self.light.tick(self.now)
+            self.w.step(self.state)
+
+    def tap(self, level, leave=True):
+        self.n += 1
+        self.held.write_text("")
+        os.utime(self.held, ns=(self.n * 10 ** 9,) * 2)
+        self.pct = level
+        self.w.step(self.state)
+        self.run_for(0.12)
+        if not leave:
+            self.held.unlink()
+
+    def idle_and_wake(self):
+        self.cards.clear()
+        self.light.on_change(self.ss.OFF, "idle")
+        self.assertEqual(self.pct, 10)
+        self.run_for(20)
+        self.light.on_change("idle", self.ss.OFF)
+        self.run_for(20)
+        self.assertEqual(self.pct, 35)
+        self.assertEqual(self.cards, [])
+
+    def presses(self, leave):
+        self.tap(15, leave)
+        self.run_for(14)
+        for level in (20, 25, 30, 35):
+            self.tap(level, leave)
+        self.assertEqual(self.cards[-1], ("brightness", 35))
+
+    def test_idle_and_wake_after_quick_taps_show_no_card(self):
+        for leave in (True, False):
+            for kind in ("brightness", None, "volume"):
+                with self.subTest(leave=leave, kind=kind):
+                    self.kind = "brightness"
+                    self.presses(leave)
+                    if kind != "brightness":
+                        self.kind = kind
+                        self.tap(35, leave)
+                    self.run_for(60)
+                    self.assertFalse(self.w.active(self.state, self.now))
+                    for _ in range(3):
+                        self.idle_and_wake()
+
+    def test_even_an_idle_right_after_a_press_shows_no_card(self):
+        for kind in ("brightness", None):
+            for wait in (0.0, 0.3, 0.6, 1.0, 1.45):
+                with self.subTest(kind=kind, wait=wait):
+                    self.kind = kind
+                    self.tap(35)
+                    self.run_for(wait)
+                    self.cards.clear()
+                    self.light.on_change(self.ss.OFF, "idle")
+                    self.run_for(0.2)
+                    self.light.on_change("idle", self.ss.OFF)
+                    self.run_for(5)
+                    self.assertNotIn("brightness", [k for k, _v in self.cards])
+
+    def test_a_press_after_a_file_left_behind_still_shows_its_card(self):
+        self.presses(True)
+        self.run_for(60)
+        self.cards.clear()
+        self.tap(40)
+        self.assertEqual(self.cards[-1], ("brightness", 40))
+
+    def test_a_long_hold_is_followed_to_its_end(self):
+        self.tap(40)
+        for level in range(45, 101, 5):
+            self.pct = level
+            self.run_for(0.15)
+            self.assertEqual(self.w.latest[:2], ("brightness", level))
+
+    def test_a_volume_key_s_file_left_behind_is_not_asked_about_for_good(self):
+        self.kind = "volume"
+        self.tap(20)
+        self.run_for(5)
+        self.asked = 0
+        self.run_for(60)
+        self.assertEqual(self.asked, 0)
+
+    def test_a_brightness_key_during_the_way_back_shows_where_it_ends(self):
+        self.pct = 35
+        self.light.on_change(self.ss.OFF, "idle")
+        self.run_for(5)
+        self.light.on_change("idle", self.ss.OFF)
+        self.tap(self.pct)
+        self.run_for(1)
+        self.assertEqual(self.w.latest[:2], ("brightness", 35))
+
+    def test_a_file_there_at_the_start_or_after_a_game_is_no_press(self):
+        self.tap(20)
+        self.cards.clear()
+        self.state = self.w._seed()
+        self.run_for(5)
+        self.assertEqual(self.cards, [])
 
 
 class KeyKindTests(unittest.TestCase):

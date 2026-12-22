@@ -23,12 +23,15 @@ shown at all.
 from __future__ import annotations
 
 import glob
+import logging
 import re
 import shutil
 import subprocess
 import threading
 import time
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 HELD = Path("/var/run/volume-button.held")
 OLD_KNULLI_HELD = Path("/var/run/volume-button-state.flag")   # Knulli Gladiator II's volume-button (RG35XX SP, 2026-12-15)
@@ -270,6 +273,9 @@ class LevelWatcher:
     # at 95 while the sound was at 100. ~3 reads of ~70 ms each, in this thread only.
     VOLUME_FOLLOW = 0.8     # s after the last volume press or release
     VOLUME_EVERY = 0.25     # s between those reads
+    # A press counts for this long after it, or after the last change it made, whatever the held file says: older Knulli can
+    # leave that file behind, and the light was then followed for minutes (2026-12-22). A held key steps every 0.15 s.
+    LIVE = 1.5
 
     def __init__(self, get_volume, get_brightness, held: Path | None = None, backlight=read_backlight,
                  interval: float = 0.1, which=None, light_percent=read_backlight_percent, sleep=time.sleep,
@@ -283,6 +289,7 @@ class LevelWatcher:
         self.latest = None
         self.on_post = None   # called (this thread) when a new level is shown: App ends a resting wait (rest.wake)
         self.paused = False   # while a game runs
+        self.own_light = None # () -> bool: CartShelf is moving the backlight itself just now (idle_light.moving): not a key's change
         self._stop = False
         self.thread = None
 
@@ -321,13 +328,30 @@ class LevelWatcher:
         value = self.get_volume()
         if value is not None and value != state.get("volume"):
             state["volume"] = value
-            self._post("volume", value)
+            self._post("volume", value, "read again after a press")
 
-    def _post(self, kind: str, value) -> None:
+    def _post(self, kind: str, value, why: str) -> None:
         if value is not None:
-            self.latest = (kind, int(value), time.monotonic())
+            now, last = time.monotonic(), self.latest
+            if last is None or last[0] != kind or now - last[2] >= SHOW + FADE:      # a new card, not a step of the one shown
+                log.info("%s card: %d %% (%s)", kind, value, why)
+            self.latest = (kind, int(value), now)
             if self.on_post is not None:
                 self.on_post()
+
+    def _own(self) -> bool:
+        return self.own_light is not None and self.own_light()
+
+    @staticmethod
+    def _told(state: dict, kind: str, now: float) -> None:
+        """An unsure press is told now. If the key was let go meanwhile no release comes any more, so it ends here: kept, the
+        light was followed for good, and the next idle and wake showed the brightness card (2026-12-22)."""
+        if state.get("stamp") is not None:
+            state["kind"] = kind
+            return
+        state["kind"] = None
+        if kind == "brightness":
+            state["follow_until"] = now + 0.6    # let the fade finish on the bar
 
     def brightness_now(self):
         """Brightness in %, from the backlight itself when there is one. Not from
@@ -351,7 +375,7 @@ class LevelWatcher:
     def active(self, state: dict, now: float) -> bool:
         """Check often: a key is down, the bar follows a fade, a press is not told yet, the volume is followed, or the card is up."""
         latest = self.latest
-        return (state.get("stamp") is not None or state.get("kind") is not None or now < state.get("follow_until", 0)
+        return (state.get("stamp") != state.get("spent") or state.get("kind") is not None or now < state.get("follow_until", 0)
                 or now < state.get("volume_until", 0)
                 or (latest is not None and now - latest[2] < SHOW + FADE))
 
@@ -359,35 +383,47 @@ class LevelWatcher:
         """One check. `state` carries what the last check saw (kept by _run; tests call
         this directly)."""
         now = time.monotonic()
+        if state.get("kind") in ("brightness", "volume") and now >= state.get("live_until", 0):
+            state["kind"] = None                    # nothing has changed for a while: this press is over
+            state["spent"] = state.get("stamp")     # (and its held file, if still there, says nothing more)
+            state.pop("unread", None)
         unsure = state.get("kind") == "unsure"
         following = (state.get("kind") == "brightness" or unsure
                      or now < state.get("follow_until", 0))
         # the light is read only while it is followed (on the RG SP a read is ~0.7 ms of the driver's text)
+        own = following and self._own()
         light = self.backlight() if following else None
-        if (following and state.get("light") is not None and light is not None
-                and light != state["light"]):
+        own = own or following and self._own()      # (asked on both sides of the read)
+        changed = following and state.get("light") is not None and light is not None and light != state["light"]
+        if changed and own:
+            # CartShelf's own light, going down for idle or coming back: never a card. Only the card of a brightness key
+            # pressed meanwhile goes on showing the level
+            if state.get("own_press") and self.latest is not None and self.latest[0] == "brightness" and now - self.latest[2] < SHOW:
+                self._post("brightness", self.brightness_now(), "its key")
+        elif changed:
             # a brightness key's change, fading in: follow it every check. Only then: Knulli
             # also undims the screen when any key (volume too) wakes it, and that used to
             # pop up the brightness bar instead of the volume one (owner, 2026-11-20)
-            self._post("brightness", self.brightness_now())
+            state["live_until"] = now + self.LIVE
+            self._post("brightness", self.brightness_now(), "the light changed after a press")
             if unsure:                  # the screen changed: it was a brightness press
-                state["kind"] = "brightness"
+                self._told(state, "brightness", now)
                 unsure = False
         elif state.get("unread") and state.get("kind") == "brightness" and light is not None:
             # a brightness press whose level couldn't be read then (nothing was shown): its first readable value
             value = self.brightness_now()
             if value is not None:
                 state.pop("unread", None)
-                self._post("brightness", value)
+                self._post("brightness", value, "its key, read late")
         state["light"] = light
         if unsure and now >= state.get("unsure_until", 0):
             # nothing changed on screen: a volume press after all (e.g. already at 100 %): read now, not the
             # value of before the wait (it was one step old: SP operator, 2026-11-25)
-            state["kind"] = "volume"
+            self._told(state, "volume", now)
             value = self.get_volume()
             if value is not None:
                 state["volume"] = value
-            self._post("volume", state.get("volume"))
+            self._post("volume", state.get("volume"), "a press that changed nothing")
             state["volume_read"] = now
             state["volume_until"] = now + self.VOLUME_FOLLOW
 
@@ -395,10 +431,17 @@ class LevelWatcher:
         before = state.get("stamp")
         pressed = stamp is not None and stamp != before
         released = before is not None and stamp is None
-        holding = stamp is not None and now - state.get("asked", 0) > 0.2
+        holding = stamp is not None and stamp != state.get("spent") and now - state.get("asked", 0) > 0.2
         state["stamp"] = stamp
         if self._let_go(state) and state.get("kind") != "brightness":
             state["volume_until"] = now + self.VOLUME_FOLLOW     # (also a tap whose held file was never seen)
+        if released and before == state.get("spent"):
+            released = False        # a file left behind goes: no key was let go
+        if stamp is None:
+            state["spent"] = None
+        if pressed:
+            state["live_until"] = now + self.LIVE
+            state["own_press"] = self._own()
         if not (pressed or released or holding):
             self._follow_volume(state, now)
             return
@@ -434,12 +477,14 @@ class LevelWatcher:
                 value = self.brightness_now()
                 if value is None:
                     state["unread"] = True      # shown when it can be read (never a stored value meanwhile)
-                self._post("brightness", value)
+                self._post("brightness", value, "its key")
         else:
             value = self._volume_after_press(state.get("volume")) if pressed else self.get_volume()
             if value is not None and (pressed or value != state.get("volume")):
-                self._post("volume", value)
+                self._post("volume", value, "its key")
             if value is not None:
+                if value != state.get("volume"):
+                    state["live_until"] = time.monotonic() + self.LIVE
                 state["volume"] = value
             state["volume_read"] = time.monotonic()
             state["volume_until"] = state["volume_read"] + self.VOLUME_FOLLOW
@@ -457,11 +502,15 @@ class LevelWatcher:
             return self.which()
 
     def _seed(self) -> dict:
-        """The starting state: the volume now, so a press can be told by whether it changed."""
+        """The starting state: the volume now, so a press can be told by whether it changed, and a held file that is there
+        already (left behind, or a press made in the game), which is no new press."""
+        stamp = self._held_stamp()
+        state = {"stamp": stamp, "spent": stamp}
         try:
-            return {"volume": self.get_volume()}
+            state["volume"] = self.get_volume()
         except Exception:
-            return {}
+            pass
+        return state
 
     def _run(self) -> None:
         state: dict = self._seed()

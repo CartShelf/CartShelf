@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -19,6 +20,7 @@ log = logging.getLogger(__name__)
 IDLE_PERCENT = 10
 RISE_S, RISE_STEPS = 0.25, 4   # the light comes back with the spotlight (owner 2026-12-19: not abrupt, not long)
 FILE = "idle_light.json"
+OWN_S = 0.4        # s after our last change in which the screen's brightness may still read as changing
 SLACK = 1          # % a read-back may differ from what was set (raw steps of 1/254)
 
 
@@ -37,6 +39,19 @@ class IdleLight:
         self.set_to = None         # what we set
         self.path = Path(cfg.data_dir) / FILE
         self.rise = []             # [(due, percent)] still to set as the light comes back
+        self.moved = None          # when we last set the light (seconds, monotonic)
+
+    def moving(self) -> bool:
+        """We are changing the light, or did a moment ago: the level card must not take it for the brightness key (a volume key
+        that wakes the handheld showed the brightness card, owner 2026-12-22)."""
+        return bool(self.rise) or self.moved is not None and time.monotonic() - self.moved < OWN_S
+
+    def _set(self, percent: int) -> bool:
+        self.moved = time.monotonic() + 10       # (still being set, by a program on some handhelds: not over before it is)
+        try:
+            return self.device.set_backlight(percent)
+        finally:
+            self.moved = time.monotonic()
 
     # the saver's on_change(old, new)
     def on_change(self, old: str, new: str) -> None:
@@ -45,7 +60,6 @@ class IdleLight:
             if old == ss.OFF and new != ss.OFF:
                 self.down()
             elif new == ss.OFF:
-                import time
                 self.up(time.monotonic())
         except Exception:  # noqa: BLE001 - the light must never stop CartShelf
             log.exception("idle light")
@@ -58,7 +72,7 @@ class IdleLight:
         now = self.device.live_brightness()
         if now is None or now <= idle:
             return
-        if not self.device.set_backlight(idle):
+        if not self._set(idle):
             return
         self.saved, self.set_to = int(now), idle
         self._write({"level": self.saved, "set": idle})
@@ -76,7 +90,7 @@ class IdleLight:
             log.info("idle: backlight changed while idle (%d %%), kept", level)
             return
         if now is None or RISE_S <= 0:
-            self.device.set_backlight(saved)
+            self._set(saved)
         else:
             self.rise = [(now + RISE_S * k / RISE_STEPS, round(set_to + (saved - set_to) * k / RISE_STEPS))
                          for k in range(1, RISE_STEPS + 1)]
@@ -88,13 +102,13 @@ class IdleLight:
         due = [lv for at, lv in self.rise if at <= now + 1e-9]
         if due:
             self.rise = self.rise[len(due):]
-            self.device.set_backlight(due[-1])
+            self._set(due[-1])
 
     def finish(self) -> None:
         """The rest of the rise at once (quit, idle again)."""
         if self.rise:
             level, self.rise = self.rise[-1][1], []
-            self.device.set_backlight(level)
+            self._set(level)
 
     def at_start(self) -> None:
         """CartShelf ended while idle (quit, crash, power off): put the person's level back."""
@@ -109,7 +123,7 @@ class IdleLight:
             return
         now = self.device.live_brightness()
         if now is None or abs(now - set_to) <= SLACK:
-            self.device.set_backlight(max(1, min(100, level)))
+            self._set(max(1, min(100, level)))
             log.info("idle: backlight put back to %d %% at start", level)
 
     def _write(self, data) -> None:

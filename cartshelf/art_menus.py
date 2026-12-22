@@ -133,7 +133,7 @@ def test_signin(app) -> None:
             app._signin_result = f"Signed in as {name}{left}"
         except ScrapeError as exc:
             app._signin_result = str(exc)
-    threading.Thread(target=work, daemon=True).start()
+    threading.Thread(target=work, name="art-menu", daemon=True).start()
 
 
 def start_art(app, games, force: bool = False, one=None) -> None:
@@ -146,11 +146,22 @@ def start_art(app, games, force: bool = False, one=None) -> None:
     if app.job is not None:          # a self-started one (App._auto_art) gives way to the one asked for
         app.job.cancel()
     app.job = ScrapeJob(games, app.cfg.labels_dir, app.accounts, force=force, logos=getattr(app.cfg, "logo_labels", True),
-                        id_only=getattr(app.cfg, "ss_id_only", False), ss_asked=getattr(app, "_art_asked", tuple)())
+                        id_only=getattr(app.cfg, "ss_id_only", False),
+                        ss_asked=getattr(app, "_asked_now", getattr(app, "_art_asked", tuple))())
+    app.job.on_asked = getattr(app, "_remember_asked", None)      # each answer kept as it comes (a restart carries on)
     app.job.one = one
     app.job.start()
     app.notify(f"Looking up art for {one.title}" if one is not None
                else f"Looking up art for {len(games)} {'game' if len(games) == 1 else 'games'}")
+
+
+def can_download(game) -> bool:
+    """Download art fits this game: any console game, and a port, looked up as the console game it is named after
+    (port_origins.py, owner 2026-12-22); a port with no such game keeps its own art."""
+    if game.system.id != "ports":
+        return True
+    from . import port_origins
+    return port_origins.is_candidate(game)
 
 
 def game_row(app, game):
@@ -160,13 +171,22 @@ def game_row(app, game):
     busy = app.job is not None and not app.job.progress.finished and not getattr(app.job, "auto", False)
     return Item("Download art", close=True, action=lambda: start_art(app, [game], True, one=game),
                 help="Busy with another download: this one replaces it." if busy else
-                f"Looks {game.title} up again over Wi-Fi and puts the new picture on its cart.")
+                _port_help(game) or f"Looks {game.title} up again over Wi-Fi and puts the new picture on its cart.")
+
+
+def _port_help(game) -> str:
+    from . import port_origins
+    if not port_origins.is_candidate(game):
+        return ""
+    return (f"Looks {game.title} up as the console game of that name: its disc or cart scan and box art. "
+            "Your own pictures stay.")
 
 
 def system_row(app, system):
     """The Systems page > START > This system > Download art (owner 2026-12-21: "and also for a whole system"): its games that
     have no art yet (and box-art games a sign-in can upgrade to real scans), in the background. Replace all art redoes them all."""
     from .menus import Item
-    games = list(app.library.get(system.id, []))
+    games = [g for g in app.library.get(system.id, []) if can_download(g)]     # Ports: the console games among them
     return Item("Download art", close=True, action=lambda: start_art(app, games),
-                help=f"Over Wi-Fi, art for the {system.short} games that have none yet.")
+                help="Over Wi-Fi, ports named after a console game get that game's art." if system.id == "ports" else
+                f"Over Wi-Fi, art for the {system.short} games that have none yet.")

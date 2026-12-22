@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import posixpath
 import re
 from pathlib import Path
@@ -108,15 +109,16 @@ def _saved_keys(app) -> list:
     for f in folders.load(app.cfg.data_dir)["folders"]:
         keys += f["games"]
     keys += list(_emulator_games(app).keys())
-    names = _names(app)
-    keys += [f"{sid}:{name}" for sid, name, _ in _conf_lines(app) if (sid, name) not in names]
+    lines = _conf_lines(app)
+    names = _names(app) if lines else ()
+    keys += [f"{sid}:{name}" for sid, name, _ in lines if (sid, name) not in names]
     return keys
 
 
 def _names(app) -> set:
     """(system id, file name) of every game: Knulli's lines name the file only, so a name a game still has
     (e.g. in a system's extra folder) is never moved."""
-    return {(g.key.partition(":")[0], Path(str(g.path)).name) for shelf in (app.library or {}).values()
+    return {(g.key.partition(":")[0], os.path.basename(str(g.path))) for shelf in (app.library or {}).values()
             for g in shelf}
 
 

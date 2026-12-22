@@ -214,7 +214,8 @@ def _draw_blend(gpu, mode: int) -> None:
 
 
 class DiscJob:
-    """One disc queued for the GPU frame (gpu_carts.GpuCarts.present calls it)."""
+    """One disc queued for the GPU frame (gpu_carts.GpuCarts.present calls it). `ring` None = not round (a photo of a
+    case): only its picture, no rim and no shine."""
     __slots__ = ("key", "ref", "media", "x", "cy", "width", "yaw", "pitch", "roll", "dim", "alpha", "focal", "geo",
                  "ring", "decal")
 
@@ -228,7 +229,7 @@ class DiscJob:
         t0 = time.perf_counter()
         up0 = gpu.stats["uploads"]
         try:
-            if SET["mode"] == "mesh":
+            if SET["mode"] == "mesh" and self.ring is not None:
                 self._mesh(gpu)
             else:
                 self._grid(gpu)
@@ -270,7 +271,7 @@ class DiscJob:
         verts = 0
 
         # the rim, while it turns: RIM_SECTORS quads round the edge, those facing you
-        rim_n = SET["rim_sectors"] if turned else 0
+        rim_n = SET["rim_sectors"] if turned and self.ring is not None else 0
         if rim_n >= 3:
             T = tilt3d.DISCS.get(self.media, 0.012) * 2 * rad
             R = rad * EDGE
@@ -302,8 +303,8 @@ class DiscJob:
         mb = int((158 if self.dim else 255) * light)
         buf = bytearray(vs * len(unit))
         o = 0
-        for ux, uy in unit:
-            px, py = ux * rad, uy * rad
+        for ux, uy in unit:                      # cut at the picture's edge: the square round a photo that is a little wider than tall, or off centre, reaches past it
+            px, py = max(-gx, min(W - gx, ux * rad)), max(-gy, min(H - gy, uy * rad))
             p = proj(ox + px * cr + py * sr, oy - px * sr + py * cr, 0.0)     # turned (pygame.transform.rotate's way)
             pack(buf, o, p[0], p[1], m, m, mb, al, (gx + px) / W, (gy + py) / H)
             o += vs
@@ -312,7 +313,7 @@ class DiscJob:
 
         # the sheen: one square with the streak picture, turned to where the light catches it, added
         amount = sheen_amount(self.yaw, self.pitch) * light * self.alpha * (0.6 if self.dim else 1.0)
-        if SET["sheen"] and amount > 0.02:
+        if SET["sheen"] and amount > 0.02 and self.ring is not None:
             ax = sheen_angle(self.yaw, self.pitch)
             ca_, sa_ = math.cos(ax), math.sin(ax)
             v = int(255 * min(1.0, amount))

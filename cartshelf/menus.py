@@ -326,8 +326,8 @@ def this_game(app, game) -> Menu:
         achievements = port_menus.game_row(app, game)
     # (no Cart colour row: Y on the shelf opens the Cart Editor, and Theme > Cart & console colours has the sliders; owner's pick A2, 2026-11-28)
     items = [favorite] + ([achievements] if achievements else []) + [info_row]
-    if (art_rows := _art()) is not None and not getattr(game, "uri", "") and game.system.id != "ports":
-        items.append(art_rows.game_row(app, game))       # one game looked up again (owner 2026-12-21; ports keep their own art)
+    if (art_rows := _art()) is not None and not getattr(game, "uri", "") and art_rows.can_download(game):
+        items.append(art_rows.game_row(app, game))       # one game looked up again (owner 2026-12-21; a port only as its console game)
     from . import game_memory, handoff       # While playing for this game only (owner 2026-12-01), where the global row is: the handheld itself
     if knulli_build(app) and game_memory.handheld(app.cfg) and on_device():
         items.append(handoff.game_item(app, game))
@@ -352,7 +352,11 @@ def this_game(app, game) -> Menu:
     rest = folder_items(app, game) + [hide_item(app, game)] + leave + trash_pages.row(app, game)
     shape = shelf_shape_items(app, game)
     rows = len(items) + len(shape) + len(rest)
-    if rows > THIS_GAME_ROWS + 1 or (launch is not None and rows > THIS_GAME_ROWS):
+    limit = THIS_GAME_ROWS if launch is not None else THIS_GAME_ROWS + 1
+    if game.system.id == "ports" and rows > limit:  # a port's Download art gives way first (Ports > This system has it too)
+        items = [it for it in items if it.label != "Download art"]
+        rows = len(items) + len(shape) + len(rest)
+    if rows > limit:
         shape = []                      # the shelf-wide shape row gives way (Y on the shelf still opens the Cart Editor's shapes)
     page = Menu("This game", items + shape + rest)
     if game.system.id == "ports":
@@ -1571,8 +1575,18 @@ STICKERS = "Stickers & posters"
 def theme_items(app, menu) -> dict:
     """Every theme setting by label; a change redraws the shelf behind `menu` (live preview)."""
     from .theme import BAR_MODES, BAR_NAMES, DESK_STYLES, PRESET_NAMES, SCENE_NAMES, WOOD_NAMES, hsv
-    from .wall_scene import MOTIONS, PAINTS
+    from .wall_scene import MOTIONS, PAINTS, ROOM
     th = app.theme
+
+    def room_too(v, setter):
+        """The 3D room (room.py) chosen: a window light goes on the wall if there is none (window_light.ensure); then as any choice."""
+        def go(value):
+            if value == "room" and getattr(app, "desk", None) is not None:
+                from . import desk, window_light
+                if window_light.ensure(app.desk, desk.Placement):
+                    desk.save(desk.path_for(app.cfg.data_dir), app.desk)
+            setter(value)
+        return go
 
     def changed():
         th.save()
@@ -1637,8 +1651,9 @@ def theme_items(app, menu) -> dict:
         Item("Wall paint", "choice", options=PAINTS, get=lambda: th.wall_paint, set=put("wall_paint", ("scene", "wall")),
              help="The house wall's paint (Scene: House wall)."),
         Item("Shelf", "choice", options=WOOD_NAMES, get=lambda: th.shelf_wood, set=put("shelf_wood")),
-        Item("Real shelf", "choice", options=MOTIONS, get=lambda: th.desk_shelf if th.scene == "desk" else th.wall_shelf,
-             set=lambda v: (put("desk_shelf") if th.scene == "desk" else put("wall_shelf", ("scene", "wall")))(v),
+        Item("Real shelf", "choice", options=MOTIONS if th.scene == "desk" else MOTIONS + [ROOM],
+             get=lambda: th.desk_shelf if th.scene == "desk" else th.wall_shelf,
+             set=lambda v: (put("desk_shelf") if th.scene == "desk" else room_too(v, put("wall_shelf", ("scene", "wall"))))(v),
              help=("Sliding and Stationary may be slow on this device; Stationary edgeless is quick." if getattr(app, "build", "") == "lite" else
                    "A wooden shelf on brackets: it slides with the games, stands still, or stands still past both edges (edgeless).")),
         slider("Shelf colour", "shelf_hue", 355, 5, ("shelf_wood", "custom"), wood_colour, "°",
@@ -2167,7 +2182,8 @@ def game_log_items(app) -> list:
     options = [(d, "Off" if d == 0 else f"{d} days") for d in gamelog.DAYS]
     return [Item("Game logs", "choice", options=options, get=lambda: gamelog.days(cfg), set=_pref(cfg, "game_log_days"),
                  help="A log of every game, and a crash report to send when one crashes (in "
-                      + _report(app, gamelog.CRASH_FOLDER) + "). Deleted after this many days.")]
+                      + _report(app, gamelog.CRASH_FOLDER) + "). Deleted after this many days. Off: no new logs; old ones "
+                      f"stay {gamelog.DEFAULT_DAYS} days.")]
 
 
 def _old_app(app) -> list:

@@ -24,6 +24,7 @@ from . import add_system, bin_drop, empty_shelf, frame_times, motion, pointer, s
 from .scale import Pen, px as P, pxf
 from . import file_names, hint_keys, ra_progress  # (here, not in the function: it runs for every cart every frame; SP frame profile 2026-11-28)
 from .anim import ease_in_cubic, ease_out_cubic, kind_of, span
+from .bars import top_h as bar_top_h
 from .bars import (BAY_STYLES, CONSOLE_BARS, OLD_STYLES, ZOOM, bar_height, bar_layers, bowl_width, draw_bar_back,  # (here, not in the
                    draw_bar_front, fitted_width, slot_for)    # functions: they run several times a frame; SP render, 2026-12-06)
 from . import desk_look, wall_scene   # (slot_show stays in its functions: PC only, never loaded on other builds)
@@ -120,6 +121,15 @@ def menus_main(app):
     return menus.main_menu(app).load()
 
 
+
+def _wall_now(app) -> list:
+    """What's on the wall: while a poster's game, style or picture is chosen, the Desk Editor's placements as they are now (posters
+    put up earlier in that edit are saved only when it closes: else they'd vanish behind the picker, SP 6 t6)."""
+    pick = getattr(app, "poster_pick", None)
+    if pick is not None and getattr(pick, "editor", None) is not None:
+        return pick.editor.placements
+    return getattr(app, "desk", None) or []
+
 class Renderer:
     def __init__(self, cfg, theme=None):
         from . import art as art_module
@@ -138,6 +148,7 @@ class Renderer:
             box_height(media, zoom_factor(self.cfg.games_zoom), real) * (NEIGHBOUR if dim else 1.0))
         self.consoles = self.make_consoles()
         self._bg: dict = {}
+        self._walls: dict = {}          # the background with its wall items on it, kept (_wall)
         self.wall_dy = 0         # the house wall's floor this much lower (real px): the upright phone's low shelf (compact_look sets it)
         self._wall_dy_made = 0   # ...the one the cached backgrounds were made for
         self._wallpapers = None   # names in the wallpapers folder, read once
@@ -145,6 +156,7 @@ class Renderer:
         self._battery = (0.0, (None, False))
         self._bar_cache: dict = {}
         self._lift = 0
+        self._looked = None      # (shelf, cart, games) look_ahead last asked for
         self.prefetch_ms = 0.0   # time spent getting carts ready this frame (perf.log)
         self._backdrop = None    # the screen behind an open menu, already dimmed
         self._backdrop_kept = None   # (background, what else made it, picture): the dimmed backdrop kept between menu openings
@@ -314,7 +326,7 @@ class Renderer:
             surf = self._bg.get("_wall")  # one wall for every system, like the desk
             if surf is None:
                 surf = wall_scene.wall(self.w, self.h, self.theme.wall_paint, with_brackets=False,   # (the board draws them: wall_scene.board)
-                                       dy=self.wall_dy)
+                                       dy=self.wall_dy, panes=not self.theme.room())       # (the 3D room: its window light is a wall item)
                 surf = surf.convert() if pygame.display.get_surface() else surf
                 self._bg["_wall"] = surf
             self._bg[key] = surf
@@ -545,6 +557,8 @@ class Renderer:
         studio._mat_cache.clear()
         self.consoles = self.make_consoles()
 
+    WARM_CONSOLES = 24      # this many consoles' pictures (the 3D room: shadows too) are made ahead (the others at their first visit)
+
     def warm_up(self, app, later: list | None = None) -> None:
         """Build the slow, drawn-once pieces (desk, wallpapers, shelf, bottom bars) at
         start-up instead of on the first frame that needs them: on the RG SP the desk
@@ -579,6 +593,22 @@ class Renderer:
         else:
             for s in app.shelves:
                 self.consoles.aspect(s.id)
+        if later is not None or self.theme.room():   # the consoles nearest the chosen one at their two sizes (the 3D room: their shadows too)
+            from . import room
+            zoom = zoom_factor(self.cfg.systems_zoom)
+
+            def console(sid, beside):
+                h = console_height(self.consoles.aspect(sid)) * zoom
+                h *= NEIGHBOUR if beside else 1.0
+                if self.theme.room():
+                    room.warm_console(self.consoles, sid, h, beside)
+                else:
+                    self.consoles.get_exact(sid, room.console_rests((h,))[0], beside)
+
+            near = sorted(range(len(app.shelves)), key=lambda i: abs(i - app.home_i))[:self.WARM_CONSOLES]
+            jobs += [lambda sid=app.shelves[i].id, b=b: console(sid, b) for i in near for b in (True, False)]
+        if later is not None:
+            jobs += self.warm_home_steps(app)
         if "console_store" in self.__dict__:       # recoloured ones: kept for the next start / return
             jobs.append(lambda: self.console_store.write({s.id for s in app.shelves}))
         here = (app.shelf.system.id if shelf_mode and app.shelf.system else
@@ -603,6 +633,34 @@ class Renderer:
                 job()
         else:
             later[:] = jobs
+
+    def warm_home_steps(self, app) -> list:
+        """The Systems page's own first-time pieces, one per still frame: its hint rows, each console's title, and the stand-in cart
+        of each shape. SP 6, 0.9.18 t2: its first moving frame was 260 ms (32 new texts, two imports: app.START_IMPORTS), and the
+        first rest on a console 46-80 ms more for its stand-in. The same pictures, only sooner."""
+        def scratch():
+            return pygame.Surface((self.w, self.h))
+
+        def hints():
+            app.console_colours_here()                         # (its import, if the start-imports thread hasn't yet)
+            for row in (HOME_COLOUR_HINTS, HOME_HINTS):        # a console with colours to change, and one without
+                self._hints(scratch(), row, record=False)
+
+        def title(sid):
+            at = next((i for i, s in enumerate(app.shelves) if s.id == sid), None)     # (a scan may have changed them since)
+            if at is None:
+                return
+            here, middle = app.home_i, getattr(self, "_middle", None)      # (none before the first frame)
+            try:
+                app.home_i, self._middle = at, None
+                self._home_title(scratch(), app)
+            finally:
+                app.home_i, self._middle = here, middle
+
+        shapes = {g.system.media: g.system.short for s in app.shelves for g in s.games[:40] if g.system is not None}
+        near = sorted(range(len(app.shelves)), key=lambda i: abs(i - app.home_i))
+        return ([hints] + [lambda sid=app.shelves[i].id: title(sid) for i in near]
+                + [lambda m=m, short=short: self.art.placeholder_base(m, short) for m, short in shapes.items()])
 
     def warm_first_frame(self, app, shelf_mode: bool) -> None:
         """What the first frame drew itself on SP 4 (2026-12-19, failfix5 + start-up frames): the fonts of the title, hints,
@@ -637,7 +695,10 @@ class Renderer:
         if self.theme.scene not in ("wall", "desk"):
             return
         from . import wall_scene
-        if self.theme.real_shelf() == "off":
+        if self.theme.room():
+            from . import room
+            room.band(self.background(shelf), self.theme.wood())
+        elif self.theme.real_shelf() == "off":
             wall_scene.still_band(self.background(shelf), self.theme.wood())          # (ui's draw: the same background, no dy)
         else:
             wall_scene._pieces(self.w, self.theme.wood())
@@ -888,8 +949,10 @@ class Renderer:
         if shelf is None or not shelf.games:
             return
         if app.mode == "home":   # the stand-in carts first (one shape per frame)
+            t0 = time.perf_counter()
             for g in shelf.games[:40]:
                 if self.art.placeholder_base(g.system.media, g.system.short):
+                    self.prefetch_ms = (time.perf_counter() - t0) * 1000      # (perf.log names it; was "prefetch 0")
                     return
         n = len(shelf.games)
         i = max(0, min(n - 1, i))
@@ -919,6 +982,26 @@ class Renderer:
                     if self.art.prefetch(near, real=getattr(other, "real", False)):
                         break
         self.prefetch_ms = (time.perf_counter() - t0) * 1000
+
+    LOOK_AHEAD = 6       # carts past the picked one whose labels are asked for while the shelf scrolls
+
+    def look_ahead(self, app) -> None:
+        """While the shelf scrolls, once a step: the coming carts' labels asked of the label threads before they come into view, those
+        gone by no longer waited for (owner, 2026-12-22: art slow to appear while scrolling; only carts already on the screen were
+        asked for, behind every one scrolled past)."""
+        from . import art as art_module
+        shelf, i = app.shelf, app.index
+        if not art_module.AHEAD[0] or app.mode != "shelf" or shelf is None or not shelf.games or getattr(shelf, "real", False):
+            return                       # (real-life sizes: many small carts on the screen at once, asked for as they show)
+        at = (shelf.id, i, len(shelf.games))
+        if at == self._looked:
+            return
+        self._looked = at
+        d = 1 if i >= app.cam else -1
+        n = len(shelf.games)
+        near = [i, i + d, i + 2 * d, i - d, *(i + k * d for k in range(3, self.LOOK_AHEAD + 1)), i - 2 * d]
+        rest = range(i + (self.LOOK_AHEAD + 1) * d, n if d > 0 else -1, d)
+        self.art.look_ahead([shelf.games[j] for j in near if 0 <= j < n], [shelf.games[j] for j in rest])
 
     def warm_shelf(self, app) -> None:
         """Draw the shelf of the console in view once, off-screen, so opening it finds
@@ -1028,6 +1111,15 @@ class Renderer:
             self._keyboard_ground(c, app)
             self._overlays(c, app)
             return
+        pick = getattr(app, "poster_pick", None)
+        if pick is not None and pick.stage in ("style", "art"):   # a poster's style or picture (poster_pick.py), over the dimmed wall
+            from . import desk_look, poster_pick
+            back = self.background(None if app.mode == "home" else app.shelf)
+            layer = back.copy()
+            desk_look.draw_stickers(layer, _wall_now(app))
+            (poster_pick.draw_styles if pick.stage == "style" else poster_pick.draw_art)(c, pick, layer, desk_look._hints)
+            self._overlays(c, app)
+            return
         if getattr(app, "desk_editor", None) is not None:   # the Desk Editor: the desk alone (desk_look)
             from . import desk_look
             back = self.background(None if app.mode == "home" else app.shelf)
@@ -1098,7 +1190,7 @@ class Renderer:
             self.wall_dy = 0                   # the normal shelf: the house wall as drawn (compact_look moves it)
             from .gpu_carts import GPU         # turned carts on the GPU (gpu_carts.py): plain shelf frames only
             GPU.begin(app, app.menu is None and not app.entry and not app.wizard and not getattr(app, "whats_new", None)
-                      and getattr(app, "jump_tab", None) is None and not self._over_shelf(app))
+                      and getattr(app, "jump_tab", None) is None and not self._over_shelf(app) and not self._shade_over(app))
             self._scene(c, app)
             c = GPU.after(c)                   # (the clear layer above the GPU's carts, if this frame has any)
             self._demo_note(c, app)
@@ -1120,6 +1212,18 @@ class Renderer:
                 if alpha(lv, time.monotonic()) > 0:
                     return True
         return bin_drop.now(app) is not None
+
+    @staticmethod
+    def _shade_over(app) -> bool:
+        """Something darkens or covers the finished frame (App.render, after this one's drawing): the idle spotlight, the
+        screensaver, the quick switcher, the filter picker, a lock, MENU's controls, the picture kept over the shelf after a
+        game (_held: two carts stood alone on the dark until the eject). The GPU's carts come last, so
+        they stood there bright and uncovered (the spotlight, 2026-12-22): the CPU draws them on the canvas meanwhile."""
+        if any(getattr(app, k, None) for k in ("lamp", "switcher", "filter_pick", "lock_shown", "code_entry", "combo_entry",
+                                               "kiosk_screen", "_held")) or getattr(getattr(app, "saver", None), "active", False):
+            return True
+        held = getattr(app, "menu_held", None)
+        return held is not None and held.stage(time.monotonic()) == "overlay"
 
     @staticmethod
     def _typing(app) -> bool:
@@ -1449,6 +1553,30 @@ class Renderer:
         else:
             c.blit(img, (0, 0))
 
+    def _wall(self, back: pygame.Surface, placements) -> pygame.Surface:
+        """The background with its stickers, posters and window light already on it, kept: one opaque blit a frame instead of a
+        shadow and an alpha blit per wall item (SP 6, 0.9.18 t1: 4 posters + 3 stickers were +3.6 ms a moving frame). Made again
+        only when the wall changes: a placement, a poster made on its thread (poster_look.MADE), posters or the window turned on or
+        off, the canvas scale. A rotating poster's crossfade is drawn live (it changes every frame)."""
+        from . import poster_look, window_light
+        if poster_look.STATE["on"] and poster_look.fading(placements):
+            c = back.copy()
+            desk_look.draw_stickers(c, placements)
+            return c
+        key = (id(back), back.get_size(), scale.S, bool(poster_look.STATE["on"]), bool(window_light.ON[0]), poster_look.MADE[0],
+               tuple((p.sticker, p.x, p.y, getattr(p, "angle", 0), getattr(p, "peel", False), getattr(p, "size", 1.0),
+                      getattr(p, "shape", ""), getattr(p, "art", "")) for p in placements))
+        got = self._walls.get(key)
+        if got is not None and got[0] is back:         # (the very background it was made on: an id can come back after a clear)
+            return got[1]
+        kept = back.copy()
+        desk_look.draw_stickers(kept, placements)
+        self._walls.pop(key, None)
+        if len(self._walls) >= 2:                      # this shelf's and the one it's sliding from (each a whole screen)
+            self._walls.pop(next(iter(self._walls)))
+        self._walls[key] = (back, kept)
+        return kept
+
     def _scene(self, c: pygame.Surface, app) -> None:
         shelf = app.shelf
         home = app.mode == "home"
@@ -1457,9 +1585,11 @@ class Renderer:
         player = getattr(app, "video", None) if not home else None
         behind = player is not None and getattr(player, "behind", False)
         if not (behind and player.frame() is not None and player.alpha(time.monotonic()) >= 255):
-            c.blit(self.background(None if home else shelf), (0, 0))   # (a full video covers it)
-            if getattr(app, "desk", None) and self.theme.scene in ("desk", "wall"):   # stickers (desk_look.py): desk or house wall
-                desk_look.draw_stickers(c, app.desk)
+            back = self.background(None if home else shelf)                # (a full video covers it)
+            wall = _wall_now(app)
+            if wall and self.theme.scene in ("desk", "wall"):   # stickers (desk_look.py): desk or house wall
+                back = self._wall(back, wall)
+            c.blit(back, (0, 0))
         if behind:
             self._video_backdrop(c, player)
         if app.wizard:
@@ -1478,7 +1608,11 @@ class Renderer:
                     # (never on the Systems page: its carousel draws the one board; owner 2026-11-26, a second piece past the "+" bay)
                     wall_scene.board(c, self.background(shelf), self.theme.wood(), P(wall_scene.END), self.w - P(wall_scene.END), 0)
             elif self.theme.scene in ("wall", "desk"):                  # Stationary edgeless (stored "off"): the still shelf, past both edges
-                band, y = wall_scene.still_band(self.background(None if home else shelf), self.theme.wood())
+                if self.theme.room():                                   # the 3D room's deep shelf (room.py): the same one blit
+                    from . import room
+                    band, y = room.band(self.background(None if home else shelf), self.theme.wood())
+                else:
+                    band, y = wall_scene.still_band(self.background(None if home else shelf), self.theme.wood())
                 c.blit(band, (0, y))
             elif self.theme.scene != "desk":
                 c.blit(self.plank(), (0, P(FLOOR) - P(6)))
@@ -1491,7 +1625,7 @@ class Renderer:
             # so the title moves up a little more to make room
             if bar and self.cfg.show_hints:
                 self._lift += P(HINT_LIFT)
-            hint_mid = (self.h - bar_height(self.theme, self.bar_system(app)) - P(12)) if bar else None
+            hint_mid = (self.h - bar_height(self.theme, self.bar_system(app)) - bar_top_h(self.theme) - P(12)) if bar else None
             show_hints = not self._finger_row(app, c, bar, slide, bar_height) and self.cfg.show_hints
             if not (bar or slide is not None):
                 self.slot_moving = False   # no bar on screen: nothing to slide (keeps idle frames slow)
@@ -1535,6 +1669,10 @@ class Renderer:
                 if not shelf.games and empty_shelf.shows(app, shelf):
                     empty_shelf.draw(self, c, app, shelf, off)
                     hints = empty_shelf.hints(app)
+                if getattr(app, "poster_pick", None) is not None:          # choosing a poster's game (poster_pick.py)
+                    from . import poster_pick
+                    poster_pick.draw_banner(c, app.poster_pick)
+                    hints = (("A", "This game"), ("B", "Back to the wall"))
                 chip = slide is None and time_chip.shown(app)
                 if chip:
                     time_chip.draw(c, app, self._middle[0] if self._middle else self.w / 2, hint_mid if bar else P(time_chip.Y))
@@ -1589,8 +1727,9 @@ class Renderer:
         self._lift = P(TEXT_LIFT) if bar or slide is not None else 0      # no hints above the bar to keep clear of
         return True
 
-    def _carousel(self, c, n, cam, off, widest, get, key=None):
-        """Draw n items around cam; get(i, scale, dim) returns each surface; key(i): what it is (the real shelf's shadows)."""
+    def _carousel(self, c, n, cam, off, widest, get, key, rests):
+        """Draw n consoles around cam; get(i, scale, dim) returns each surface; key(i): what it is (the real shelf's shadows);
+        rests(i): the heights it rests at, chosen and beside (the 3D room's shadows)."""
         s2 = widest * NEIGHBOUR + P(14)
         s1 = widest * 0.5 + widest * NEIGHBOUR * 0.5 + P(22)
         cx = self.w / 2 + off
@@ -1606,11 +1745,16 @@ class Renderer:
             items.append((ad, x, get(i, scale, ad > 0.5), 16 * (1 - near), i))
         if self.theme.real_shelf() != "off" and n:                  # the real shelf: the board, then the shadows
             items = wall_scene.carousel(self, c, n, cam, cx, s2, get, items, key)
+        room_ = self.theme.room()
+        if room_:                                                   # the 3D room: soft shadows, foot lines and reflections (room.py)
+            from . import room
+            room.consoles(c, self.consoles, items, key, rests, still=getattr(self, "_look_p", 1.0) in (0.0, 1.0))
         for ad, x, surf, lift, i in sorted(items, key=lambda t: -t[0]):
             w, h = surf.get_size()
             from .shelf_fx import shadow
-            sh = shadow(int(w * 1.1), int(110 - lift * 3))          # lift in handheld units
-            c.blit(sh, (x - sh.get_width() / 2, P(FLOOR) - P(8)))
+            if not room_:
+                sh = shadow(int(w * 1.1), int(110 - lift * 3))      # lift in handheld units
+                c.blit(sh, (x - sh.get_width() / 2, P(FLOOR) - P(8)))
             pic = pointer.squeezed(surf, "item", i)                 # Android: under a finger
             c.blit(pic, (x - w / 2, P(FLOOR) - h - pxf(lift)) if pic is surf else
                    (x - pic.get_width() / 2, P(FLOOR) - h / 2 - pic.get_height() / 2 - pxf(lift)))
@@ -1627,11 +1771,19 @@ class Renderer:
         zoom = self.look_zoom(app, zoom)             # smaller on the Look pages
         widest = max(console_height(a) * a for a in aspects.values()) * zoom
 
+        still = getattr(self, "_look_p", 1.0) in (0.0, 1.0)      # (else the whole page changes size: no height is a resting one)
+
         def get(i, scale, dim):
             sid = shelves[i].id
-            return self.consoles.get(sid, console_height(aspects[sid]) * scale * zoom, dim=dim)
+            h = console_height(aspects[sid]) * zoom
+            return self.consoles.get(sid, h * scale, dim=dim, rest=(h * NEIGHBOUR if dim else h) if still else None)
 
-        self._carousel(c, len(shelves), app.home_cam, aside, widest, get, key=lambda i: shelves[i].id)
+        def rests(i):
+            h = console_height(aspects[shelves[i].id]) * zoom
+            return room.console_rests((h, h * NEIGHBOUR))
+
+        from . import room
+        self._carousel(c, len(shelves), app.home_cam, aside, widest, get, lambda i: shelves[i].id, rests)
 
     def _centered(self, c, words, size, y, colour, alpha=255, shadow=True, mid=None):
         """`mid`: (centre, width) when something else needs room on the line."""

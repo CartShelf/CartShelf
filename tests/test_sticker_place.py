@@ -135,7 +135,7 @@ class AheadTests(unittest.TestCase):
             pygame.draw.rect(s, (90, 90, 90, 255), (10, 10, 280, 320), border_radius=20)
             pygame.image.save(s, str(pic))
             cache = art.ArtCache()
-            game = SimpleNamespace(key="gb:a", system=SimpleNamespace(id="gb", media="gb"), title="A")
+            game = SimpleNamespace(key="gb:a", system=SimpleNamespace(id="gb", media="gb", short="GB"), title="A")
             args = (pic, 228, 260, "gb", art.PHOTO)
             seen, real = [], sticker_place._place
             cache.stickers = lambda g: (False, True)
@@ -156,8 +156,8 @@ class AheadTests(unittest.TestCase):
     def test_a_cart_without_stickers_isnt_looked_at(self):
         cache = art.ArtCache()
         cache.stickers = lambda g: ()
-        game = SimpleNamespace(key="gb:a", system=SimpleNamespace(id="gb", media="gb"), title="A")
-        with mock.patch.object(cache, "_label_args", return_value=(Path("x.png"), 10, 10, "gb", art.PHOTO)), mock.patch.object(cache.loader, "request"):
+        game = SimpleNamespace(key="gb:a", system=SimpleNamespace(id="gb", media="gb", short="GB"), title="A")
+        with mock.patch.object(cache, "_label_args", return_value=(Path("x.png"), 10, 10, "gb", art.PHOTO)), mock.patch.object(cache.loader, "request"), mock.patch.object(cache, "_build_with"):
             cache._ready(game)
         self.assertEqual(cache.loader.after, {})
 

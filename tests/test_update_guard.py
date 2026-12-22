@@ -309,6 +309,19 @@ class Guard(unittest.TestCase):
         self.assertEqual(self.version("app"), "0.9.4")
         self.assertIn("restarts into the update", log)
 
+    def test_power_on_starts_the_wifi_helper_of_the_version_it_swapped_in(self):
+        """2026-12-22: started before the swap, the helper ran from the roms/ports folder the update had just replaced"""
+        ports = self.app("app", "0.9.3", self.u / "roms" / "ports" / "cartshelf")
+        shutil.rmtree(self.data / "app")
+        self.stage("0.9.4")
+        for a in (ports, self.data / "app.new"):
+            (a / "device" / "knulli").mkdir(parents=True)
+            (a / "device" / "knulli" / "wifi-wake.sh").write_bytes(b'echo "$0 $*" >> "$FAKE/helper"\n')
+        os.utime(ports / "main.py", (time.time() - 5, time.time() - 5))
+        self.power_on(["ok 0"])
+        self.assertEqual((self.fake / "helper").read_text().splitlines(),
+                         [f"{posix(self.data)}/app/device/knulli/wifi-wake.sh run {posix(self.data)}"])
+
     def test_power_on_a_crash_later_on_starts_it_again(self):
         # 2026-12-10 (owner: EmulationStation never behind CartShelf): a crash after the start-up screen starts CartShelf again
         # (tests/test_es_behind.py); EmulationStation only when it is left on purpose or keeps failing

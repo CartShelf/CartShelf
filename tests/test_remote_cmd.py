@@ -44,6 +44,32 @@ class ChannelTests(unittest.TestCase):
         self.ch = remote_cmd.Channel(self.dir)
         self.t = 100.0
 
+    def test_art_counts_resets_and_switches(self):
+        from cartshelf import art
+        self.addCleanup(art.AHEAD.__setitem__, 0, True)
+        self.app.renderer.art.standins = 7
+        self.assertIn("ahead 1, blank carts drawn 7", self.send("art"))
+        self.assertIn("blank carts drawn 0", self.send("art reset"))
+        self.assertIn("ahead 0", self.send("art ahead 0"))
+        self.assertFalse(art.AHEAD[0])
+        self.assertIn("error", self.send("art ahead 2"))
+        cache = self.app.renderer.art
+        home, cache.prepped = cache.cache_dir, 5
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "kept.rsc").write_bytes(b"x")
+        first = self.send("art cold")
+        self.assertIn("ok art cold,", first)
+        self.assertIn("prepared 0", first)
+        self.assertNotEqual(cache.cache_dir, home)
+        self.assertFalse(cache.cache_dir.exists())               # empty: every label is made again
+        cache.cache_dir.mkdir(parents=True)
+        self.send("art cold")                                    # again: empty again
+        self.assertFalse(cache.cache_dir.exists())
+        self.assertNotIn("cold", self.send("art warm"))
+        self.assertEqual(cache.cache_dir, home)
+        self.assertTrue((home / "kept.rsc").exists())
+        self.assertFalse((home.parent / art.COLD).exists())
+
     def tearDown(self):
         pygame.quit()
         scan = getattr(self.app, "_storage", None)

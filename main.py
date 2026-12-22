@@ -227,7 +227,7 @@ def _game_logs(cfg) -> None:
         from cartshelf import game_memory, gamelog
         if not game_memory.handheld(cfg):
             return
-        gone = gamelog.prune(str(cfg.data_dir), gamelog.days(cfg))
+        gone = gamelog.prune(str(cfg.data_dir), gamelog.prune_days(cfg))   # (Off: no new logs, the old ones age out as ever)
         if gone:
             logging.info(gone)
         if _CRASHED[0] and gamelog.days(cfg) > 0:

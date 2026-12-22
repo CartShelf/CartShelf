@@ -45,6 +45,22 @@ class DrawnConsoleTests(unittest.TestCase):
         s = cache._base(sid)
         return s.get_at((s.get_width() // 2, s.get_height() // 2))[:3]
 
+    def test_moving_needs_two_smooth_resizes_a_console_ever(self):
+        """SP 6 0.9.18 t2: every 24 px step on the way was its own, and many systems pushed each other out of the kept ones."""
+        from cartshelf import art
+        cache = ConsoleCache([], [], badge(RED))
+        ids = [f"s{i}" for i in range(50)]
+        self.addCleanup(art.DRAFT.__setitem__, 0, False)
+        for turn in range(2):
+            art.STATS["resize"] = 0
+            for sid in ids:
+                for h in range(100, 164, 4):
+                    art.DRAFT[0] = h not in (100, 160)
+                    dim = h < 130
+                    art.EXACT_LEFT[0] = 2
+                    self.assertEqual(cache.get(sid, h, dim, rest=100 if dim else 160).get_height(), h)
+            self.assertEqual(art.STATS["resize"], 100 if turn == 0 else 0)
+
     def test_drawn_icon_beats_the_badge_and_keeps_its_shape(self):
         drawn = self.root / "drawn"
         picture(drawn, "gb", GREEN, (40, 66))

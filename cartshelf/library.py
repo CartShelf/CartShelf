@@ -113,6 +113,9 @@ EXTRA_GAMELISTS: list = []   # ES-DE gamelists roots: <root>/<folder>/gamelist.x
 # resources/MAME, set by pc.setup): (mamenames.xml, mamebioses.xml, mamedevices.xml). None on the handheld: there the
 # shipped table, the hand-typed titles and gamelist.xml give the titles.
 ARCADE_LISTS: list = []
+# Other firmwares (game_places.py, 2026-12-21): () -> game_places.Places, called once per scan; None = only roms_dir's own
+# folders, exactly as always (the Knulli SP, the PC, Android). game_places.install sets it for the PortMaster build.
+FINDER = None
 ESDE_MEDIA = (("label", "labels"), ("cart", "cartphotos"), ("cart", "physicalmedia"),
               ("art", "covers"), ("art", "box2dfront"))  # gamelist.xml elements holding a photo of the physical cart
 
@@ -310,15 +313,20 @@ def _m3u_members(files) -> set:
     return members
 
 
-def scan_system(system: System, roms_dir: Path, labels_dir: Path, listing: Listing | None = None) -> list:
+def _own_folders(system: System, roms_dir: Path) -> list:
+    """(folder, key prefix) for roms_dir/<id> and the system's other folder names: keys from the main folder stay
+    "<system>:<file>" so saved favorites keep working."""
+    return [(roms_dir / name, f"{system.id}:" if name == system.id else f"{system.id}:{name}/")
+            for name in (system.id, *system.folders)]
+
+
+def scan_system(system: System, roms_dir: Path, labels_dir: Path, listing: Listing | None = None, folders=None) -> list:
+    """One system's games. `folders`: [(folder, key prefix)] to walk instead of roms_dir's own (game_places.Folders)."""
     listing = listing or Listing()
     games, seen = [], set()
-    for name in (system.id, *system.folders):
-        folder = roms_dir / name
+    for folder, prefix in (_own_folders(system, roms_dir) if folders is None else folders):
         if not safe_fs.is_dir(folder):
             continue
-        # keys from the main folder stay "<system>:<file>" so saved favorites keep working
-        prefix = f"{system.id}:" if name == system.id else f"{system.id}:{name}/"
         try:
             found = _scan_folder(system, folder, labels_dir, prefix, listing)
         except OSError as exc:   # never let one damaged folder stop the start-up
@@ -464,6 +472,20 @@ def add_shape_files(games, data_dir: Path, listing=None) -> None:
             g.choices = tuple(g.choices) + tuple((k, p) for k, p in found if os.path.normcase(str(p)) not in seen)
 
 
+def _places(roms_dir):
+    """game_places.Folders for this scan when FINDER is set, else None (roms_dir's own folders, as always)."""
+    if FINDER is None:
+        return None
+    from . import game_places
+    try:
+        found = FINDER()
+    except Exception as exc:   # noqa: BLE001 - finding more games never stops the scan
+        log.warning("game finder failed, only %s scanned: %s", roms_dir, exc)
+        return None
+    log.info(game_places.describe(found))
+    return game_places.Folders(roms_dir, found)
+
+
 def scan(roms_dir: Path, labels_dir: Path, progress=None, sources=(), systems=None) -> dict:
     """Every system's games. `progress(done, total, system, games)` is called before each
     system (done = systems finished) and once at the end (START > Rescan games' bar).
@@ -473,13 +495,15 @@ def scan(roms_dir: Path, labels_dir: Path, progress=None, sources=(), systems=No
     (default SYSTEMS; the PC build adds its newer consoles)."""
     library = {}
     listing = Listing()
+    places = _places(roms_dir)
     systems = SYSTEMS if systems is None else [s for s in systems if s.extensions]
     total, found = len(systems), 0
     for i, system in enumerate(systems):
         if progress:
             progress(i, total, system, found)
         try:
-            games = scan_system(system, roms_dir, labels_dir, listing)
+            games = scan_system(system, roms_dir, labels_dir, listing,
+                                None if places is None else places.for_system(system))
         except OSError as exc:   # last line of defence: a system's games go missing, CartShelf starts
             log.warning("%s not scanned: %s", system.id, exc)
             games = []

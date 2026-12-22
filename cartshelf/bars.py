@@ -556,13 +556,16 @@ def _ink_of(bkey):
     return _inks[bkey]
 
 
-def _console_layers(sid: str, width: int | None = None, W: int = 720):
-    """`width`: the opening's width; `W`: the whole bar's (the canvas width); both real pixels."""
+def _console_layers(sid: str, width: int | None = None, W: int = 720, room: bool = False):
+    """`width`: the opening's width; `W`: the whole bar's (the canvas width); both real pixels. `room`: the 3D room's bar, a solid
+    block with a lit top face (layers["top"], _top)."""
     spec = _bay_spec(sid) if sid in BAY_STYLES else spec_of(sid)
     own = spec.get("own") if spec else None                         # a colour the user chose
     key = (sid, width) if W == 720 and scale.S == 1 else (sid, width, W, scale.S)
     if own:
         key += own
+    if room:
+        key += ("room",)
     if key in _console_bars:
         return _console_bars[key]
     if spec is None:
@@ -615,12 +618,51 @@ def _console_layers(sid: str, width: int | None = None, W: int = 720):
         layers["text"], layers["battery"] = _ink_of(bkey)
     if "text_mid" in spec:
         layers["text_mid"] = P(spec["text_mid"])
+    if room:
+        layers["top"] = _top(body, rect, W)
     if pygame.display.get_surface():
-        layers.update({k: layers[k].convert_alpha() for k in ("back", "front", "plugged")})
+        layers.update({k: layers[k].convert_alpha() for k in ("back", "front", "plugged", "top") if k in layers})
     _console_bars[key] = layers
     while len(_console_bars) > BAR_CACHE:
         _console_bars.pop(next(iter(_console_bars)))
     return layers
+
+
+TOP_H = 12          # the 3D room's bar: its top face, seen from a little above (owner 2026-12-21, mock-up B6)
+TOP_SEAM = 6        # the soft shadow it throws on the wall behind, above the face
+
+
+def top_h(theme) -> int:
+    """How much higher the bar reaches in the 3D room (its top face), real px; 0 elsewhere."""
+    return P(TOP_H) if _room(theme) else 0
+
+
+def _room(theme) -> bool:
+    got = getattr(theme, "room", None)
+    return bool(got()) if callable(got) else False
+
+
+def _top(body, rect, W: int) -> pygame.Surface:
+    """The top face over the whole width: lit plastic, darker where it meets the wall, the slot cut straight down into it at the
+    opening's width (its edges carry on from the front opening's, with a lit left bevel, a shaded right one and a lit far edge),
+    and above it the face's soft shadow on the wall."""
+    seam, th = P(TOP_SEAM), P(TOP_H)
+    s = pygame.Surface((W, seam + th), pygame.SRCALPHA)
+    for y in range(seam):
+        pygame.draw.line(s, (0, 0, 0, int(70 * ((y + 1) / seam) ** 2)), (0, y), (W, y))
+    s.blit(_vgrad(W, th, _shade(body, 1.0), _shade(body, 1.55)), (0, seam))
+    _hline(s, _shade(body, 0.55), seam)                                   # the back edge against the wall
+    glow = pygame.Surface((max(1, W // 8), max(1, th)), pygame.SRCALPHA)  # a soft sheen left of the middle
+    pygame.draw.ellipse(glow, (255, 255, 255, 40), (glow.get_width() * .1, 0, glow.get_width() * .5, th))
+    s.blit(pygame.transform.smoothscale(pygame.transform.smoothscale(glow, (max(1, W // 40), max(1, th // 3))), (W, th)), (0, seam))
+    l, r = rect.left, rect.right - 1
+    cut = pygame.Rect(l, seam + P(2), r - l + 1, th - P(2))
+    s.fill((*_shade(body, 0.10), 255), cut)
+    s.blit(_vgrad(cut.w, cut.h, _shade(body, 0.10), _shade(body, 0.22)), cut.topleft)
+    pygame.draw.line(s, _shade(body, 1.45), (l, seam + P(1)), (r, seam + P(1)), max(1, P(1)))   # the cut's far edge, lit
+    pygame.draw.line(s, _shade(body, 1.35), (l, seam + P(1)), (l, seam + th - 1), max(1, P(1)))  # its left bevel, lit
+    pygame.draw.line(s, _shade(body, 0.55), (r, seam + P(1)), (r, seam + th - 1), max(1, P(1)))  # its right one, in shade
+    return s
 
 
 # -- choosing and drawing -----------------------------------------------------------
@@ -642,7 +684,7 @@ def bar_layers(theme, system_id=None, cart_w=None, slot_w=None, W: int = 720):
     go in, so the opening fits it (see fitted_width). `slot_w`: the opening's width right now,
     while it slides from one cart's size to the next (Renderer.slot_width)."""
     got = _which_layers(theme, system_id, cart_w, slot_w)
-    return None if got is None else _console_layers(got[0], got[1], W)
+    return None if got is None else _console_layers(got[0], got[1], W, _room(theme))
 
 
 def _which_layers(theme, system_id=None, cart_w=None, slot_w=None):
@@ -850,6 +892,9 @@ def draw_bar_back(c, theme, y_off: int = 0, system_id=None, cart_w=None, slot_w=
     blits = _old_layer(c, theme, fade_from, cart_w, "back", y_off) if fade_from else []
     if layers:
         back = _faded(layers["back"], fade_from[1]) if fade_from else layers["back"]
+        top = layers.get("top")
+        if top is not None:                          # the 3D room: the bar's top face, behind a cart going in
+            blits.append((top, (0, c.get_height() - back.get_height() - top.get_height() + y_off), None))
         blits.append((back, (0, c.get_height() - back.get_height() + y_off), None))
         if door is not None:
             from . import slot_door
