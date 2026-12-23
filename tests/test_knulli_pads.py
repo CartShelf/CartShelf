@@ -2,6 +2,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from cartshelf import knulli_pads
 
@@ -81,6 +82,74 @@ class KnulliPads(unittest.TestCase):
         self.assertNotIn("b3", m)
         # a pad with that GUID and a name nobody lists: the entries differ, so Button setup runs
         self.assertIsNone(knulli_pads.match("19000000010000000100000000010000", "Anbernic RG40XX Controller", (self.system,)))
+
+    def test_x_and_y_put_right(self):
+        name = "Anbernic RG35XX-SP Controller"
+        at = SYSTEM.index(name)
+        wrong = SYSTEM[:at] + SYSTEM[at:].replace('<input name="select" type="button" id="6" value="1" />', """<input name="x" type="button" id="6" value="1" />
+    <input name="y" type="button" id="5" value="1" /><input name="select" type="button" id="9" value="1" />""", 1)
+        self.system.write_text(wrong, encoding="utf-8")
+        m = knulli_pads.match("", name, (self.system,))
+        self.assertEqual((m["b5"], m["b6"], m["b0"], m["b9"]), ("x", "y", "a", "select"))
+        # another pad with the same numbers, and an entry that is right already: as they are
+        self.assertEqual(knulli_pads.match("", "Anbernic RG34XX-SP Controller", (self.system,))["b6"], "x")
+        self.system.write_text(wrong.replace('"x" type="button" id="6"', '"q" type="button" id="6"').replace('"y" type="button" id="5"', '"x" type="button" id="5"')
+                               .replace('"q" type="button" id="6"', '"y" type="button" id="6"'), encoding="utf-8")
+        self.assertEqual(knulli_pads.match("", name, (self.system,))["b5"], "x")
+        # the user's own file: someone pressed the buttons
+        self.user.write_text(wrong, encoding="utf-8")
+        with mock.patch.object(knulli_pads, "USER_FILE", self.user):
+            self.assertEqual(knulli_pads.match("", name, (self.user,))["b6"], "x")
+
+    def test_a_saved_map_is_put_right_once(self):
+        pad = mock.Mock()
+        pad.get_name.return_value = "Anbernic RG35XX-SP Controller"
+        saved = {"b3": "a", "b4": "b", "b5": "y", "b6": "x"}
+        now = knulli_pads.mend(saved, [pad])
+        self.assertEqual(now, {"b3": "a", "b4": "b", "b5": "x", "b6": "y"})
+        self.assertIsNone(knulli_pads.mend(now, [pad]))
+        self.assertIsNone(knulli_pads.mend(saved, [pad, pad]))
+        pad.get_name.return_value = "Anbernic RG34XX-SP Controller"
+        self.assertIsNone(knulli_pads.mend(saved, [pad]))
+
+    def test_a_swap_made_on_purpose_stays(self):
+        """Button setup with X and Y swapped gives the very map the old version took from the wrong entry: it is never swapped back."""
+        from types import SimpleNamespace
+        from cartshelf.app import App
+        from cartshelf.state import State
+        pad = mock.Mock()
+        pad.get_name.return_value = "Anbernic RG35XX-SP Controller"
+        path = Path(self.system).parent / "state.json"
+        wrong, right = {"b3": "a", "b4": "b", "b5": "y", "b6": "x"}, {"b3": "a", "b4": "b", "b5": "x", "b6": "y"}
+
+        def start(pads=(pad,)):
+            app = SimpleNamespace(state=State.load(path), input=SimpleNamespace(joy_map={}, joysticks=list(pads)))
+            return App._mend_buttons(app), State.load(path)
+        State(joy_map=dict(wrong), path=path).save()                # as an earlier version left it
+        self.assertFalse(start((pad, pad))[1].xy_right)             # two pads: not looked at yet
+        done, state = start()
+        self.assertEqual((done, state.joy_map, state.xy_right), (True, right, True))
+        state.joy_map = dict(wrong)                                 # swapped on purpose
+        state.save()
+        for _ in range(3):
+            done, state = start()
+            self.assertEqual((done, state.joy_map), (False, wrong))
+        State(joy_map=dict(right), path=path).save()                # pressed the right way round in an earlier version: left alone,
+        self.assertEqual(start()[1].joy_map, right)                 # and settled too
+        state = State.load(path)
+        self.assertTrue(state.xy_right)
+
+    def test_button_setup_settles_it(self):
+        from types import SimpleNamespace
+        from cartshelf.app import App
+        from cartshelf.state import State
+        path = Path(self.system).parent / "state.json"
+        wrong = {"b3": "a", "b4": "b", "b5": "y", "b6": "x"}
+        app = SimpleNamespace(wizard=SimpleNamespace(step=0, steps=[("x", "X")], map=dict(wrong)), pads=None, state=State(path=path),
+                              input=SimpleNamespace(joy_map={}), notify=lambda *_: None)
+        App._wizard_next(app, 0.0)
+        state = State.load(path)
+        self.assertEqual((state.joy_map, state.xy_right), (wrong, True))
 
     def test_no_sticks_still_complete(self):
         m = knulli_pads.match("", "Anbernic RG35XX-SP Controller", (self.system,))

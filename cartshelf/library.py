@@ -320,15 +320,17 @@ def _own_folders(system: System, roms_dir: Path) -> list:
             for name in (system.id, *system.folders)]
 
 
-def scan_system(system: System, roms_dir: Path, labels_dir: Path, listing: Listing | None = None, folders=None) -> list:
-    """One system's games. `folders`: [(folder, key prefix)] to walk instead of roms_dir's own (game_places.Folders)."""
+def scan_system(system: System, roms_dir: Path, labels_dir: Path, listing: Listing | None = None, folders=None,
+                breathe=None) -> list:
+    """One system's games. `folders`: [(folder, key prefix)] to walk instead of roms_dir's own (game_places.Folders). `breathe`: called
+    between games (background_work.Breather, for a scan beside the running screen)."""
     listing = listing or Listing()
     games, seen = [], set()
     for folder, prefix in (_own_folders(system, roms_dir) if folders is None else folders):
         if not safe_fs.is_dir(folder):
             continue
         try:
-            found = _scan_folder(system, folder, labels_dir, prefix, listing)
+            found = _scan_folder(system, folder, labels_dir, prefix, listing, breathe)
         except OSError as exc:   # never let one damaged folder stop the start-up
             safe_fs.warn(os.path.join(str(folder), "."), exc)
             continue
@@ -342,9 +344,13 @@ def scan_system(system: System, roms_dir: Path, labels_dir: Path, listing: Listi
     return games
 
 
-def _scan_folder(system: System, folder: Path, labels_dir: Path, prefix: str, listing: Listing) -> list:
-    files = [p for p in _walk(folder, system.recursive, dir_exts=DIR_GAMES.get(system.id, ()))
-             if _accepts(system, p)]
+def _scan_folder(system: System, folder: Path, labels_dir: Path, prefix: str, listing: Listing, breathe=None) -> list:
+    files = []
+    for p in _walk(folder, system.recursive, dir_exts=DIR_GAMES.get(system.id, ())):
+        if breathe is not None:
+            breathe()
+        if _accepts(system, p):
+            files.append(p)
     skip = _m3u_members(files)
     meta = _gamelist(folder, listing)
     for root in EXTRA_GAMELISTS if not meta else ():   # PC build: ES-DE's own gamelist for this folder
@@ -354,6 +360,8 @@ def _scan_folder(system: System, folder: Path, labels_dir: Path, prefix: str, li
     arcade = _arcade_names(files, meta) if system.id in arcade_names.SYSTEMS else None
     games = []
     for path in files:
+        if breathe is not None:
+            breathe()
         try:
             game = _game(system, folder, labels_dir, prefix, path, skip, meta, listing, arcade)
         except OSError as exc:   # an unreadable picture or file: skip it, keep the rest
@@ -486,13 +494,13 @@ def _places(roms_dir):
     return game_places.Folders(roms_dir, found)
 
 
-def scan(roms_dir: Path, labels_dir: Path, progress=None, sources=(), systems=None) -> dict:
+def scan(roms_dir: Path, labels_dir: Path, progress=None, sources=(), systems=None, breathe=None) -> dict:
     """Every system's games. `progress(done, total, system, games)` is called before each
     system (done = systems finished) and once at the end (START > Rescan games' bar).
     `sources`: extra game finders (PC build: Steam / Epic / Minecraft scanners), each a callable
     returning {system id: [Game]}; their games are added after the ROM folders. A source that
     fails is logged and skipped. The handheld passes none. `systems`: the ROM systems to scan
-    (default SYSTEMS; the PC build adds its newer consoles)."""
+    (default SYSTEMS; the PC build adds its newer consoles). `breathe`: scan_system's."""
     library = {}
     listing = Listing()
     places = _places(roms_dir)
@@ -503,7 +511,7 @@ def scan(roms_dir: Path, labels_dir: Path, progress=None, sources=(), systems=No
             progress(i, total, system, found)
         try:
             games = scan_system(system, roms_dir, labels_dir, listing,
-                                None if places is None else places.for_system(system))
+                                None if places is None else places.for_system(system), breathe)
         except OSError as exc:   # last line of defence: a system's games go missing, CartShelf starts
             log.warning("%s not scanned: %s", system.id, exc)
             games = []

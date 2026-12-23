@@ -207,7 +207,7 @@ def shell_specs():
     These win over draw_*.py: since cecb998 Shell Studio exports those carts."""
     found = {}
     for spec in sorted((REPO / "assets" / "shells").glob("*.json")):
-        if spec.name.endswith(".logo.json"):        # a shape's optional top-band logo (lit.py), not a spec
+        if spec.name.endswith(".logo.json"):        # the real cart's words (lit.logo_wording), not a spec
             continue
         try:
             media = json.loads(spec.read_text(encoding="utf-8")).get("media") or spec.stem

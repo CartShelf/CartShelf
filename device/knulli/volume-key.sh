@@ -23,6 +23,11 @@
 # first step itself); as soon as its held file is there, it is let go at once unless the key is still
 # down: one step for a tap, Knulli's own repeat while held. The brightness loop asks the same question.
 #
+# A lost release (2026-12-22, SP 1): the key's "let go" never came (something else had the buttons just then), and volume-button went
+# on for two hours: ~85 new processes a second, the processor at full speed, a hot handheld. A volume goes from one end to the other
+# in a few seconds, so a press still "down" after HOLD_MAX is let go here. Mostly far sooner: a second into a hold the kernel is asked
+# whether a volume key is really down (KEYS_UP), so a quick tap whose release ran too long before its press ends then too.
+#
 # Brightness (2026-11-28, SP operator; owner: "Fix it"): Knulli's `brightness set` turns 255
 # into 200 (78 %), and knulli-brightness asks for 255 at 100 %, so holding MENU + Vol+ went
 # 98 % -> 78 %. So the brightness keys are handled here: raw 0-254, 100 % = 254 (as
@@ -67,6 +72,39 @@ TAP=30               # cs: an UP this little before a press's DOWN was that same
 TOP=254              # the brightest raw value `brightness set` keeps (255 becomes 200)
 FIRST=${CARTSHELF_BRI_FIRST:-0.4}     # s held before the steps repeat ...
 EVERY=${CARTSHELF_BRI_EVERY:-0.15}    # ... then one step this often
+
+HOLD_MAX=${CARTSHELF_HOLD_MAX:-15}    # s: a volume key can't be held longer than this (its release was lost)
+PY=${CARTSHELF_PYTHON:-python3}
+INPUTS=${CARTSHELF_INPUTS:-/dev/input}
+# ends (0) once no input device has a volume key (114, 115) down, asked every 0.25 s, twice in a row (the key's own release
+# comes first), or after HOLD_MAX; ends 3 at once when no device can be asked
+KEYS_UP='
+import fcntl, glob, os, sys, time
+fds = []
+for p in glob.glob(sys.argv[1] + "/event*"):
+    try:
+        fds.append(os.open(p, os.O_RDONLY | os.O_NONBLOCK))
+    except OSError:
+        pass
+def down():
+    asked = False
+    for fd in fds:
+        b = bytearray(96)
+        try:
+            fcntl.ioctl(fd, 0x80604518, b)
+        except OSError:
+            continue
+        asked = True
+        if b[14] & 12:
+            return True
+    return False if asked else None
+if down() is None:
+    sys.exit(3)
+end, ups = time.monotonic() + float(sys.argv[2]), 0
+while ups < 2 and time.monotonic() < end:
+    ups = ups + 1 if down() is False else 0
+    time.sleep(0.25)
+'
 
 CLOCK=${CARTSHELF_CLOCK:-}   # tests only: a file holding the time, so the order of the handlers decides, never how fast a PC starts them
 
@@ -157,7 +195,26 @@ knulli_button() {   # Knulli's volume-button for $1: its first step, then its re
 		sleep 0.05
 		i=$((i + 1))
 	done
-	still_down || "$VBR"
+	if ! still_down; then
+		"$VBR"
+		return
+	fi
+	let_go_later "$(cat "$DOWN" 2>/dev/null)" < /dev/null > /dev/null 2>&1 &
+}
+
+let_go_later() {   # $1 = this press's DOWN: the same press still "down" with the key up, or after HOLD_MAX = its release was lost
+	sleep 1                                        # an ordinary press is over by then: Python only for a real hold (or a lost release)
+	same_press "$1" || return 0
+	"$PY" -I -S -c "$KEYS_UP" "$INPUTS" "$HOLD_MAX" || sleep "$HOLD_MAX"
+	if same_press "$1"; then
+		now_cs > "$UP"
+		rm -f "$DOWN"
+		"$VBR"
+	fi
+}
+
+same_press() {   # the press that wrote $1 into DOWN is still the one down
+	still_down && [ "$(cat "$DOWN" 2>/dev/null)" = "$1" ]
 }
 
 bri_step() {   # $1 up / down: to the next 5 % step, 5 to 100 %, then 1 % as the last step down; false at an end (or unreadable)

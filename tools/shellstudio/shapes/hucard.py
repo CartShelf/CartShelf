@@ -30,6 +30,10 @@ def albedo(cart, alb, mm, rect):
 def face(cart, out, lx, ly):
     """Metal: a soft bright band across the pins on the side the light comes from."""
     pins = _pins(cart, lambda v: round(v * cart.k), lambda r: pygame.Rect(*[round(v * cart.k) for v in r]))
+    glint(out, pins, lx)
+
+
+def glint(out, pins, lx):
     for p in pins:
         t = (p.centerx / out.get_width() - 0.5) * 2
         a = max(0.0, 1 - abs(t - lx * 0.8)) ** 2

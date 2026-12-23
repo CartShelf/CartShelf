@@ -3,6 +3,7 @@ drawn from their resting size (selected, or a dimmed neighbour) with a plain res
 most one smooth resize per frame and never on top of a cart build."""
 import os
 import sys
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -64,10 +65,11 @@ class ShelfSpeedTests(unittest.TestCase):
         cache = self.cache
         cache.clear()
         games = self.games[:4]
-        for _ in range(40):
+        for _ in range(400):
             cache.begin_frame()
             if not cache.prefetch(games, selectable=2):
                 break
+            time.sleep(0.005)                      # (printed carts come from the label threads too)
         for n, g in enumerate(games):
             dims = (True, False) if n < 2 else (True,)
             for dim in dims:

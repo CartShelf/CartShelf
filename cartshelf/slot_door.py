@@ -228,18 +228,19 @@ def _on(part, w: int, h: int, y: int) -> pygame.Surface:
     return s
 
 
+def shut_middle(bar) -> pygame.Surface:
+    """The middle of the bar (bars.Bar) with its door shut."""
+    if bar.sid not in KIND:
+        return bar.middle("front")
+    s = bar.middle("front").copy()
+    s.blit(plate(bar.sid, bar["notch"]), bar.rect.topleft)
+    bars._draw_rim(s, _spec(bar.sid, bar["notch"]), (*_shade(bar.spec["body"], 0.4), 255))
+    return s
+
+
 def shut(layers: dict, sid) -> pygame.Surface:
     """The bar with its door shut: one picture, as "plugged" (kept with the bar)."""
-    if sid not in KIND:
-        return layers["front"]
-    s = layers.get("shut")
-    if s is None:
-        s = layers["front"].copy()
-        p = plate(sid, layers["notch"])
-        s.blit(p, (s.get_width() // 2 - layers["notch"] // 2, 0))
-        bars._draw_rim(s, _spec(sid, layers["notch"]), (*_shade(bars.spec_of(sid)["body"], 0.4), 255))
-        layers["shut"] = s
-    return s
+    return layers["shut" if sid in KIND else "front"]
 
 
 def back_blits(c, layers: dict, sid, door, y_off: int) -> list:
@@ -249,7 +250,7 @@ def back_blits(c, layers: dict, sid, door, y_off: int) -> list:
     if got is None:
         return []
     s, above = got
-    y = c.get_height() - layers["front"].get_height() + y_off - above
+    y = c.get_height() - layers["h"] + y_off - above
     return [(s, (c.get_width() // 2 - layers["notch"] // 2, y), None)]
 
 
@@ -259,7 +260,7 @@ def front_blits(c, layers: dict, sid, door, y_off: int) -> list:
     s = front(sid, layers["notch"], kind, o)
     if s is None:
         return []
-    return [(s, (c.get_width() // 2 - layers["notch"] // 2, c.get_height() - layers["front"].get_height() + y_off), None)]
+    return [(s, (c.get_width() // 2 - layers["notch"] // 2, c.get_height() - layers["h"] + y_off), None)]
 
 
 def draw_back(c, layers: dict, sid, door, y_off: int) -> None:

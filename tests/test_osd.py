@@ -36,6 +36,61 @@ class WatcherTests(unittest.TestCase):
         self.key[0] = key
         self.held.write_text("")   # what /usr/bin/volume-button does
 
+    def write(self, text, ns):
+        """Older Knulli's held file: a number while a key is down, "0" from the release on."""
+        self.held.write_text(text + "\n")
+        os.utime(self.held, ns=(ns, ns))
+
+    def old_knulli(self):
+        self.write("0", 10 ** 9)
+        self.state = self.w._seed()
+        self.w.sleep = lambda s: None
+        now = [100.0]
+        p = mock.patch.object(osd.time, "monotonic", lambda: now[0])
+        p.start()
+        self.addCleanup(p.stop)
+        return now
+
+    def steps(self, now, secs, cards):
+        for _ in range(int(secs / 0.05)):
+            now[0] += 0.05
+            self.w.step(self.state)
+            if self.w.latest and (not cards or cards[-1] != self.w.latest[0]):
+                cards.append(self.w.latest[0])
+
+    def test_older_knulli_no_volume_card_after_a_held_brightness_key(self):
+        now, cards = self.old_knulli(), []
+        self.steps(now, 0.5, cards)
+        self.assertEqual(cards, [])
+        self.key[0] = "brightness"
+        self.write("18073", 2 * 10 ** 9)
+        for n in range(20):
+            self.light[0] += 5
+            self.bright[0] = 40 + n
+            self.steps(now, 0.15, cards)
+        self.steps(now, 2.0, cards)                # still held, the light at its end
+        self.key[0] = None
+        self.write("0", 3 * 10 ** 9)
+        self.steps(now, 5.0, cards)
+        self.assertEqual(cards, ["brightness"])
+
+    def test_older_knulli_a_volume_key_and_a_tap_between_two_checks(self):
+        now, cards = self.old_knulli(), []
+        self.key[0], self.volume[0] = "volume", 55
+        self.write("400", 2 * 10 ** 9)
+        self.steps(now, 0.3, cards)
+        self.key[0] = None
+        self.write("0", 3 * 10 ** 9)
+        self.steps(now, 5.0, cards)
+        self.assertEqual((cards, self.w.latest[1]), (["volume"], 55))
+        self.volume[0] = 60
+        self.write("0", 4 * 10 ** 9)               # down and up again before the next check
+        self.steps(now, 1.0, cards)
+        self.assertEqual((cards, self.w.latest[1]), (["volume"], 60))
+        shown = self.w.latest
+        self.steps(now, 5.0, cards)
+        self.assertEqual(self.w.latest, shown)
+
     def test_nothing_happens_without_keys(self):
         for _ in range(3):
             self.w.step(self.state)
@@ -213,6 +268,65 @@ class WatcherTests(unittest.TestCase):
             self.w.step(self.state)
         self.assertEqual(len(got.output), 1)
         self.assertIn("brightness card: 40 % (the light changed after a press)", got.output[0])
+
+
+class StuckKeyTests(unittest.TestCase):
+    """SP 1, 2026-12-22: a volume key's release was lost and Knulli's volume-button repeated for two hours."""
+
+    def setUp(self):
+        self.freed, self.down = [], True
+        self.w = osd.LevelWatcher(lambda: 50, lambda: 50, held=Path("none"), let_go=lambda: self.freed.append(1),
+                                  key_down=lambda: self.down)
+
+    def hold(self, state, start, secs, stamp):
+        for i in range(int(secs * 10)):
+            state["stamp"] = stamp
+            self.w._let_stuck_go(state, start + i / 10)
+
+    def test_no_key_down_is_let_go_soon_and_once(self):
+        self.down = False
+        with self.assertLogs("cartshelf.osd", "WARNING"):
+            self.hold({}, 100.0, 3, 7)
+        self.assertEqual(len(self.freed), 1)
+        state = {}
+        with self.assertLogs("cartshelf.osd", "WARNING"):
+            self.hold(state, 100.0, 60, 7)
+        self.assertEqual(len(self.freed), 2)
+
+    def test_the_last_resort_when_the_kernel_doesnt_say(self):
+        self.down, state = None, {}
+        self.hold(state, 100.0, 14, 7)
+        self.assertEqual(self.freed, [])
+        with self.assertLogs("cartshelf.osd", "WARNING"):
+            self.hold(state, 114.0, 5, 7)
+        self.assertEqual(len(self.freed), 1)
+
+    def test_a_real_hold_or_many_presses_are_left_alone(self):
+        state = {}
+        self.hold(state, 100.0, 12, 7)
+        self.hold(state, 112.0, 1, None)
+        for n in range(8, 20):
+            self.hold(state, 100.0 + n * 10, 10, n)
+        self.assertEqual(self.freed, [])
+
+    def test_the_kernels_answer(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(osd.volume_key_down(d))
+            for n in (0, 1):
+                (Path(d) / f"event{n}").write_bytes(b"")
+            calls = []
+
+            def ioctl(fd, code, bits, key=None):
+                calls.append(code)
+                if key is not None and len(calls) % 2 == 0:
+                    bits[key // 8] |= 1 << key % 8
+            self.assertIs(osd.volume_key_down(d, ioctl), False)
+            for key, want in ((114, True), (115, True), (116, False), (113, False)):
+                self.assertIs(osd.volume_key_down(d, lambda *a, k=key: ioctl(*a, k)), want, key)
+
+            def refused(*a):
+                raise OSError
+            self.assertIsNone(osd.volume_key_down(d, refused))
 
 
 class LeftBehindTests(unittest.TestCase):

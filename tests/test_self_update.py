@@ -892,12 +892,25 @@ class Scripts(Tmp):
         self.assertFalse((self.data / "ports.sh.new").exists() or (self.data / "none.sh").exists())
         self.assertEqual(self_update.refresh_scripts(targets=((good, mine),), bash=sh.which("bash")), [])   # already the same
 
+    def test_an_update_brings_the_volume_keys_script_too(self):
+        import shutil as sh
+        if not sh.which("bash"):
+            self.skipTest("needs bash")
+        from cartshelf import device
+        shipped = Path(__file__).resolve().parent.parent / "device" / "knulli" / "volume-key.sh"
+        mine = self.data / "volume-key.sh"
+        mine.write_bytes(b"#!/bin/sh\n# CartShelf: old\n")
+        with mock.patch.object(device, "CUSTOM_SH", self.data / "a"), mock.patch.object(self_update, "PORTS_SH", self.data / "b"), \
+                mock.patch.object(self_update, "VOLUME_SH", mine):
+            self.assertEqual(self_update.refresh_scripts(bash=sh.which("bash")), ["volume-key.sh"])
+        self.assertEqual(mine.read_bytes(), shipped.read_bytes())
+
     def test_the_shipped_scripts_pass_bash_n(self):
         import shutil as sh
         import subprocess
         if not sh.which("bash"):
             self.skipTest("needs bash")
-        for name in ("custom.sh", "CartShelf.sh", "cartshelf-loop.sh"):
+        for name in ("custom.sh", "CartShelf.sh", "cartshelf-loop.sh", "volume-key.sh"):
             with self.subTest(name=name):
                 f = Path(__file__).resolve().parent.parent / "device" / "knulli" / name
                 self.assertEqual(subprocess.run([sh.which("bash"), "-n", str(f)]).returncode, 0)

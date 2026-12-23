@@ -63,7 +63,8 @@ class MenuStickerTests(unittest.TestCase):
                     self.assertLessEqual(sum(a), sum(b), (x, y))            # only ever darker
                     darker += 1
         self.assertGreater(darker, 200)                                      # the stickers
-        self.assertGreater(same, 0.9 * (240 * 360))                          # the desk, rows, text: as before
+        self.assertGreater(same, 0.85 * (240 * 360))                         # the desk, rows, text: as before (the window light
+        #                                                                      is on the stickers' sheet, so it dims with them)
 
     def test_the_desk_view_itself_is_unchanged(self):
         self.app.mode = "home"

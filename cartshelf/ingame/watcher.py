@@ -957,6 +957,8 @@ class Watcher:
         ctl = info.get("controls")
         if isinstance(ctl, dict):
             m.ctl = self.ctl_for_menu(ctl)
+            m.csel = m.ctl_first()
+            m.ctl_own_rows = {k: v for k, v in gkit.items() if k.startswith("ctl_")}    # (kit.draw_port_pieces)
         self.more_tabs(m, info, kind, args)
         state = AchState(self, ach)
         if state.ach is not None and "theme_panel" in pieces:
@@ -1465,7 +1467,7 @@ class Watcher:
         got = getattr(m, "_ctl_kit", None)
         if got is None:
             got = kit.load_kit(kit.file(self.data, kit.CTL_KIT))
-            m._ctl_kit = got
+            got = m._ctl_kit = ({**got[0], **(getattr(m, "ctl_own_rows", None) or {})}, got[1])
         return got
 
     # -- Settings / Shortcuts tabs (owner 2026-12-18) -------------------------------------------------------------------------------
@@ -1574,16 +1576,16 @@ class Watcher:
         """The Controls tab for this opening: the game's start-up mapping, or what the tab last changed in this game."""
         live = self.ctl_live
         if isinstance(live, dict) and live.get("key", "") == ctl.get("key", ""):
-            ctl = {**ctl, **{k: live[k] for k in ("map", "scope", "holds", "speed") if k in live}}
+            ctl = {**ctl, **{k: live[k] for k in ("map", "scope", "holds", "toggles", "speed") if k in live}}
         return {**ctl, "map": dict(ctl.get("map") or {}),
-                **({"holds": dict(ctl["holds"])} if isinstance(ctl.get("holds"), dict) else {})}
+                **{k: dict(ctl[k]) for k in ("holds", "toggles") if isinstance(ctl.get(k), dict)}}
 
     def ctl_changed(self, ctl: dict) -> None:
         """The Controls tab's latest mapping -> controls-changes.json (CartShelf saves it when it is back: the watcher never writes
         CartShelf's own files). The layer takes it when the menu closes (layer_after)."""
         from . import controls
         self.ctl_live = {**ctl, "map": dict(ctl.get("map") or {}),
-                         **({"holds": dict(ctl["holds"])} if isinstance(ctl.get("holds"), dict) else {})}
+                         **{k: dict(ctl[k]) for k in ("holds", "toggles") if isinstance(ctl.get(k), dict)}}
         try:
             controls.write_changes(str(kit.folder(self.data)), ctl)
         except OSError as exc:

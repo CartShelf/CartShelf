@@ -1,5 +1,5 @@
 """tools/public_art.py: public media (README GIFs) must never show brand art (2026-11-22; one icon set,
-CartShelf wording only, since the owner's rule change the same day)."""
+console icons: CartShelf wording only; carts: the real words or none)."""
 import shutil
 import sys
 import tempfile

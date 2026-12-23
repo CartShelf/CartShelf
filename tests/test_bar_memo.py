@@ -145,8 +145,10 @@ class SameTests(Base):
     def test_the_memo_holds_its_pictures(self):
         """(Compared by identity: held, a picture's id can't be given to a new one.)"""
         self.check(self.front)
-        layer = bars.bar_layers(self.theme, "gba", W=720)["front"]
-        self.assertTrue(any(s is layer for s, _, _ in bars.FRONT.key[0]))
+        parts = [p for p, _, _ in bars.bar_layers(self.theme, "gba", W=720).parts("front")]
+        held = [s for s, _, _ in bars.FRONT.key[0]]
+        self.assertEqual(len(parts), 3)
+        self.assertTrue(all(any(s is p for s in held) for p in parts))
 
 
 class ChangeTests(Base):

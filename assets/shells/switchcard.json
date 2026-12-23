@@ -106,19 +106,6 @@
    "filled": true
   }
  ],
- "wording": [
-  {
-   "text": "CartShelf",
-   "x": 10.5,
-   "y": 4.57,
-   "size": 1.7,
-   "colour": "#ffffff",
-   "font": "plain",
-   "bold": true,
-   "italic": true,
-   "print": true
-  }
- ],
  "slot": "the label under the red band",
  "mode": "rect",
  "thick_mm": 3.3

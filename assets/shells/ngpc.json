@@ -98,17 +98,5 @@
    "depth": 0
   }
  ],
- "wording": [
-  {
-   "text": "CartShelf",
-   "colour": "#6a6a72",
-   "font": "plain",
-   "bold": true,
-   "italic": true,
-   "x": 22.0,
-   "y": 50.6,
-   "size": 2.2
-  }
- ],
  "thick_mm": 8.0
 }

@@ -51,7 +51,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import safe_fs
+from . import frame_deep, safe_fs
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +88,7 @@ class Recorder:
         self.main = threading.get_ident()
         self._undo: list = []
         self.regions = None           # Regions in the region mode
+        self.deep = None              # frame_deep.Deep in the deep mode
 
     # -- a frame ------------------------------------------------------------------------------------------------------------
     def begin(self) -> None:
@@ -96,12 +97,19 @@ class Recorder:
         self.parts = {}
         for k in OF_WHICH:
             self.extra[k] = 0.0
+        if self.deep is not None:
+            self.deep.begin()
 
     def cut(self, name: str) -> None:
         if self.last is None:
             return
         now = self.clock()
         self.parts[name] = self.parts.get(name, 0.0) + (now - self.last) * 1000
+        if self.deep is not None:
+            self.deep.cut(name)
+            own = self.clock() - now  # its own look is in no part and not in the frame
+            now += own
+            self.began += own
         self.last = now
 
     def end(self, app) -> None:
@@ -122,6 +130,8 @@ class Recorder:
         row += [round(self.parts.get(p, 0.0), 2) for p in PARTS]
         row += [round(self.extra[k], 2) for k in OF_WHICH]
         row += list(context(app)) + [self.mhz, getattr(app, "_redraw_why", "")]
+        if self.deep is not None:
+            row += self.deep.row(app, row[2])
         self.rows.append(row)
         self.began = self.last = None
 
@@ -142,7 +152,7 @@ class Recorder:
             finally:
                 rec.depth -= 1
                 rec.extra[column] += (rec.clock() - t) * 1000
-        timed._frame_times = True
+        timed._frame_times, timed.__wrapped__ = True, real       # (__wrapped__: cart_store.code_sig)
         setattr(owner, name, timed)
         self._undo.append((owner, name, real))
 
@@ -160,6 +170,8 @@ class Recorder:
             self.last += took
 
     def unwrap(self) -> None:
+        if self.deep is not None:
+            self.deep.unwrap()                   # (first: it was put round the ones below)
         for owner, name, real in reversed(self._undo):
             setattr(owner, name, real)
         self._undo.clear()
@@ -170,7 +182,7 @@ class Recorder:
         tmp = self.path.with_name(self.path.name + ".part")
         with open(tmp, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f, lineterminator="\n")
-            w.writerow(COLUMNS)
+            w.writerow(COLUMNS + (frame_deep.COLUMNS if self.deep is not None else ()))
             w.writerows(self.rows)
         safe_fs.replace(tmp, self.path)       # retried: Windows may hold the file a moment
         return len(self.rows)
@@ -424,9 +436,9 @@ def on() -> bool:
     return _rec is not None
 
 
-def start(path=DEVICE_CSV, limit: int = LIMIT, regions=None) -> Recorder:
+def start(path=DEVICE_CSV, limit: int = LIMIT, regions=None, deep: bool = False) -> Recorder:
     """Turn it on (again: a fresh recording). The "of which" wrappers go in now and come out at stop(). `regions`: a CSV path
-    for the changed regions too (the region mode)."""
+    for the changed regions too (the region mode). `deep`: frame_deep's columns too."""
     global _rec
     if _rec is not None:
         _rec.unwrap()
@@ -439,6 +451,9 @@ def start(path=DEVICE_CSV, limit: int = LIMIT, regions=None) -> Recorder:
     rec.wrap(pygame.image, "load", "art")
     rec.wrap(pygame.transform, "smoothscale", "art")
     rec.wrap(wall_scene, "draw_board", "board")
+    if deep:
+        rec.deep = frame_deep.Deep()
+        rec.deep.wrap_all()
     _rec = rec
     log.info("frame times on: %s", rec.path)
     return rec
@@ -496,6 +511,8 @@ def from_env() -> None:
     path = os.environ.get(ENV)
     if path:
         start(path)
+    elif frame_deep.asked():                 # (/tmp/cartshelf_frames_deep, for the start after a game)
+        start(frame_deep.CSV, deep=True)
 
 
 # -- the calls in the frame (each an empty call while off) ---------------------------------------------------------------------

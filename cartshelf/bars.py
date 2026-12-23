@@ -19,14 +19,18 @@ the one it always was.
 """
 from __future__ import annotations
 
+import logging
 import os
 import random
+import threading
 
 import pygame
 
-from . import scale
+from . import gpu_layers, scale
 from .scale import Pen, px as P
 from .scene import BAR_H, _shade, _vgrad, bar_surface
+
+log = logging.getLogger(__name__)
 
 BAY_STYLES = {"bay_dark": (62, 56, 60), "bay_light": (206, 188, 182)}
 OLD_STYLES = {"slot_dark": "bay_dark", "slot_light": "bay_light"}   # saved themes from before
@@ -502,9 +506,14 @@ def fitted_width(sid: str, cart_w: float | None = None):
 # slot-loading drives without a door: the click shows as the disc goes in, not as it comes out (owner, 2026-11-23)
 FLASH_IN_ONLY = ("wii", "wiiu", "ps3")
 
-BAR_CACHE = 32   # bars kept (each opening width is its own bar; the slide passes through many)
+BAR_CACHE = 96   # bars kept, the last used ones (each opening width is its own bar; the slide passes through many). Each keeps only its
+#                  middle (Bar), about 0.1 MB
 _inks: dict = {}   # a chosen colour's text (console_colours.ink)
 _bases: dict = {}  # system -> its plastic with the moulded details, before the opening
+_faces: dict = {}  # system -> the 3D room's top face without the slot's cut
+_ready: dict = {}  # system -> its plastic (the one in _bases) as the screen likes it
+_solids: dict = {} # id of a kept picture -> (the picture, nothing in it is see-through)
+_made_for = [0]    # goes up when everything is dropped (forget): a warm-up thread's late picture isn't kept then
 
 
 CHOSEN = [None]    # the theme whose console colours apply (bar_layers sets it)
@@ -540,13 +549,47 @@ def _base_key(sid, own, W):
 
 def _make_base(sid, spec, bkey, W):
     """The plastic with its moulded details (grain + details: the slow part, once per system), kept in _bases."""
-    if bkey not in _bases:
+    got = _bases.get(bkey)
+    if got is None:
+        made_for = (_made_for[0], scale.S)
         rect = _entry_rect(spec, W)
-        b = _body_layer(spec, W)
-        _ops(b, spec["body"], rect, [op for op in DESIGNS.get(sid, ()) if op[0] != "collar"],
+        got = _body_layer(spec, W)
+        _ops(got, spec["body"], rect, [op for op in DESIGNS.get(sid, ()) if op[0] != "collar"],
              W if scale.S == 1 else W / scale.S)
-        _bases[bkey] = b
-    return _bases[bkey]
+        if made_for == (_made_for[0], scale.S):
+            got = _bases.setdefault(bkey, got)
+            _solid(got)
+    return got
+
+
+def _make_face(body, bkey, W):
+    """The 3D room's top face without the slot, once per system, kept in _faces."""
+    got = _faces.get(bkey)
+    if got is None:
+        made_for = (_made_for[0], scale.S)
+        got = _top_face(body, W)
+        if made_for == (_made_for[0], scale.S):
+            got = _faces.setdefault(bkey, got)
+            _solid(_face_only(got))
+    return got
+
+
+def _for_screen(store: dict, key):
+    """The kept picture in the screen's own format (drawing thread only: a warm-up thread leaves this to it)."""
+    pic = store[key]
+    if pygame.display.get_surface() and _ready.get((id(store), key)) is not pic:
+        solid = _solid(pic if store is _bases else _face_only(pic))
+        pic = store[key] = _ready[(id(store), key)] = pic.convert_alpha()
+        shown = pic if store is _bases else _face_only(pic)
+        _solids[id(shown)] = (shown, solid)
+    return pic
+
+
+def forget() -> None:
+    """Every bar is made again when needed (a new screen)."""
+    _made_for[0] += 1
+    for d in (_console_bars, _bases, _inks, _faces, _ready, _solids):
+        d.clear()
 
 
 def _ink_of(bkey):
@@ -556,9 +599,156 @@ def _ink_of(bkey):
     return _inks[bkey]
 
 
+def _solid(pic) -> bool:
+    """Nothing in the kept picture is see-through (looked at once)."""
+    got = _solids.get(id(pic))
+    if got is None or got[0] is not pic:
+        if len(_solids) > 256:
+            _solids.clear()
+        w, h = pic.get_size()
+        got = _solids[id(pic)] = (pic, pygame.mask.from_surface(pic, 254).count() == w * h)
+    return got[1]
+
+
+def _part(pic, rect, solid: bool):
+    """A part of a kept picture (no copy). A solid one is copied onto the screen instead of blended: the same pixels, much quicker."""
+    out = pic.subsurface(rect)
+    if solid:
+        out.set_alpha(None)
+    return out
+
+
+class Bar(dict):
+    """One console's bar with one width of opening. Only the middle, round the opening, is made for the width: the plastic left and right
+    of it is the console's one kept picture. (Every width had its own four pictures of the whole bar, all drawn anew in each frame of the
+    opening's slide: 0.8 ms a frame on the PC, 2026-12-22.)
+    As a dict: "h" (its height), "notch", "text"..., and "back" / "front" / "plugged" / "top" as whole pictures, put together only when
+    something asks for them (the editors). The screen gets parts()."""
+
+    def __init__(self, sid, spec, base, face, W: int):
+        self.sid, self.spec, self.base, self.face, self.W = sid, spec, base, face, W
+        self.collar = [op for op in DESIGNS.get(sid, ()) if op[0] == "collar"]
+        beside = P(max([op[1] for op in self.collar], default=0)) + P(4)       # the collar and the rim round the opening
+        width = _entry_rect(spec, W).w
+        self.pw = min(W, width + 2 * beside)
+        self.x0 = W // 2 - self.pw // 2                     # so the opening drawn centred on the middle is where the whole bar's is
+        self.rect = _entry_rect(spec, self.pw)
+        self.solid = _solid(base)
+        self._middles: dict = {}
+        self._parts: dict = {}
+        super().__init__(h=base.get_height(), notch=width)
+
+    def __missing__(self, name):
+        if name not in ("back", "front", "plugged", "shut", "top") or name == "top" and self.face is None:
+            raise KeyError(name)
+        whole = (self.face if name == "top" else self.base).copy()
+        whole.fill((0, 0, 0, 0), (self.x0, 0, self.pw, whole.get_height()))
+        middle = self.middle(name).copy()
+        middle.set_alpha(None)
+        whole.blit(middle, (self.x0, 0))
+        self[name] = whole
+        return whole
+
+    def middle(self, name):
+        got = self._middles.get(name)
+        if got is None:
+            got = self._middles[name] = getattr(self, "_" + name)()
+        return got
+
+    def parts(self, name) -> list:
+        """[(picture, x, y in the layer)] of a layer; they never overlap."""
+        got = self._parts.get(name)
+        if got is None:
+            pic = self.face if name == "top" else self.base
+            y = P(TOP_SEAM) if name == "top" else 0
+            h, x1 = pic.get_height() - y, self.x0 + self.pw
+            solid = self.solid if name != "top" else _solid(_face_only(self.face))
+            got = []
+            if y:                                           # the soft shadow on the wall above the face, all along
+                got.append((pic.subsurface((0, 0, self.W, y)), 0, 0))
+            middle = self.middle(name)
+            if self.x0 > 0:
+                got.append((_part(pic, (0, y, self.x0, h), solid), 0, y))
+            got.append((_part(middle, (0, y, self.pw, h), solid and name in ("top", "back")), self.x0, y))
+            if x1 < self.W:
+                got.append((_part(pic, (x1, y, self.W - x1, h), solid), x1, y))
+            self._parts[name] = got
+        return got
+
+    # -- the middles -------------------------------------------------------------------------------------------------------------
+    def _plastic(self):
+        s = self._middles.get("plastic")
+        if s is None:
+            s = self.base.subsurface((self.x0, 0, self.pw, self["h"]))
+            if self.collar:
+                s = s.copy()
+                _ops(s, self.spec["body"], self.rect, self.collar)              # fits the opening
+            self._middles["plastic"] = s
+        return s
+
+    def _front(self):
+        spec, body, rect = self.spec, self.spec["body"], self.rect
+        front = self._plastic().copy()
+        _draw_entry(front, spec, (0, 0, 0, 0))                          # cut the entry out
+        _draw_rim(front, spec, (*_shade(body, 0.4), 255))
+        pygame.draw.line(front, _shade(body, 1.5), (rect.left + P(6), rect.bottom + P(1)),
+                         (rect.right - P(6), rect.bottom + P(1)), P(1))
+        return front
+
+    def _back(self):
+        spec, body, rect = self.spec, self.spec["body"], self.rect
+        inside = pygame.Surface(rect.size, pygame.SRCALPHA)             # the inside
+        inside.blit(_vgrad(rect.w, rect.h, _shade(body, 0.12), _shade(body, 0.32)), (0, 0))
+        if spec["entry"][0] == "bowl":                                  # a disc well with its spindle
+            pygame.draw.circle(inside, (120, 120, 128), (rect.w // 2, rect.h - P(8)), P(7))
+            pygame.draw.circle(inside, (60, 60, 66), (rect.w // 2, rect.h - P(8)), P(3))
+        else:                                                           # a cart slot's connector
+            pygame.draw.rect(inside, (34, 34, 38), (P(16), rect.h - P(9), rect.w - P(32), P(7)), border_radius=P(2))
+            for x in range(P(22), rect.w - P(22), P(6)):
+                pygame.draw.line(inside, (196, 164, 70), (x, rect.h - P(8)), (x, rect.h - P(4)), P(2))
+        inside.blit(_entry_mask(spec), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        back = self._plastic().copy()
+        back.blit(inside, rect)
+        return back
+
+    def _plugged(self):
+        spec, body, rect = self.spec, self.spec["body"], self.rect
+        cover = pygame.Surface(rect.size, pygame.SRCALPHA)              # the bay closed: a flush
+        tone = _shade(body, 0.95)                                       # sliding cover with a light
+        cover.blit(_vgrad(rect.w, rect.h, _shade(tone, 1.08), _shade(tone, 0.88)), (0, 0))
+        pygame.draw.line(cover, _shade(body, 1.35), (P(6), P(2)), (rect.w - P(6), P(2)), P(1))
+        lx, ly = rect.w - P(22), rect.h // 2 + P(1)
+        pygame.draw.circle(cover, _shade(body, 0.5), (lx, ly), P(5))
+        pygame.draw.circle(cover, (255, 196, 120), (lx, ly), P(3))
+        pygame.draw.circle(cover, (255, 236, 200), (lx - P(1), ly - P(1)), P(1))
+        cover.blit(_entry_mask(spec), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        plugged = self.middle("front").copy()
+        plugged.blit(cover, rect)
+        _draw_rim(plugged, spec, (*_shade(body, 0.4), 255))
+        return plugged
+
+    def _shut(self):
+        from . import slot_door
+        return slot_door.shut_middle(self)
+
+    def _top(self):
+        s = self.face.subsurface((self.x0, 0, self.pw, self.face.get_height())).copy()
+        _top_cut(s, self.spec["body"], self.rect)
+        return s
+
+
+def _face_only(face):
+    """The top face without the soft shadow above it (kept, so _solid looks at it once)."""
+    got = _ready.get(("face", id(face)))
+    if got is None or got[0] is not face:
+        y = P(TOP_SEAM)
+        got = _ready[("face", id(face))] = (face, face.subsurface((0, y, face.get_width(), face.get_height() - y)))
+    return got[1]
+
+
 def _console_layers(sid: str, width: int | None = None, W: int = 720, room: bool = False):
     """`width`: the opening's width; `W`: the whole bar's (the canvas width); both real pixels. `room`: the 3D room's bar, a solid
-    block with a lit top face (layers["top"], _top)."""
+    block with a lit top face (its "top" layer, _top_face / _top_cut)."""
     spec = _bay_spec(sid) if sid in BAY_STYLES else spec_of(sid)
     own = spec.get("own") if spec else None                         # a colour the user chose
     key = (sid, width) if W == 720 and scale.S == 1 else (sid, width, W, scale.S)
@@ -566,74 +756,38 @@ def _console_layers(sid: str, width: int | None = None, W: int = 720, room: bool
         key += own
     if room:
         key += ("room",)
-    if key in _console_bars:
-        return _console_bars[key]
+    layers = _console_bars.pop(key, None)
+    if layers is not None:
+        _console_bars[key] = layers                                 # the last used stay
+        return layers
     if spec is None:
         return None
     spec = _sized_spec(spec, width)
     body = spec["body"]
-    rect = _entry_rect(spec, W)
-    mask = _entry_mask(spec)
     bkey = _base_key(sid, own, W)
-    W_units = W if scale.S == 1 else W / scale.S                    # the bar's width in handheld units
+    face = None
     _make_base(sid, spec, bkey, W)
-    base = _bases[bkey].copy()
-    _ops(base, body, rect, [op for op in DESIGNS.get(sid, ()) if op[0] == "collar"], W_units)  # fits the opening
-
-    front = base.copy()
-    _draw_entry(front, spec, (0, 0, 0, 0))                          # cut the entry out
-    _draw_rim(front, spec, (*_shade(body, 0.4), 255))
-    pygame.draw.line(front, _shade(body, 1.5), (rect.left + P(6), rect.bottom + P(1)),
-                     (rect.right - P(6), rect.bottom + P(1)), P(1))
-
-    inside = pygame.Surface(rect.size, pygame.SRCALPHA)             # the inside
-    inside.blit(_vgrad(rect.w, rect.h, _shade(body, 0.12), _shade(body, 0.32)), (0, 0))
-    if spec["entry"][0] == "bowl":                                  # a disc well with its spindle
-        pygame.draw.circle(inside, (120, 120, 128), (rect.w // 2, rect.h - P(8)), P(7))
-        pygame.draw.circle(inside, (60, 60, 66), (rect.w // 2, rect.h - P(8)), P(3))
-    else:                                                           # a cart slot's connector
-        pygame.draw.rect(inside, (34, 34, 38), (P(16), rect.h - P(9), rect.w - P(32), P(7)), border_radius=P(2))
-        for x in range(P(22), rect.w - P(22), P(6)):
-            pygame.draw.line(inside, (196, 164, 70), (x, rect.h - P(8)), (x, rect.h - P(4)), P(2))
-    inside.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-    back = base.copy()
-    back.blit(inside, rect)
-
-    cover = pygame.Surface(rect.size, pygame.SRCALPHA)              # the bay closed: a flush
-    tone = _shade(body, 0.95)                                       # sliding cover with a light
-    cover.blit(_vgrad(rect.w, rect.h, _shade(tone, 1.08), _shade(tone, 0.88)), (0, 0))
-    pygame.draw.line(cover, _shade(body, 1.35), (P(6), P(2)), (rect.w - P(6), P(2)), P(1))
-    lx, ly = rect.w - P(22), rect.h // 2 + P(1)
-    pygame.draw.circle(cover, _shade(body, 0.5), (lx, ly), P(5))
-    pygame.draw.circle(cover, (255, 196, 120), (lx, ly), P(3))
-    pygame.draw.circle(cover, (255, 236, 200), (lx - P(1), ly - P(1)), P(1))
-    cover.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-    plugged = front.copy()
-    plugged.blit(cover, rect)
-    _draw_rim(plugged, spec, (*_shade(body, 0.4), 255))
-
-    layers = {"back": back, "front": front, "plugged": plugged, "notch": rect.w,
-              "text": spec.get("text", LIGHT_TEXT if sum(body) < 380 else DARK_TEXT)}
+    if room:
+        _make_face(body, bkey, W)
+        face = _for_screen(_faces, bkey)
+    layers = Bar(sid, spec, _for_screen(_bases, bkey), face, W)
+    layers["text"] = spec.get("text", LIGHT_TEXT if sum(body) < 380 else DARK_TEXT)
     if own:
         layers["text"], layers["battery"] = _ink_of(bkey)
     if "text_mid" in spec:
         layers["text_mid"] = P(spec["text_mid"])
-    if room:
-        layers["top"] = _top(body, rect, W)
-    if pygame.display.get_surface():
-        layers.update({k: layers[k].convert_alpha() for k in ("back", "front", "plugged", "top") if k in layers})
     _console_bars[key] = layers
     while len(_console_bars) > BAR_CACHE:
         _console_bars.pop(next(iter(_console_bars)))
     return layers
 
 
-TOP_H = 12          # the 3D room's bar: its top face, seen from a little above (owner 2026-12-21, mock-up B6)
+TOP_H = 12          # the 3D look's bar: its top face, seen from a little above (owner 2026-12-21, mock-up B6)
 TOP_SEAM = 6        # the soft shadow it throws on the wall behind, above the face
 
 
 def top_h(theme) -> int:
-    """How much higher the bar reaches in the 3D room (its top face), real px; 0 elsewhere."""
+    """How much higher the bar reaches (its top face, the 3D look), real px."""
     return P(TOP_H) if _room(theme) else 0
 
 
@@ -642,10 +796,8 @@ def _room(theme) -> bool:
     return bool(got()) if callable(got) else False
 
 
-def _top(body, rect, W: int) -> pygame.Surface:
-    """The top face over the whole width: lit plastic, darker where it meets the wall, the slot cut straight down into it at the
-    opening's width (its edges carry on from the front opening's, with a lit left bevel, a shaded right one and a lit far edge),
-    and above it the face's soft shadow on the wall."""
+def _top_face(body, W: int) -> pygame.Surface:
+    """The top face over the whole width: lit plastic, darker where it meets the wall, and above it the face's soft shadow on the wall."""
     seam, th = P(TOP_SEAM), P(TOP_H)
     s = pygame.Surface((W, seam + th), pygame.SRCALPHA)
     for y in range(seam):
@@ -655,6 +807,13 @@ def _top(body, rect, W: int) -> pygame.Surface:
     glow = pygame.Surface((max(1, W // 8), max(1, th)), pygame.SRCALPHA)  # a soft sheen left of the middle
     pygame.draw.ellipse(glow, (255, 255, 255, 40), (glow.get_width() * .1, 0, glow.get_width() * .5, th))
     s.blit(pygame.transform.smoothscale(pygame.transform.smoothscale(glow, (max(1, W // 40), max(1, th // 3))), (W, th)), (0, seam))
+    return s
+
+
+def _top_cut(s, body, rect) -> None:
+    """The slot cut straight down into the top face `s` at the opening's width (its edges carry on from the front opening's, with a lit
+    left bevel, a shaded right one and a lit far edge)."""
+    seam, th = P(TOP_SEAM), P(TOP_H)
     l, r = rect.left, rect.right - 1
     cut = pygame.Rect(l, seam + P(2), r - l + 1, th - P(2))
     s.fill((*_shade(body, 0.10), 255), cut)
@@ -662,6 +821,12 @@ def _top(body, rect, W: int) -> pygame.Surface:
     pygame.draw.line(s, _shade(body, 1.45), (l, seam + P(1)), (r, seam + P(1)), max(1, P(1)))   # the cut's far edge, lit
     pygame.draw.line(s, _shade(body, 1.35), (l, seam + P(1)), (l, seam + th - 1), max(1, P(1)))  # its left bevel, lit
     pygame.draw.line(s, _shade(body, 0.55), (r, seam + P(1)), (r, seam + th - 1), max(1, P(1)))  # its right one, in shade
+
+
+def _top(body, rect, W: int) -> pygame.Surface:
+    """The whole top face with the slot `rect` in it, as one picture."""
+    s = _top_face(body, W)
+    _top_cut(s, body, rect)
     return s
 
 
@@ -719,8 +884,7 @@ def bar_kind(theme, system_id=None) -> str:
 
 
 def bar_height(theme, system_id=None) -> int:
-    layers = bar_layers(theme, system_id)
-    return layers["front"].get_height() if layers else P(BAR_H)
+    return P(BAR_H if _which_layers(theme, system_id) is None else LAYER_H)      # (nothing is built to know it)
 
 
 def bar_notch(theme, system_id=None, cart_w=None) -> int:
@@ -737,6 +901,16 @@ def drawn_bar(renderer, theme, w: int):
         surf = bar_surface(w, colour)
         renderer._bar_cache = {"key": key, "surf": surf.convert_alpha() if pygame.display.get_surface() else surf}
     return renderer._bar_cache["surf"]
+
+
+def _drawn_top(renderer, theme, w: int):
+    """The drawn bar's top face in the 3D look, kept beside it."""
+    drawn_bar(renderer, theme, w)
+    kept = renderer._bar_cache
+    if "top" not in kept:
+        s = _top(theme.bar(), pygame.Rect((w - P(DRAWN_NOTCH)) // 2, 0, P(DRAWN_NOTCH), 1), w)
+        kept["top"] = s.convert_alpha() if pygame.display.get_surface() else s
+    return kept["top"]
 
 
 def warm_steps(renderer, theme, w: int, sid) -> list:
@@ -759,6 +933,8 @@ def warm_steps(renderer, theme, w: int, sid) -> list:
         own = spec.get("own")
         state["bkey"] = (_base_key(which[0], own, w), own)
         _make_base(which[0], _sized_spec(spec, which[1]), state["bkey"][0], w)
+        if _room(theme):
+            _make_face(spec["body"], state["bkey"][0], w)
 
     def ink():
         if state.get("bkey") and state["bkey"][1]:
@@ -767,27 +943,45 @@ def warm_steps(renderer, theme, w: int, sid) -> list:
     return [size, base, ink, lambda: warm_up(renderer, theme, w, [sid])]
 
 
+def warm_ahead(theme, w: int, system_ids):
+    """Every console's plastic, top face and text colour made on a thread of its own, in this order (a start, a return from a game): the
+    warm-up's one piece per still frame came too late for a user who goes through the systems at once (owner, 2026-12-22). The rest of a
+    bar takes no time worth a head start. Returns the thread."""
+    made_for = _made_for[0]
+
+    def run():
+        from .background_work import Breather
+        breathe = Breather(stopped=lambda: _made_for[0] != made_for)
+        for sid in system_ids:
+            for step in warm_steps(None, theme, w, sid)[:3]:           # (the last piece belongs to the drawing thread)
+                if _made_for[0] != made_for:
+                    return
+                try:
+                    step()
+                except Exception:  # noqa: BLE001 - a head start only
+                    log.exception("bar of %s not made ahead", sid)
+                    break
+                breathe()
+
+    t = threading.Thread(target=run, name="bar-prep", daemon=True)
+    t.start()
+    return t
+
+
 def warm_up(renderer, theme, w: int, system_ids) -> None:
     """Build every bar these systems may show, so the first insert doesn't pause."""
     for sid in system_ids:
         bar_layers(theme, sid, W=w)
     if bar_layers(theme, None) is None or any(bar_layers(theme, s) is None for s in system_ids):
         drawn_bar(renderer, theme, w)
+        if _room(theme):
+            _drawn_top(renderer, theme, w)
 
 
-def _faded(layer: pygame.Surface, alpha: float) -> pygame.Surface:
-    """`layer` at `alpha` (0..1): a copy (only while a bottom cross-fades, a few frames)."""
-    out = layer.copy()
-    if out.get_flags() & pygame.SRCALPHA:
-        out.fill((255, 255, 255, max(0, min(255, int(255 * alpha)))), special_flags=pygame.BLEND_RGBA_MULT)
-    else:
-        out.set_alpha(max(0, min(255, int(255 * alpha))))
-    return out
-
-
-def _shut(layers, sid):
-    from . import slot_door
-    return slot_door.shut(layers, sid)
+def _blits(layers, name: str, x: int, y: int, alpha: float | None = None) -> list:
+    """A layer's parts as the memo draws them; `alpha` 0..1 while a bottom cross-fades."""
+    a = None if alpha is None else max(0, min(255, int(255 * alpha)))
+    return [(pic, (x + px_, y + py_), a) for pic, px_, py_ in layers.parts(name)]
 
 
 # -- the memo: a bar half drawn again over the same pixels is put back in one copy ------------------------------------
@@ -808,23 +1002,36 @@ class Memo:
     picture is compared by identity: the memo holds the ones it used, so their ids can't be taken by new ones); a cart in
     the slot, the background, desk stickers, a video behind, anything drawn under the bar shows in the pixels under it;
     a clip on the canvas is part of the key.
-    Only a half drawn over a canvas without per-pixel alpha is kept (the shelf's canvas, the RG SP's screen)."""
-    __slots__ = ("key", "rect", "under", "out", "hits", "drawn")
+    Only a half drawn over a canvas without per-pixel alpha is kept (the shelf's canvas, the RG SP's screen).
+    While the pictures are others in every frame (the opening slides) nothing is kept: nothing could be put back."""
+    __slots__ = ("key", "rect", "under", "out", "hits", "drawn", "changes")
 
     def __init__(self):
         self.key = self.rect = self.under = self.out = None
-        self.hits = self.drawn = 0
+        self.hits = self.drawn = self.changes = 0
 
     def draw(self, c, blits, keep: bool = True) -> bool:
         """Blit `blits` [(picture, (x, y), alpha or None)] onto c in order, or put back the same result. True = put back."""
+        if isinstance(c, gpu_layers.Layers):               # the graphics chip lays them on: nothing to compare with
+            if keep:
+                gpu_layers.flat(c, "back" if self is BACK else "front", blits, _blit_all)
+            else:
+                _blit_all(c, blits)
+            return False
         rect = _reach(c, blits) if keep and MEMO[0] and not c.get_flags() & pygame.SRCALPHA else None
         if rect is None:
             self.key = self.under = self.out = None
             _blit_all(c, blits)
             return False
         key = (tuple(blits), tuple(c.get_clip()))          # (a clip drawn under keeps part of the bar out)
+        self.changes = self.changes + 1 if key != self.key else 0
+        if self.changes > 2:                               # the third new one in a row
+            _blit_all(c, blits)
+            self.key, self.under, self.out = key, None, None
+            self.drawn += 1
+            return False
         under = _pixels(c, rect)
-        if rect == self.rect and under == self.under and key == self.key:
+        if self.out is not None and rect == self.rect and under == self.under and key == self.key:
             c.blit(self.out, rect.topleft)
             self.hits += 1
             return True
@@ -845,7 +1052,7 @@ def _reach(c, blits):
         area = r if area is None else area.union(r)
     if area is None:
         return None
-    area = area.clip(c.get_rect())
+    area = pygame.Rect(0, area.y, c.get_width(), area.h).clip(c.get_rect())      # whole rows: _pixels' quick way
     return area if area.w > 0 and area.h > 0 else None
 
 
@@ -864,6 +1071,10 @@ def _pixels(c, rect) -> bytes:
 
 
 def _blit_all(c, blits) -> None:
+    if isinstance(c, gpu_layers.Layers):
+        for s, at, alpha in blits:
+            c.blit(s, at, None, 0, alpha)
+        return
     faded: dict = {}
     for s, at, alpha in blits:
         if alpha is not None:                  # (a text's halo: a copy at that alpha, made once per half)
@@ -880,25 +1091,31 @@ def _old_layer(c, theme, fade_from, cart_w, name: str, y_off: int) -> list:
     old_sid, _, old_w = fade_from
     layers = bar_layers(theme, old_sid, cart_w, old_w, c.get_width())
     if layers:
-        layer = _shut(layers, old_sid) if name == "shut" else layers[name]
-        return [(layer, (0, c.get_height() - layer.get_height() + y_off), None)]
+        return _blits(layers, name, 0, c.get_height() - layers["h"] + y_off)
     return []
 
 
-def draw_bar_back(c, theme, y_off: int = 0, system_id=None, cart_w=None, slot_w=None, fade_from=None, door=None) -> None:
+def draw_bar_back(c, theme, y_off: int = 0, system_id=None, cart_w=None, slot_w=None, fade_from=None, door=None, renderer=None) -> None:
     """The inside of the entry: drawn before the games. `fade_from` = (old system id, fade, its opening
     width) while the bottom changes to another console's (Renderer._fade_from)."""
     layers = bar_layers(theme, system_id, cart_w, slot_w, c.get_width())
     blits = _old_layer(c, theme, fade_from, cart_w, "back", y_off) if fade_from else []
     if layers:
-        back = _faded(layers["back"], fade_from[1]) if fade_from else layers["back"]
-        top = layers.get("top")
-        if top is not None:                          # the 3D room: the bar's top face, behind a cart going in
-            blits.append((top, (0, c.get_height() - back.get_height() - top.get_height() + y_off), None))
-        blits.append((back, (0, c.get_height() - back.get_height() + y_off), None))
+        y = c.get_height() - layers["h"] + y_off
+        if layers.face is not None:                  # the 3D look: the bar's top face, behind a cart going in
+            blits += _blits(layers, "top", 0, y - layers.face.get_height())
+        if fade_from:
+            blits += _blits(layers, "back", 0, y, fade_from[1])
+        elif layers.solid:                           # the front half covers all but the middle: only that is drawn
+            blits += [b for b in _blits(layers, "back", 0, y) if b[1][0] == layers.x0]
+        else:
+            blits += _blits(layers, "back", 0, y)
         if door is not None:
             from . import slot_door
             blits += slot_door.back_blits(c, layers, system_id, door, y_off)
+    elif renderer is not None and _room(theme):      # charcoal, navy, ...: the drawn bar's
+        top = _drawn_top(renderer, theme, c.get_width())
+        blits.append((top, (0, c.get_height() - P(BAR_H) - top.get_height() + y_off), None))
     BACK.draw(c, blits, keep=not fade_from)          # (a cross-fade's faded copies are new each frame)
 
 
@@ -911,12 +1128,10 @@ def draw_bar_front(c, renderer, theme, level, charging, y_off: int = 0,
     blits: list = []
     if layers:
         name = ("front" if door[1] > 0 else "shut") if door is not None else "plugged" if closed else "front"
-        layer = _shut(layers, system_id) if name == "shut" else layers[name]
-        bar_h, notch, light = layer.get_height(), layers["notch"], layers["text"]
+        bar_h, notch, light = layers["h"], layers["notch"], layers["text"]
         if fade_from:
             blits += _old_layer(c, theme, fade_from, cart_w, name if not doors else "shut", y_off)
-            layer = _faded(layer, fade_from[1])
-        blits.append((layer, (0, h - bar_h + y_off), None))
+        blits += _blits(layers, name, 0, h - bar_h + y_off, fade_from[1] if fade_from else None)
         if door is not None and door[1] > 0:
             from . import slot_door
             blits += slot_door.front_blits(c, layers, system_id, door, y_off)

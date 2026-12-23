@@ -6,6 +6,7 @@
   104.0
  ],
  "px_per_mm": 4,
+ "edge_mm": 2.2,
  "colour": "#1b1b1e",
  "style": "moulded",
  "shading": {
@@ -92,18 +93,6 @@
    "x1": 76.0,
    "y1": 27.0,
    "width": 0.5
-  }
- ],
- "wording": [
-  {
-   "text": "CartShelf",
-   "x": 40.0,
-   "y": 97.5,
-   "size": 3.4,
-   "colour": "#6c6c72",
-   "font": "plain",
-   "bold": true,
-   "italic": true
   }
  ]
 }

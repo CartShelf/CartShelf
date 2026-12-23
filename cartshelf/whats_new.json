@@ -1,13 +1,111 @@
 {
   "_about": "Made by tools/release_notes.py sync from the GitHub releases' 'Notable changes' lists: edit the release notes, not this file. Newest version first; inside a version, most important first. rank 1 = notable, 3 = smaller (shown only after a one-version update). importance 1-100 = how much a slide matters across versions (a long jump shows the 6 highest): set in the release's notes file (never shown on the page or a card), then kept here.",
+  "0.9.19": [
+    {
+      "icon": "",
+      "head": "New 3D look",
+      "line": "Your shelf, its shadows and the bottom bar are now in 3D.",
+      "where": "Automatic",
+      "rank": 1,
+      "importance": 74
+    },
+    {
+      "icon": "",
+      "head": "More poster art",
+      "line": "Picking a poster now shows all the box art and backgrounds found for that game.",
+      "where": "START > Look > Theme > Background > Stickers & posters",
+      "rank": 1,
+      "importance": 60
+    },
+    {
+      "icon": "",
+      "head": "Ready to scroll",
+      "line": "All shelves load behind one loading screen, at power-on and after a game.",
+      "where": "Automatic",
+      "rank": 1,
+      "importance": 56
+    },
+    {
+      "icon": "",
+      "head": "Truer carts",
+      "line": "3D carts follow the real outline, and only have words where the real ones do.",
+      "where": "Automatic",
+      "rank": 1,
+      "importance": 50
+    },
+    {
+      "icon": "",
+      "head": "Fan-made posters",
+      "line": "Add your own SteamGridDB key to see fan-made art for posters.",
+      "where": "START > Accounts > SteamGridDB key",
+      "rank": 1,
+      "importance": 44
+    },
+    {
+      "icon": "",
+      "head": "Smoother scrolling",
+      "line": "The graphics chip now draws the whole shelf while it moves.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 43
+    },
+    {
+      "icon": "",
+      "head": "Closer together",
+      "line": "On shelves with mixed games, each one takes only the room it needs.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 40
+    },
+    {
+      "icon": "",
+      "head": "Full speed games",
+      "line": "A game no longer starts slowed down after CartShelf was idle.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 38
+    },
+    {
+      "icon": "",
+      "head": "Stuck volume key",
+      "line": "A volume key that got stuck is let go after a second or two.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 34
+    },
+    {
+      "icon": "controllers",
+      "head": "Clear game menu",
+      "line": "Posters no longer show through the menu in a game.",
+      "where": "Press MENU in a game",
+      "rank": 3,
+      "importance": 32
+    },
+    {
+      "icon": "controllers",
+      "head": "X and Y put right",
+      "line": "On the RG35XX SP, X and Y no longer do each other's job.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 33
+    },
+    {
+      "icon": "",
+      "head": "No more peeling",
+      "line": "Stickers no longer peel, and the Peel button is gone.",
+      "where": "START > Look > Theme > Background > Stickers & posters",
+      "rank": 3,
+      "importance": 20
+    }
+  ],
   "0.9.18": [
     {
       "icon": "",
       "head": "3D room",
       "line": "Your shelf can stand in a room, with soft shadows, reflections and light from a window.",
-      "where": "START > Look > Theme > Background > Real shelf",
+      "where": "Automatic",
       "rank": 1,
-      "importance": 72
+      "importance": 30
     },
     {
       "icon": "",

@@ -118,7 +118,7 @@ class ColdStart(unittest.TestCase):
 
     def work(self, full: bool) -> tuple:
         """(what the start-up warmed, what was warmed once every piece ran, the picture then): each piece of work as a word."""
-        from cartshelf import consoles, desk_look, loading_look
+        from cartshelf import consoles, desk_look, loading_look, room
         done = set()
 
         def spy(owner, name, word):
@@ -130,7 +130,7 @@ class ColdStart(unittest.TestCase):
             return mock.patch.object(owner, name, call)
         full_warm = ui.Renderer.warm_up
         patches = [spy(ui.Renderer, "background", lambda r, shelf: [("background", getattr(shelf, "id", None))]),
-                   spy(ui.Renderer, "plank", lambda r, *a, **k: [("plank",)]),
+                   spy(room, "plank", lambda *a, **k: [("plank",)]),
                    spy(ui.Renderer, "warm_menu", lambda r, a: [("menu",)]),
                    spy(bars, "warm_up", lambda r, theme, w, ids: [("bar", s) for s in ids]),
                    spy(consoles.ConsoleCache, "aspect", lambda c, sid: [("aspect", sid)]),

@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pygame  # noqa: E402
 
+from cartshelf import room  # noqa: E402
 from cartshelf import wall_scene as ws  # noqa: E402
 from cartshelf.scale import px as P  # noqa: E402
 from cartshelf.theme import SCENE_NAMES, Theme  # noqa: E402
@@ -55,7 +56,7 @@ class PictureTests(unittest.TestCase):
         places = ws.Places(10, lambda i: 120)
         for cam in (0, 4.5, 9):
             c = back.copy()
-            ws.draw_board(c, back, wood, places, 360, cam, False)
+            ws.draw_board(c, back, wood, places, 360, cam)
             left, right, _ = places.ends(720, 360, cam)
             for f in ws.BRACKETS:                                                 # the board always over both brackets
                 self.assertLess(left, 720 * f - P(ws.COVER) + 1)
@@ -73,26 +74,14 @@ class PictureTests(unittest.TestCase):
         diff = sum(abs(x - y) for x, y in zip(a, b)) / len(a)
         self.assertLess(diff, 12)
 
-    def test_shadow_falls_right_and_down_and_only_on_the_wall_above_the_board(self):
-        c = pygame.Surface((720, 480))
-        c.fill((200, 200, 200))
-        cart = pygame.Surface((100, 140), pygame.SRCALPHA)
-        cart.fill((10, 10, 10, 255))
-        ws.shadow(c, cart, ("test",), 360, 0)
-        self.assertLess(dark(c, 360 + 50 + P(ws.DX) - 6, P(ws.TOP) - 40), 600)    # right of the cart, on the wall
-        self.assertEqual(dark(c, 360 - 50 - 20, P(ws.TOP) - 40), 600)             # not left of it
-        self.assertEqual(c.get_at((360 + 140, P(ws.FRONT) + 30)), (200, 200, 200, 255))   # nothing below the board
+    def test_the_light_stands_still_while_the_board_slides(self):
+        """The 3D look's board: its strip repeats without the varnish's light, which is laid over it where it always is."""
+        p = ws._pieces(720, (158, 108, 66))
+        self.assertEqual(p["th"] + p["fh"], P(ws.FRONT) - P(ws.TOP))
+        g = p["glow"]
+        self.assertGreater(max(g.get_at((x, g.get_height() // 2))[3] for x in range(0, 360, 10)), 10)   # left of the middle ...
+        self.assertEqual(g.get_at((700, g.get_height() // 2))[3], 0)                                     # ... only
 
-    def test_moving_sizes_borrow_the_rest_picture(self):
-        ws.forget()
-        cart = pygame.Surface((100, 140), pygame.SRCALPHA)
-        cart.fill((10, 10, 10, 255))
-        c = pygame.Surface((720, 480))
-        ws.shadow(c, cart, ("m",), 360, 0, rest=(140, 87))
-        made = len(ws._shadows)
-        for h in range(95, 134, 3):                                               # a cart on its way: no new pictures
-            ws.shadow(c, pygame.transform.scale(cart, (int(100 * h / 140), h)), ("m",), 360, 0, rest=(140, 87))
-        self.assertEqual(len(ws._shadows), made)
 
 
 class ProgramTests(unittest.TestCase):
@@ -262,7 +251,7 @@ class OneBoardTests(unittest.TestCase):
     def boards(self, app, n=40):
         calls = []
         orig = ws.board
-        ws.board = lambda c, back, wood, left, right, off: (calls.append((left, right)), orig(c, back, wood, left, right, off))
+        ws.board = lambda c, back, wood, left, right, off, dy=0: (calls.append((left, right)), orig(c, back, wood, left, right, off, dy))
         try:
             for _ in range(n):
                 calls.clear()
@@ -312,7 +301,12 @@ class OneBoardTests(unittest.TestCase):
         app.enter_shelf([s.id for s in app.shelves].index("gba"))
         app.shelf.games.clear()
         calls = self.boards(app, 5)
-        self.assertEqual(calls, [(P(ws.END), app.canvas.get_width() - P(ws.END))])
+        self.assertEqual(calls, [])                                          # one kept picture (room.band) ...
+        c, back = app.canvas, app.renderer.background(app.shelf)
+        w, y = c.get_width(), P(ws.EDGE) + P(14)
+        self.assertNotEqual(c.get_at((P(ws.END) + P(20), y))[:3], back.get_at((P(ws.END) + P(20), y))[:3])
+        for x in (P(4), w - P(4)):                                           # ... with both its ends in view
+            self.assertEqual(c.get_at((x, y))[:3], back.get_at((x, y))[:3], x)
 
 
 class HandheldDefaultTests(unittest.TestCase):
@@ -436,9 +430,9 @@ class UprightTests(unittest.TestCase):
 
     def run_frames(self, n=40):
         calls, plank = [], []
-        orig_board, orig_plank = ws.board, self.app.renderer.plank
+        orig_board, orig_plank = ws.board, room.plank
         ws.board = lambda c, back, wood, left, right, off, dy=0: (calls.append((left, right, dy)), orig_board(c, back, wood, left, right, off, dy))
-        self.app.renderer.plank = lambda: (plank.append(1), orig_plank())[1]
+        room.plank = lambda *a: (plank.append(1), orig_plank(*a))[1]
         try:
             for _ in range(n):
                 calls.clear()
@@ -447,12 +441,13 @@ class UprightTests(unittest.TestCase):
                 self.app.render()
         finally:
             ws.board = orig_board
-            self.app.renderer.plank = orig_plank
+            room.plank = orig_plank
         return calls, plank
 
     def shelf(self, motion, i):
         app = self.app
         app.theme.scene, app.theme.wall_shelf = "wall", motion
+        app.cfg.animations = motion == "sliding"                              # (with Animations off a sliding shelf stands still)
         app.renderer.reset_theme()
         app.mode = "home"
         app.enter_shelf([s.id for s in app.shelves].index("gba"))
@@ -482,7 +477,10 @@ class UprightTests(unittest.TestCase):
         self.shelf("stationary", 1)
         calls, plank = self.run_frames()
         w = self.app.canvas.get_width()
-        self.assertEqual([c[:2] for c in calls], [(P(ws.END), w - P(ws.END))])
+        self.assertEqual(calls, [])                                           # both ends in view, made once (room.band), then blitted
+        (key, (band, y)), = room._bands.items()
+        self.assertTrue(key[-1])
+        self.assertEqual(band.get_width(), w)
         self.shelf("off", 1)                                                  # Stationary edgeless (stored "off"): the still shelf
         calls, plank = self.run_frames(5)
         self.assertEqual(plank, [])                                           # never the old plank
@@ -565,37 +563,41 @@ class EdgelessTests(unittest.TestCase):
             app.mode = "home"
             app.enter_shelf([s.id for s in app.shelves].index("gba"))
             made, plank = [], []
-            orig_board, orig_plank = ws.board, app.renderer.plank
-            ws.board = lambda *a, **k: (made.append(1), orig_board(*a, **k))
-            app.renderer.plank = lambda: (plank.append(1), orig_plank())[1]
+            orig_plank, orig_faces = room.plank, room._faces
+            room._faces = lambda *a, **k: (made.append(1), orig_faces(*a, **k))
+            room.plank = lambda *a: (plank.append(1), orig_plank(*a))[1]
             try:
                 for _ in range(30):
                     app.update(1 / 60, 0)
                     app.render()
             finally:
-                ws.board, app.renderer.plank = orig_board, orig_plank
+                room.plank, room._faces = orig_plank, orig_faces
             self.assertEqual(len(made), 1, scene_)                                # made once (its band), then only blitted
             self.assertEqual(plank, [], scene_)
             c, back = app.canvas, app.renderer.background(app.shelf)
             x, y = 3, P(ws.EDGE) + P(14)                                          # it runs past the left edge
             self.assertNotEqual(c.get_at((x, y))[:3], back.get_at((x, y))[:3], scene_)
 
-    def test_the_classic_shelf_keeps_its_plank(self):
-        app = self.app
-        app.theme.scene = "shelf"
-        app.renderer.reset_theme()
-        app.mode = "home"
-        app.enter_shelf([s.id for s in app.shelves].index("gba"))
-        plank = []
-        orig = app.renderer.plank
-        app.renderer.plank = lambda: (plank.append(1), orig())[1]
-        try:
-            for _ in range(3):
-                app.update(1 / 60, 0)
-                app.render()
-        finally:
-            app.renderer.plank = orig
-        self.assertTrue(plank)
+    def test_the_plain_wall_has_the_same_shelf(self):
+        """Its wall has a colour per system: the shelf is made once and laid over it, the same one as the house wall's."""
+        app, rows = self.app, {}
+        for scene_ in ("shelf", "wall"):
+            app.theme.scene, app.theme.wall_shelf = scene_, "off"
+            app.renderer.reset_theme()
+            ws.forget()
+            app.mode = "home"
+            app.enter_shelf([s.id for s in app.shelves].index("gba"))
+            made, orig = [], room._faces
+            room._faces = lambda *a, **k: (made.append(1), orig(*a, **k))
+            try:
+                for _ in range(20):
+                    app.update(1 / 60, 0)
+                    app.render()
+            finally:
+                room._faces = orig
+            self.assertEqual(len(made), 1, scene_)
+            rows[scene_] = [app.canvas.get_at((3, y))[:3] for y in range(P(ws.EDGE), P(ws.FRONT))]
+        self.assertEqual(rows["shelf"], rows["wall"])
 
 
 
@@ -659,7 +661,7 @@ class GrainTests(unittest.TestCase):
                     ws.forget()
                     new = ws._pieces(w, wood)
                     ws.forget()
-                    with mock.patch.object(ws, "_grain_wrap", _grain_three_copies):
+                    with mock.patch.object(room, "_grain_wrap", _grain_three_copies):
                         old = ws._pieces(w, wood)
                     for k in ("strip", "cut", "left", "right", "mid"):
                         self.assertEqual(_sha(new[k]), _sha(old[k]), k)
@@ -720,7 +722,7 @@ class WarmBoardTests(unittest.TestCase):
                     with self.subTest(scene=scene_, motion=motion, mode=mode):
                         self.setup_scene(scene_, motion, mode)
                         self.app.renderer.warm_board(self.app.shelf if self.app.mode == "shelf" else None)
-                        with mock.patch.object(ws, "_grain_wrap", side_effect=AssertionError("grain in a frame")), \
+                        with mock.patch.object(room, "_grain_wrap", side_effect=AssertionError("grain in a frame")), \
                                 mock.patch.object(ws, "brackets", side_effect=AssertionError("brackets drawn in a frame")):
                             self.frames(1)
 
@@ -739,14 +741,14 @@ class WarmBoardTests(unittest.TestCase):
         for later in (None, []):
             with self.subTest(later=later):
                 self.setup_scene("wall", "off", "shelf")
-                self.assertEqual(ws._bands, {})
+                self.assertEqual(room._bands, {})
                 self.app.renderer.warm_up(self.app, later)
-                self.assertEqual(len(ws._bands), 1)
+                self.assertEqual(len(room._bands), 1)
 
     def test_the_classic_shelf_makes_no_board(self):
         self.setup_scene("shelf", "off", "shelf")
         self.app.renderer.warm_board(self.app.shelf)
-        self.assertEqual((ws._kept, ws._bands), ({}, {}))
+        self.assertEqual((ws._kept, room._bands), ({}, {}))
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 {
- "_note": "Optional embossed top-band wording for the GBA cart (owner's pick 2026-12-19). Drawn in our own type, not a copy of any logo artwork. Delete this file to go back to the spec's own wording (CartShelf).",
+ "_note": "Embossed top-band wording for the GBA cart (owner's pick 2026-12-19). Drawn in our own type, not a copy of any logo artwork. Delete this file and re-export for blank plastic.",
  "wording": [
   {"text": "GAME BOY ADVANCE", "x": 28.75, "y": 3.05, "size": 2.1, "font": "plain", "bold": true, "italic": true, "spacing": 0.12}
  ]

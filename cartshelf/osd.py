@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import glob
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -62,7 +63,44 @@ LIGHT_TOP = 254     # 100 % on the RG SP: Knulli's `brightness set` turns 255 in
 #                     (volume-key.sh, Device.set_backlight) and shows 254 (and 255) as 100 % (SP operator, 2026-11-28)
 SHOW = 1.6      # seconds the pop-up stays after the last change
 FADE = 0.3      # then fades out
+STUCK_S = 15.0  # s: a volume key "held" this long isn't: its release was lost (_let_stuck_go)
+STUCK_ASK_S = 1.5   # ... and from here on the kernel is asked, this often, whether one is really down (volume_key_down)
+EVIOCGKEY = 0x80604518      # (the keys down on an input device, as 96 bytes of bits)
 UNSURE_WAIT = 0.5   # a press whose kind can't be told: wait this long for the screen to change
+
+
+def volume_key_down(folder: str = "/dev/input", ioctl=None):
+    """Is a volume key (114, 115) down on any input device, as the kernel knows it? None: no device could be asked."""
+    if ioctl is None:
+        try:
+            from fcntl import ioctl
+        except ImportError:                 # (Windows)
+            return None
+    asked = False
+    for path in glob.glob(folder + "/event*"):
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        except OSError:
+            continue
+        try:
+            bits = bytearray(96)
+            ioctl(fd, EVIOCGKEY, bits)
+            asked = True
+            if bits[14] & 0b1100:
+                return True
+        except OSError:
+            continue
+        finally:
+            os.close(fd)
+    return False if asked else None
+
+
+def knulli_let_go() -> None:
+    """Knulli's volume-button-release: the volume key is up. Never raises."""
+    try:
+        subprocess.run([str(VOLUME_BUTTON) + "-release"], capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.warning("volume key not let go: %s", exc)
 
 
 def brightness_marked(mark: Path = BRIGHTNESS_MARK, uptime: Path = Path("/proc/uptime"),
@@ -279,12 +317,14 @@ class LevelWatcher:
 
     def __init__(self, get_volume, get_brightness, held: Path | None = None, backlight=read_backlight,
                  interval: float = 0.1, which=None, light_percent=read_backlight_percent, sleep=time.sleep,
-                 key_up: Path = KEY_UP):
+                 key_up: Path = KEY_UP, let_go=None, key_down=volume_key_down):
         self.get_volume, self.get_brightness = get_volume, get_brightness
         self.light_percent = light_percent
         self.which = which or which_key
         self.held, self.backlight, self.interval = (held or knulli_held()), backlight, interval
         self.key_up = key_up
+        self.let_go = let_go or knulli_let_go
+        self.key_down = key_down
         self.sleep = sleep
         self.latest = None
         self.on_post = None   # called (this thread) when a new level is shown: App ends a resting wait (rest.wake)
@@ -302,8 +342,19 @@ class LevelWatcher:
     def stop(self) -> None:
         self._stop = True
 
-    def _held_stamp(self):
-        return self._stamp(self.held)
+    def _held_stamp(self, state: dict):
+        """The held file's time while a key is down, else None. Older Knulli never removes the file: its release writes "0" into it (a
+        number stands there while the key is down; read on the RG35XX SP, 2026-12-22). That was taken for one more press, so a volume
+        card followed every held MENU + volume. A new "0" with no press seen before it is a tap between two checks: it counts once."""
+        stamp = self._stamp(self.held)
+        try:
+            up = stamp is not None and self.held.read_bytes()[:8].strip() == b"0"
+        except OSError:
+            up = False
+        if not up:
+            return stamp
+        last, state["zero"] = state.get("zero", stamp), stamp
+        return stamp if stamp != last and state.get("stamp") is None else None
 
     @staticmethod
     def _stamp(path: Path):
@@ -427,7 +478,7 @@ class LevelWatcher:
             state["volume_read"] = now
             state["volume_until"] = now + self.VOLUME_FOLLOW
 
-        stamp = self._held_stamp()
+        stamp = self._held_stamp(state)
         before = state.get("stamp")
         pressed = stamp is not None and stamp != before
         released = before is not None and stamp is None
@@ -504,13 +555,29 @@ class LevelWatcher:
     def _seed(self) -> dict:
         """The starting state: the volume now, so a press can be told by whether it changed, and a held file that is there
         already (left behind, or a press made in the game), which is no new press."""
-        stamp = self._held_stamp()
-        state = {"stamp": stamp, "spent": stamp}
+        state: dict = {}
+        stamp = self._held_stamp(state)
+        state.update(stamp=stamp, spent=stamp)
         try:
             state["volume"] = self.get_volume()
         except Exception:
             pass
         return state
+
+    def _let_stuck_go(self, state: dict, now: float) -> None:
+        """The held file stays with no volume key down (or for STUCK_S, should the kernel not say): Knulli's volume-button still repeats
+        a press nobody makes (SP 1 2026-12-22: two hours, ~85 new processes a second, the processor at full speed). Knulli's own
+        release ends it, once per press. volume-key.sh does the same during a game; this also finds one left from before a start."""
+        stamp = state.get("stamp")
+        if stamp is None or stamp != state.get("held_stamp"):
+            state["held_stamp"], state["held_from"], state["held_ask"] = stamp, now, now + STUCK_ASK_S
+        elif state["held_from"] is not None and now >= state["held_ask"]:
+            state["held_ask"] = now + STUCK_ASK_S
+            held = now - state["held_from"]
+            if held >= STUCK_S or self.key_down() is False:
+                state["held_from"] = None
+                log.warning("a volume key counted as down for %.0f s: its release was lost, let go now", held)
+                self.let_go()
 
     def _run(self) -> None:
         state: dict = self._seed()
@@ -522,6 +589,7 @@ class LevelWatcher:
                     state = self._seed()    # back from a game: the volume as it is now
                 try:
                     self.step(state)
+                    self._let_stuck_go(state, time.monotonic())
                 except Exception:   # a check failing must never stop CartShelf
                     pass
             busy = not self.paused and self.active(state, time.monotonic())

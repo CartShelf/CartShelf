@@ -65,6 +65,17 @@ class Panel(Pygame):
         self.assertLess(sum(self.panel.get_at((60, H - 5))[:3]), sum(sc.get_at((60, H - 5))[:3]))   # the hints' band
         self.assertEqual(self.panel.get_at((2, y + h + 5))[:3], sc.get_at((2, y + h + 5))[:3])   # the wall itself, untouched
 
+    def test_posters_stay_off_the_panel_and_stickers_on_it(self):
+        """A poster and a record showed through the rows (2026-12-22)."""
+        from cartshelf import desk, desk_look, poster
+        put = [desk.Placement(poster.PREFIX + "gba:Made Up.gba", 90, 110), desk.Placement(poster.PREFIX + "gba:Two.gba", 210, 95, shape="record"),
+               desk.Placement(desk.STICKERS[0], 300, 200)]
+        drawn = []
+        with mock.patch.object(desk_look, "draw_one", side_effect=lambda c, name, *a: drawn.append(name)), \
+                mock.patch.dict(desk_look.poster_look.STATE, on=True):
+            themed.panel(scene(), put)
+        self.assertEqual(drawn, [desk.STICKERS[0]])
+
     def test_from_app_uses_the_theme_and_the_desk(self):
         drawn = []
         app = SimpleNamespace(renderer=SimpleNamespace(background=lambda shelf: drawn.append(shelf) or scene()),

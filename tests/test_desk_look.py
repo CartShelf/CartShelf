@@ -30,11 +30,28 @@ class DeskLookTests(unittest.TestCase):
                     if s.get_at((x, y)).a and (x == 0 or not s.get_at((x - 1, y)).a)]
             self.assertIn(d.BORDER, edge, name)
 
-    def test_peeled_heart_shows_the_paper_back(self):
+    def test_a_sticker_saved_peeled_shows_flat(self):
+        # the peel was removed (owner, 2026-12-22): on the wall and in the editor it looks like any other
         import pygame
         from cartshelf import desk_look as d
-        flat, peeled = d.sticker("heart"), d.sticker("heart", peel=True)
-        self.assertNotEqual(pygame.image.tobytes(flat, "RGBA"), pygame.image.tobytes(peeled, "RGBA"))
+        shots = []
+        for peel in (True, False):
+            p = [NS(sticker="heart", x=120, y=150, angle=-15, peel=peel, size=1.2)]
+            wall, ed = pygame.Surface((720, 480)), pygame.Surface((720, 480))
+            d.draw_stickers(wall, p)
+            d.draw_editor(ed, NS(placements=p, selected=0, held=True, sheet=False, sheet_sel=0), ed.copy())
+            shots.append([pygame.image.tobytes(s, "RGB") for s in (wall, ed)])
+        self.assertEqual(shots[0], shots[1])
+
+    def test_no_peel_hint_while_holding_a_sticker(self):
+        from unittest import mock
+        import pygame
+        from cartshelf import desk_look as d
+        c, seen = pygame.Surface((720, 480)), []
+        with mock.patch.object(d, "_hints", lambda _c, hints: seen.extend(hints)):
+            d.draw_editor(c, NS(placements=[NS(sticker="heart", x=120, y=150)], selected=0, held=True, sheet=False, sheet_sel=0), c.copy())
+        self.assertIn(("A", "Stick"), seen)
+        self.assertNotIn("X", [k for k, _ in seen])
 
     def test_editor_draws_every_state(self):
         import pygame

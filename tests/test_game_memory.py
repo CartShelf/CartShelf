@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pygame  # noqa: E402
 
-from cartshelf import art, game_memory, launcher, rom_setup, wall_scene  # noqa: E402
+from cartshelf import art, game_memory, launcher, rom_setup, room, wall_scene  # noqa: E402
 
 
 class Launch(unittest.TestCase):
@@ -68,22 +68,37 @@ class Launch(unittest.TestCase):
     def test_on_the_handheld_the_redrawable_pictures_are_gone_during_the_game(self):
         app = self.make("rg34xx-sp")
         self.assertTrue(game_memory.handheld(app.cfg))
-        self.assertTrue(wall_scene._shadows and art._templates)
+        self.assertTrue(room._shadows and art._templates)
         seen = {}
 
         def during():
-            seen.update(shadows=len(wall_scene._shadows), kept=len(wall_scene._kept), templates=len(art._templates),
+            seen.update(shadows=len(room._shadows), kept=len(wall_scene._kept), templates=len(art._templates),
                         standins=len(art._standins), base=len(app.renderer.art.base), labels=len(app.renderer.art.loader.done),
                         bg=len(app.renderer._bg))
         self.play(app, during)
         self.assertEqual(set(seen.values()), {0}, seen)
-        self.assertTrue(wall_scene._shadows)                             # drawn again after the game
+        self.assertTrue(room._shadows)                             # drawn again after the game
+
+    def test_the_turned_carts_go_but_for_the_last_ones(self):
+        from cartshelf import tilt3d
+        self.addCleanup(tilt3d.clear)
+        for profile, left in (("rg34xx-sp", tilt3d.LAST), ("desktop-dev", 40)):
+            app = self.make(profile)
+            tilt3d.clear()
+            for n in range(40):
+                key = (f"gba:{n}", 100, 0, n)
+                tilt3d._cache[key] = pygame.Surface((8, 8))
+                tilt3d._angles.setdefault(key[:2], []).append(key)
+            kept = []
+            self.play(app, lambda: kept.extend(tilt3d._cache))
+            self.assertEqual(len(kept), left, profile)
+            self.assertIn(("gba:39", 100, 0, 39), kept)
 
     def test_the_pc_keeps_the_wall_as_before(self):
         app = self.make("desktop-dev")
         self.assertFalse(game_memory.handheld(app.cfg))
         seen = {}
-        self.play(app, lambda: seen.update(shadows=len(wall_scene._shadows), base=len(app.renderer.art.base)))
+        self.play(app, lambda: seen.update(shadows=len(room._shadows), base=len(app.renderer.art.base)))
         self.assertGreater(seen["shadows"], 0)
         self.assertEqual(seen["base"], 0)
 

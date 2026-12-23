@@ -24,6 +24,7 @@ import random
 import pygame
 
 SS = 2                     # supersample for the height map; the face is made at SS x, then smoothed down
+EDGE_MM = 1.2              # how wide the front's rounded edge is (the GBA's)
 THICK_MM = 7.6             # a GBA cart's thickness (front to back)
 # Real thicknesses (mm, front to back) from consolemods.org "Dimensions for Game Cartridges" (2026-12-19);
 # a spec's own "thick_mm" wins. Shared by every system's 3D cart (export + tilt3d.MEDIA).
@@ -32,8 +33,9 @@ THICK = {"gba": 7.6, "gb": 7.8, "gbc": 9.0, "snes": 19.7, "sfc": 20.0, "n64": 18
 
 
 def logo_wording(spec):
-    """The swappable top-band logo (assets/shells/<media>.logo.json), or None. One file, so it can be pulled
-    at once: delete it and the cart shows its spec's own wording again."""
+    """The words the real shape has on its plastic (assets/shells/<media>.logo.json), in our own type, or None:
+    a shape whose plastic is blank has no such file (owner, 2026-12-22). One file per shape, so a name can be
+    pulled at once: delete it and re-export, and the plastic is blank."""
     import json
     from pathlib import Path
     path = Path(__file__).resolve().parents[2] / "assets" / "shells" / (spec.get("media", "") + ".logo.json")
@@ -105,24 +107,16 @@ class Cart3D:
         rect = lambda r, g=0.0: pygame.Rect(mm(r[0] - g), mm(r[1] - g), mm(r[2] + 2 * g), mm(r[3] + 2 * g))
 
         # -- height map (grey, 0 = air) ------------------------------------------------------------
-        # rounded edges: rings eroded in from the outline, raised along a quarter circle (~1.2 mm radius)
+        # rounded edges: rings eroded in from the outline, raised along a quarter circle EDGE_MM wide, or the spec's own
+        # "edge_mm" (owner 2026-12-22: every bigger cart as round as the GBA looks). Label wells close to the outline keep EDGE_MM,
+        # or the curve would run on under the label.
         mask = pygame.mask.from_surface(mask_surf, 127)
-        h = pygame.Surface(size)
-        h.fill((0, 0, 0))
-        n = max(2, mm(1.2))
-        prev = 0
-        cur = mask
-        for i in range(n + 1):
-            lvl = int(150 * math.sqrt(max(0.0, 1 - (1 - i / n) ** 2)))
-            if i:
-                er = cur.copy()
-                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                    er = er.overlap_mask(_shiftm(cur, dx, dy), (0, 0))
-                cur = er
-            if lvl > prev and cur.count():
-                h.blit(cur.to_surface(setcolor=_grey(lvl - prev), unsetcolor=(0, 0, 0, 255)), (0, 0),
-                       special_flags=pygame.BLEND_RGB_ADD)
-                prev = lvl
+        edge = float(spec.get("edge_mm") or EDGE_MM)
+        h = self._rounded(mask, size, max(2, mm(edge)))
+        if edge > EDGE_MM:
+            h = _blur(h, 3)                      # a wide curve would show the outline's pixel steps as streaks (the N64's top)
+            near = rect(spec["recess"]["rect"])
+            h.blit(self._rounded(mask, size, max(2, mm(EDGE_MM))), near, near)
         # plastic grain: fine random bumps (real GBA shells are matte, lightly textured)
         rnd = random.Random(7)
         grain = pygame.Surface(size)
@@ -193,6 +187,26 @@ class Cart3D:
         self.thick_mm = spec.get("thick_mm") or THICK.get(spec.get("media"), THICK_MM)
         self._faces = {}
         self._views = {}
+
+    @staticmethod
+    def _rounded(mask, size, n):
+        """The body as a height map (0 = air, 150 = the flat front) whose edge rises along a quarter circle `n` px wide."""
+        h = pygame.Surface(size)
+        h.fill((0, 0, 0))
+        prev = 0
+        cur = mask
+        for i in range(n + 1):
+            lvl = int(150 * math.sqrt(max(0.0, 1 - (1 - i / n) ** 2)))
+            if i:
+                er = cur.copy()
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    er = er.overlap_mask(_shiftm(cur, dx, dy), (0, 0))
+                cur = er
+            if lvl > prev and cur.count():
+                h.blit(cur.to_surface(setcolor=_grey(lvl - prev), unsetcolor=(0, 0, 0, 255)), (0, 0),
+                       special_flags=pygame.BLEND_RGB_ADD)
+                prev = lvl
+        return h
 
     def _features(self, spec, pen, size, mm, rect):
         """Everything moulded INTO the front, as a grey 'how deep' map (subtracted from the height): grip

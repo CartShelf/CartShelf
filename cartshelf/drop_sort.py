@@ -386,6 +386,15 @@ def write_log(base: Path, lines: list, when: float | None = None) -> None:
         log.warning("drop folder note: %s", exc)
 
 
+def take_key(app) -> None:
+    """A SteamGridDB key file in the folder (sgdb_art.take_key_file), before the sorting calls it no game."""
+    try:
+        from . import sgdb_art
+    except ImportError:                     # (taken out)
+        return
+    sgdb_art.take_key_file(app)
+
+
 # -- the watcher in the app -------------------------------------------------------------------------------------------
 
 class Watcher:
@@ -453,6 +462,7 @@ class Watcher:
             self._maybe_ask(app, now)
             return
         self.last_sig = sig
+        take_key(app)
         answers, self.answers = self.answers, {}
         self.thread = threading.Thread(target=self._work, args=(answers,), name="drop-folder", daemon=True)
         self.thread.start()

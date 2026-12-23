@@ -28,7 +28,8 @@ from pathlib import Path
 
 log = logging.getLogger("cartshelf")
 
-FILES = (Path("/userdata/system/configs/emulationstation/es_input.cfg"),
+USER_FILE = Path("/userdata/system/configs/emulationstation/es_input.cfg")
+FILES = (USER_FILE,
          Path("/usr/share/emulationstation/es_input.cfg"))
 
 # ES name -> CartShelf action
@@ -38,6 +39,9 @@ NAMES = {"up": "up", "down": "down", "left": "left", "right": "right",
          "select": "select", "start": "start", "hotkey": "menu"}
 # needed before a map is used without Button setup
 REQUIRED = ("up", "down", "left", "right", "a", "b", "select", "start")
+# Pads whose entry in the system's file has X and Y the wrong way round: name -> what it says
+# (the pad's own key table: X = 306 = b5, Y = 307 = b6; read on an RG35XX SP, 2026-12-23)
+XY_SWAPPED = {"Anbernic RG35XX-SP Controller": {"b6": "x", "b5": "y"}}
 HAT = {1: "up", 2: "right", 4: "down", 8: "left"}
 
 
@@ -80,15 +84,44 @@ def complete(joy_map: dict) -> bool:
     return all(a in joy_map.values() for a in REQUIRED)
 
 
+def right_xy(name: str, joy_map: dict) -> dict:
+    """The map with X and Y as they are printed on the pad, where the system's entry has them the wrong way round. A map that already
+    differs from that entry (a corrected file, Button setup) is left as it is."""
+    wrong = XY_SWAPPED.get((name or "").strip())
+    if not wrong or any(joy_map.get(sig) != action for sig, action in wrong.items()):
+        return dict(joy_map)
+    a, b = wrong
+    return {**joy_map, a: joy_map[b], b: joy_map[a]}
+
+
+def listed(joysticks) -> bool:
+    """The one pad there is one of XY_SWAPPED. (With two, which one the saved map is for isn't known.)"""
+    try:
+        return len(joysticks) == 1 and (joysticks[0].get_name() or "").strip() in XY_SWAPPED
+    except Exception:   # (gone since it was opened)
+        return False
+
+
+def mend(joy_map: dict, joysticks) -> dict | None:
+    """A map saved from such an entry by an earlier version, put right; None when there is nothing to do."""
+    if not listed(joysticks):
+        return None
+    now = right_xy(joysticks[0].get_name(), joy_map)
+    return now if now != joy_map else None
+
+
 def match(guid: str, name: str, files=FILES) -> dict | None:
     """The map Knulli has for this pad, or None (then Button setup runs)."""
     guid, name = (guid or "").lower(), (name or "").strip()
     entries = []
     for path in files:
         try:
-            entries += parse(Path(path).read_text(encoding="utf-8", errors="replace"))
+            found = parse(Path(path).read_text(encoding="utf-8", errors="replace"))
         except OSError:
             continue
+        if Path(path) != USER_FILE:                    # (in the user's own file someone pressed the buttons)
+            found = [(g, n, right_xy(n, m)) for g, n, m in found]
+        entries += found
     entries = [e for e in entries if complete(e[2])]
     for g, n, joy_map in entries:                      # the very pad: GUID and name
         if guid and g == guid and n == name:

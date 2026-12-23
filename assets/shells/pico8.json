@@ -77,17 +77,5 @@
  ],
  "slot": "the black-framed square screen",
  "mode": "rect",
- "wording": [
-  {
-   "text": "CartShelf",
-   "x": 3.75,
-   "y": 2.95,
-   "size": 2.25,
-   "colour": "#f2f0ea",
-   "font": "pixel",
-   "align": "left",
-   "print": true
-  }
- ],
  "thick_mm": 8.0
 }

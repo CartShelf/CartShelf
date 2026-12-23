@@ -1,9 +1,9 @@
 """The window light (owner, 2026-12-21): one soft square of daylight on the wall with a thin cross where the window's bars are.
 
 It is a wall item like a sticker, named "window" in desk.json: placed and moved with the same buttons, removed to turn the light
-off, resized in the same steps. It never turns and never peels (owner), it has no border and no
-shadow, and stickers and posters may sit over it (it is drawn first, desk_look.draw_stickers). The 3D room's wall leaves out
-its own window panes (wall_scene.wall(panes=False)) so this is the room's one window light.
+off, resized in the same steps. It never turns (owner), it has no border and no
+shadow, and stickers and posters may sit over it (it is drawn first, desk_look.draw_stickers). The house wall
+has no light painted on it (it had until 0.9.18), so this is its one window light.
 
 Made once per size; a frame costs one alpha blit."""
 from __future__ import annotations
@@ -20,7 +20,7 @@ BAR = 6                     # the window's cross
 SOFT = 7                    # its soft edge
 LIGHT = (250, 249, 238)
 ALPHA, BAR_ALPHA = 108, 34
-SPOT = (540, 126)           # where the 3D room puts it when it has none (handheld 720 space)
+SPOT = (540, 126)           # where the house wall gets it when it has none (handheld 720 space)
 
 _kept: dict = {}
 
@@ -65,32 +65,56 @@ def tile(side: int) -> pygame.Surface:
     return got
 
 
-ON = [False]                # the 3D room is the look: the window light is drawn and on the sheet (App.update, follow)
+ON = [False]                # the house wall is the look: the window light is drawn and on the sheet (App.update, follow)
 
 
-def follow(app, room: bool, start: bool = False) -> None:
-    """The look changed (or the app started): the window light belongs to the 3D room only (SP 4 r1b, 2026-12-21: it stayed in
-    desk.json and on the wall after going back to Stationary edgeless). Into the room: one is added if there is none (not at
-    start, so one the user removed stays off). Out of it, by any way (Real shelf, a preset, Reset to Classic, the desk): it's
-    taken off and desk.json saved."""
-    ON[0] = room
+def first_3d(theme) -> bool:
+    """True once per theme.json: this wall is drawn in 3D for the first time (owner 2026-12-22, 0.9.19: the 3D look for everyone).
+    Until now its window light was painted on the wall, so it gets one as a wall item. A wall that was 0.9.18's 3D room already has
+    its own, or had it taken off: False. Marked done either way, so a light taken off later stays off."""
+    from .theme import LOOK_3D
+    done = getattr(theme, "done", None)
+    if not isinstance(done, list) or LOOK_3D in done:
+        return False
+    done.append(LOOK_3D)
+    return theme.wall_shelf != "room"
+
+
+def follow(app, wall: bool, start: bool = False) -> None:
+    """The look changed (or the app started): the window light belongs to the house wall only (SP 4 r1b, 2026-12-21: it stayed in
+    desk.json after another look was picked). To the house wall: one is added if there is none (not at start, so one the user removed stays off; but once at the first start in 3D, first_3d). Out of it, by any way (another scene,
+    a preset, Reset to Classic): it's taken off and desk.json saved."""
+    ON[0] = wall
+    theme = getattr(app, "theme", None)
+    marked = len(getattr(theme, "done", None) or ())
+    first = first_3d(theme) if theme is not None else False
+    try:
+        _follow(app, wall, start, first)
+    finally:
+        if theme is not None and len(theme.done or ()) != marked:            # after desk.json: a start cut short in between only does it again
+            theme.save()
+
+
+def _follow(app, wall: bool, start: bool, first: bool = False) -> None:
     placements = getattr(app, "desk", None)
     if placements is None:
         return
     from . import desk
-    if room:
-        changed = not start and ensure(placements, desk.Placement)
+    if wall:
+        changed = (first or not start) and ensure(placements, desk.Placement)
     else:
         before = len(placements)
         placements[:] = [p for p in placements if getattr(p, "sticker", None) != NAME]
         changed = len(placements) != before
     data = getattr(getattr(app, "cfg", None), "data_dir", None)
-    if changed and data:
+    if changed and data and wall and start:                                  # by itself: the file's other lines aren't touched
+        desk.put_first(desk.path_for(data), placements[0])
+    elif changed and data:
         desk.save(desk.path_for(data), placements)
 
 
 def ensure(placements: list, kind) -> bool:
-    """The 3D room was just chosen: a window light on the wall if there is none. True if one was added. `kind`: desk.Placement."""
+    """The house wall was just come to: a window light on the wall if there is none. True if one was added. `kind`: desk.Placement."""
     if any(getattr(p, "sticker", None) == NAME for p in placements):
         return False
     placements.insert(0, kind(NAME, *SPOT).clamp())

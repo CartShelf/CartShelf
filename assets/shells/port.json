@@ -3,6 +3,7 @@
  "media": "port",
  "size_mm": [60.0, 90.0],
  "px_per_mm": 10,
+ "edge_mm": 1.8,
  "thick_mm": 8.0,
  "colour": "#2a2a2e",
  "style": "moulded",

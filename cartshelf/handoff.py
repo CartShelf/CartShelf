@@ -3,22 +3,20 @@ SP hardware"). On the handheld, CartShelf can hand a game over to its start loop
 (device/knulli/cartshelf-loop.sh) runs the game and starts CartShelf again, which comes back where the user was.
 
 The way there (App.launch, `leave`): everything a launch does up to the game itself (resume, play count, the state saved), then into
-<data>/handoff/: place.json (where the user is, the game, the awake clock and the boot it was read in), frame.rsc (the picture on the
-screen, shown first on the way back), plain.sh (the command without the controller arguments, for an old emulatorlauncher that
+<data>/handoff/: place.json (where the user is, the game, the awake clock and the boot it was read in), plain.sh (the command without the controller arguments, for an old emulatorlauncher that
 refuses them) and last run.sh (the exact command with the game's environment): the loop runs a game only when run.sh is there and
 CartShelf ended with EXIT. The loop writes result ("code start end avail", /proc/uptime at the game's start and end, MemAvailable)
 and, for a remote launch, "exited <code>" to /tmp/cartshelf_launch.result at once.
 
-The way back (`after_game` at start, `pick_up` once the library is there): the picture first, the shelf and game, the play time (awake
+The way back (`after_game` at start, `pick_up` once the library is there): the start-up screen, loading everything as at power-on (preload.py;
+owner 2026-12-22: the same loading screen as at power-on), the shelf and game, the play time (awake
 time from the launch to the game's end; sleep isn't play time, another boot isn't counted), what a launch's end does today
 (App._game_ended: time chip, last played, RetroAchievements), the eject. A start after a game skips the quiet rescan and starts the
 art preparation PREP_AFTER s later.
 
-The picture stays up (`Hold`, owner 2026-11-29: "I dont like how the desk shows dark on game exit while loading for a sec", picked
-"Show last picture") until the live shelf has drawn READY_FRAMES frames in a row without a stand-in cart (every visible cart's art is
-there), a press, or HOLD_MAX s; then it fades into the live shelf in FADE s and the eject and time chip start. frame.rsc is the screen
-the player left (`screen_left`: drawn again without the idle dim / lamp / screensaver over it), stamped with place.json's "wall" so an
-old one is never shown, and deleted once read. A missing, old, damaged or wrong-size one: the usual start-up screen, as before.
+The loading screen stays up (`Hold`) until the live shelf has drawn READY_FRAMES frames in a row without a stand-in cart, a press, or
+HOLD_MAX s; then it fades into the live shelf in FADE s and the eject and time chip start. (0.9.18 and before: the screen the player
+left was kept in frame.rsc and shown instead.)
 
 A game that hangs (owner 2026-11-30, "Hold-key way back"): Knulli's own MENU + START double press ends it (knulli-softreset ->
 knulli-es-swissknife --emukill: TERM, then kill -9), and the loop brings CartShelf back. A MENU + START press during the game leaves
@@ -44,7 +42,6 @@ import json
 import logging
 import os
 import shlex
-import struct
 import threading
 import time
 from .record import record   # (not dataclasses: no exec() at import, 4b)
@@ -54,9 +51,7 @@ log = logging.getLogger(__name__)
 
 EXIT = 75                 # CartShelf ended to hand a game over (the loop's sign)
 FOLDER = "handoff"
-FRAME = "frame.rsc"       # the screen the player left: FRAME_HEAD, then w * h RGB bytes
-FRAME_HEAD = struct.Struct("<4sIId")      # b"CSF2", width, height, the handoff's place.json "wall" (an old picture never shows)
-FRAME_MAGIC = b"CSF2"
+FRAME = "frame.rsc"       # the screen the player left, written up to 0.9.18: only removed now
 READY_FRAMES = 2          # live frames in a row without a stand-in cart: the shelf is there, the picture goes
 HOLD_MAX = 3.0            # s: the picture never stays longer (a cart whose art never comes)
 FADE = 0.2                # s: the picture fades into the live shelf
@@ -121,7 +116,10 @@ def mode(cfg, environ=None, game=None) -> str:
 def busy(app):
     """What would be cut off by quitting now, or None."""
     job = getattr(app, "job", None)
-    if job is not None and getattr(job, "is_alive", lambda: False)():
+    # (one CartShelf started itself, stopped by this launch (App.launch), may still wait for an answer from the net: it goes on from
+    # there after the game, so it is no reason to stay and leave the game a sixth of the memory: SP 6 2026-12-22)
+    stopped = getattr(job, "auto", False) and job.stopping()
+    if job is not None and not stopped and getattr(job, "is_alive", lambda: False)():
         return "art download"
     if getattr(app, "scanning", None) is not None:
         return "rescan"
@@ -174,13 +172,10 @@ def _script(cmd) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _write(path: Path, data, binary=False) -> None:
+def _write(path: Path, data: str) -> None:
     from . import safe_fs
     tmp = path.with_name(path.name + ".part")
-    if binary:
-        tmp.write_bytes(data)
-    else:
-        tmp.write_text(data, encoding="utf-8", newline="\n")
+    tmp.write_text(data, encoding="utf-8", newline="\n")
     safe_fs.replace(tmp, path)
 
 
@@ -190,40 +185,9 @@ def place_of(app, game) -> dict:
     return {"game": game.key, "title": game.title, "mode": app.mode, "shelf": getattr(shelf, "id", None), "home": home}
 
 
-def screen_left(app):
-    """The library as the player left it: the last frame on the canvas, or, when the idle dim, the lamp or the screensaver was over it
-    (a remote launch while nobody touched the handheld), the same screen drawn again without them. None when it can't be drawn."""
-    saver = getattr(app, "saver", None)
-    from . import night_light
-    import pygame
-    if getattr(app, "lamp", None) is None and not getattr(saver, "active", False):
-        due = getattr(app, "_tint_due", None)
-        if not due:
-            return app.canvas
-        surf = app.canvas.copy()             # the night light was put on as the frame was shown: the kept picture has it in it
-        night_light.tint(surf, due)
-        return surf
-    try:
-        surf = app.canvas.copy()
-        app.renderer.draw(surf, app)
-        tint = app.warmth_tint()
-        if tint:
-            night_light.tint(surf, tint)
-        return surf
-    except Exception as exc:  # noqa: BLE001 - a picture must never stop a launch
-        log.warning("game handoff: the screen not drawn again for the way back: %s", exc)
-        return None
-
-
-def _frame_bytes(surf, stamp: float) -> bytes:
-    import pygame
-    return FRAME_HEAD.pack(FRAME_MAGIC, *surf.get_size(), stamp) + pygame.image.tobytes(surf, "RGB")
-
-
 def leave(app, game, cmd, remote: bool = False) -> bool:
-    """Hand this launch to the loop: the files, the picture on the screen; True when all of it is written (then App ends with EXIT)."""
+    """Hand this launch to the loop: the files; True when all of it is written (then App ends with EXIT)."""
     from . import awake, game_memory, launcher
-    import pygame
     d = folder(app.cfg)
     try:
         d.mkdir(parents=True, exist_ok=True)
@@ -232,16 +196,13 @@ def leave(app, game, cmd, remote: bool = False) -> bool:
         place = {"version": 1, **place_of(app, game), "awake": awake.now(), "boot": boot_id(), "wall": time.time(),
                  "mem": game_memory.available_mb()}
         _write(d / "place.json", json.dumps(place))
-        pic = screen_left(app)
-        if pic is not None:                             # (none: the usual start-up screen on the way back)
-            _write(d / FRAME, _frame_bytes(pic, place["wall"]), binary=True)
         if remote:
             _write(d / "remote", "1\n")
         plain = [a for i, a in enumerate(cmd) if not launcher._is_pad_arg(cmd, i)]
         if len(plain) != len(cmd):
             _write(d / "plain.sh", _script(plain))
         _write(d / "run.sh", _script(cmd))
-    except (OSError, pygame.error) as exc:
+    except OSError as exc:
         log.warning("game handoff not written, the game runs inside CartShelf: %s", exc)
         for name in ("run.sh", "plain.sh"):
             try:
@@ -275,7 +236,7 @@ def after_game(cfg, environ=None):
 
 @record
 class Hold:
-    """The picture the player left, over the live shelf until that is ready (App._held; `over` each frame)."""
+    """The loading screen, over the live shelf until that is ready (App._held; `over` each frame)."""
     pic: object                     # pygame.Surface
     shown: float                    # time.monotonic() when it went up
     end: float | None = None        # /proc/uptime at the game's end (the loop's result), for the log
@@ -286,45 +247,9 @@ class Hold:
     rehearsed: bool = False         # the eject drawn once behind the picture (`rehearse`)
 
 
-def _read_frame(path: Path, size, stamp):
-    """The picture's surface, or None (missing, damaged, another size, from another handoff). Never raises."""
-    import pygame
-    try:
-        data = path.read_bytes()
-        magic, w, h, at = FRAME_HEAD.unpack_from(data)
-        if magic != FRAME_MAGIC or (w, h) != tuple(size) or len(data) != FRAME_HEAD.size + w * h * 3 or stamp is None or at != stamp:
-            return None
-        return pygame.image.frombytes(data[FRAME_HEAD.size:], (w, h), "RGB")
-    except (OSError, ValueError, struct.error, pygame.error, AttributeError, TypeError):
-        return None
-
-
-def show_frame(app, record) -> bool:
-    """The picture that was on the screen at the handoff, at once (before the library loads); it stays up as App._held until the live
-    shelf is ready (`over`). The file goes once read, shown or not."""
-    import pygame
-    path = folder(app.cfg) / FRAME
-    place = (record or {}).get("place") or {}
-    pic = _read_frame(path, app.canvas.get_size(), place.get("wall"))
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        pass
-    if pic is None:
-        return False
-    try:
-        if pygame.display.get_surface() is not None:
-            pic = pic.convert()                         # (the display's format: the fade's blits are quicker)
-        app.canvas.blit(pic, (0, 0))
-        app.present()
-        pygame.event.pump()
-    except pygame.error:
-        return False
-    app._held = Hold(pic, time.monotonic(), end=((record or {}).get("result") or {}).get("end"))
-    now_up = uptime()
-    if app._held.end is not None and now_up is not None:
-        log.info("after the game: the last picture shown %.0f ms after the game ended", 1000 * max(0.0, now_up - app._held.end))
-    return True
+def hold(app, record=None) -> None:
+    """The loading screen on the canvas stays up over the live shelf until that is drawn (App._held, `over`), then fades into it."""
+    app._held = Hold(app.canvas.copy(), time.monotonic(), end=((record or {}).get("result") or {}).get("end"))
 
 
 def over(app, standins: int, now: float | None = None) -> None:
@@ -395,10 +320,10 @@ def let_go(app, why: str, now: float | None = None) -> None:
     held = 1000 * (now - h.shown)
     now_up = uptime()
     if h.end is not None and now_up is not None:
-        log.info("after the game: the live shelf replaced the last picture %.0f ms after the game ended (held %.0f ms, %s)",
+        log.info("after the game: the live shelf replaced the loading screen %.0f ms after the game ended (held %.0f ms, %s)",
                  1000 * max(0.0, now_up - h.end), held, why)
     else:
-        log.info("after the game: the live shelf replaced the last picture (held %.0f ms, %s)", held, why)
+        log.info("after the game: the live shelf replaced the loading screen (held %.0f ms, %s)", held, why)
     if h.eject is not None:
         key, secs = h.eject
         h.eject = None

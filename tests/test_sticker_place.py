@@ -79,6 +79,7 @@ class PlaceTests(unittest.TestCase):
     @mock.patch.dict(sticker_place.PLACES, clear=True)             # (a shape that isn't in the table)
     def test_worked_out_once_per_shape(self):
         app = SimpleNamespace(renderer=SimpleNamespace(theme=None, art=SimpleNamespace(base={})))
+        app.renderer.art.picture = lambda g: app.renderer.art.base.get(g.key)
         game = SimpleNamespace(key="k", system=SimpleNamespace(media="gba"))
         with mock.patch.object(art, "label_choice", return_value=("text", None)), \
                 mock.patch.object(sticker_place, "_place", wraps=sticker_place._place) as place:
@@ -90,6 +91,7 @@ class PlaceTests(unittest.TestCase):
         photo = pygame.Surface((200, 200), pygame.SRCALPHA)
         pygame.draw.rect(photo, (90, 90, 90, 255), (40, 60, 120, 120))
         app = SimpleNamespace(renderer=SimpleNamespace(theme=None, art=SimpleNamespace(base={})))
+        app.renderer.art.picture = lambda g: app.renderer.art.base.get(g.key)
         game = SimpleNamespace(key="k", system=SimpleNamespace(media="gba"))
         with mock.patch.object(art, "label_choice", return_value=("cart", Path("a.png"))):
             self.assertEqual(sticker_place.on_cart(app, game, True), sticker_place.on_shape("gba", True))    # not loaded yet

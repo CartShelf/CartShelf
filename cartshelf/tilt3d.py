@@ -40,14 +40,14 @@ MEDIA = {
     "pico8": 8.0 / 40.0,         # PICO-8 cart (assets/shells/pico8.json)
     # The other carts and cards (2026-12-21): real thickness (lit.THICK / the spec's thick_mm) over the spec's width.
     "sms": 16.0 / 124.0, "atari": 20.0 / 80.0, "s32x": 16.0 / 109.0, "ngpc": 8.0 / 44.0, "lynx": 2.4 / 56.0,
-    "wsc": 8.0 / 40.0, "vb": 6.6 / 50.0, "neogeo": 31.75 / 186.0,
+    "wsc": 8.0 / 66.5, "vb": 6.6 / 75.8, "neogeo": 31.75 / 190.5,
     "n3dscard": 3.8 / 33.0, "switchcard": 3.3 / 21.0, "stream": 10.0 / 62.0,      # PC build
     "umd": 4.2 / 65.0,       # PSP UMD: 65 x 64 x 4.2 mm (2026-12-21, 0.9.17 3D discs)
 }
 # Where the edge colour is read (fractions of the picture) when the default spot (8 % in, half way down) is the
 # sticker, a stripe, a groove or the rim: a flat patch of plastic, so a recoloured shell's edge follows it.
 EDGE_AT = {"sms": (0.35, 0.325), "atari": (0.075, 0.9), "s32x": (0.05, 0.1), "ngpc": (0.05, 0.125),
-           "lynx": (0.05, 0.12), "wsc": (0.05, 0.1), "vb": (0.05, 0.125), "neogeo": (0.05, 0.075),
+           "lynx": (0.05, 0.12), "wsc": (0.1, 0.06), "vb": (0.05, 0.3), "neogeo": (0.12, 0.4),
            "n3dscard": (0.05, 0.15), "switchcard": (0.075, 0.93), "stream": (0.05, 0.16)}
 # Discs (2026-12-21, 0.9.17): thickness as a share of the diameter. They turn (and roll) in gpu_discs.py, not here:
 # a disc is 1.2 mm thick (CD / DVD), drawn 1.6 mm so the rim still shows as a line at the SP's size.
@@ -55,6 +55,8 @@ DISCS = {"disc": 1.6 / 120, "cd": 1.6 / 120, "dvd": 1.6 / 120, "gcdisc": 1.6 / 8
 STEP = 3                        # degrees between kept angles
 STRIPS = 12                     # front-face column strips
 LIMIT = 160                     # turned pictures kept
+LAST = 12                       # ... while a game runs: the carts in view, for the way back
+_lean = [False]                 # little memory left (memory_keeper.py): half as many
 FOCAL = 3.2                     # camera distance in cart widths (bigger = flatter perspective)
 LEAN = 22.0                     # degrees of lean per shelf step still to travel (while sliding)
 SIDE = 9.0                      # neighbours turn this far towards the middle
@@ -65,7 +67,11 @@ _cache: OrderedDict = OrderedDict()
 _scaled: dict = {}            # game -> (turned picture, width, that picture at that width): the last one drawn
 _angles: dict = {}            # (game, bucket) -> its kept cache keys (the nearest angle, without a scan)
 _outlines: OrderedDict = OrderedDict()
+OUTLINES = 1500                 # ... a whole library's (preload.py), a few KB each
 BUCKET = 0.04                   # turned pictures are made at sizes 4 % apart and drawn as they are (at most 2 % off)
+OUTLINE_MISS = 0.85              # px (on a cart 190 px tall, the SP's) the side may stray from the picture's edge
+OUTLINE_MOST = 40               # points at most (our own carts have 5 to 38). A photo's ragged edge had 300 to 400, each a side to draw in every
+                                # frame it is on the screen (SP 5 2026-12-22, N64 shelf: 35 to 38 ms a frame beside such carts)
 BUILDS_PER_FRAME = 1            # at most this many new turns a frame; others use the nearest kept angle, else stay flat
 _budget = [BUILDS_PER_FRAME]
 SP_NOTE = "SP 6 2026-12-19: per-frame builds at every size cost 80 ms draw; buckets + budget + screen-format pictures"
@@ -105,32 +111,71 @@ def _bucket(w: int) -> int:
 
 
 def _outline(surf: pygame.Surface, key) -> list:
-    """The picture's outline as fractions of its size (-0.5..0.5), ~36 points, made once per game."""
+    """The picture's outline as fractions of its size (-0.5..0.5), made once per game."""
     pts = _outlines.get(key)
     if pts is None:
-        w, h = surf.get_size()
-        raw = pygame.mask.from_surface(surf, 127).outline()
-        step = max(1, len(raw) // 36)
-        pts = _outlines[key] = _straight([(x / w - 0.5, y / h - 0.5) for x, y in raw[::step]])
-        while len(_outlines) > 24:
-            _outlines.popitem(last=False)
+        pts = keep_outline(key, outline_of(surf))
     else:
         _outlines.move_to_end(key)
     return pts
 
 
-def _straight(pts: list) -> list:
-    """The outline without the points in the middle of a straight side (a rounded rectangle: ~37 -> ~10 points), so the
-    edge is fewer quads on the CPU and the GPU (2026-12-21, Ports shelf on SP 6: ~half of a turned cart's Python time)."""
-    if len(pts) < 8:
-        return pts
-    out = []
-    n = len(pts)
-    for i in range(n):
-        (ax, ay), (bx, by), (cx, cy) = pts[i - 1], pts[i], pts[(i + 1) % n]
-        if abs((bx - ax) * (cy - by) - (by - ay) * (cx - bx)) > 1.6e-5:      # turns here (a corner's step): kept
-            out.append(pts[i])
-    return out if len(out) >= 4 else pts
+def outline_of(surf: pygame.Surface) -> list:
+    """_outline's points for a picture: only where it turns, and never more than OUTLINE_MISS px off the picture's own edge
+    (a ragged one more: OUTLINE_MOST).
+    (Until 0.9.18 every 36th of the way round was taken: the corners in between were cut, so the side came away from the
+    front at each step, notch and corner; owner 2026-12-22.) Also called on the label threads (art.ArtCache._build_with)."""
+    w, h = surf.get_size()
+    mask = pygame.mask.from_surface(surf, 127)
+    raw = mask.outline()
+    if raw and max(x for x, _ in raw) - min(x for x, _ in raw) < w / 2:      # a speck beside the cart was found first
+        raw = mask.connected_component().outline()
+    miss = OUTLINE_MISS * max(1.0, h / 190) ** 0.5            # a bigger screen shows more, but not every pixel's step
+    pts = _corners(raw, miss)
+    while len(pts) > OUTLINE_MOST:                            # ragged: its larger turns only
+        miss *= 1.4
+        pts = _corners(pts, miss)
+    return [((x + 0.5) / w - 0.5, (y + 0.5) / h - 0.5) for x, y in pts]
+
+
+def _corners(raw: list, miss: float) -> list:
+    """The points of a closed pixel outline that matter: with straight lines between them, no left out point is more than
+    `miss` px off (Douglas-Peucker). Points inside a straight run go first, in one pass, so it stays cheap."""
+    if raw and raw[0] == raw[-1]:
+        raw = raw[:-1]
+    n = len(raw)
+    pts = [raw[i] for i in range(n)
+           if (raw[i][0] - raw[i - 1][0], raw[i][1] - raw[i - 1][1])
+           != (raw[(i + 1) % n][0] - raw[i][0], raw[(i + 1) % n][1] - raw[i][1])]
+    if len(pts) < 5:
+        return pts or raw
+    far = max(range(len(pts)), key=lambda i: (pts[i][0] - pts[0][0]) ** 2 + (pts[i][1] - pts[0][1]) ** 2)
+    pts.append(pts[0])
+    keep = {0, far}
+    todo = [(0, far), (far, len(pts) - 1)]
+    while todo:
+        a, b = todo.pop()
+        (ax, ay), (bx, by) = pts[a], pts[b]
+        dx, dy = bx - ax, by - ay
+        long = math.hypot(dx, dy)
+        worst, at = miss, 0
+        for i in range(a + 1, b):
+            x, y = pts[i]
+            off = abs(dx * (y - ay) - dy * (x - ax)) / long if long else math.hypot(x - ax, y - ay)
+            if off > worst:
+                worst, at = off, i
+        if at:
+            keep.add(at)
+            todo += [(a, at), (at, b)]
+    return [pts[i] for i in sorted(keep)]
+
+
+def keep_outline(key, pts: list) -> list:
+    _outlines[key] = pts
+    _outlines.move_to_end(key)
+    while len(_outlines) > OUTLINES:
+        _outlines.popitem(last=False)
+    return pts
 
 
 def _edge_colour(surf: pygame.Surface, media: str = "") -> tuple:
@@ -200,7 +245,25 @@ def _get(ref, key, media, qy, qp, build=True, dim=False):
     out = fast(big.subsurface(crop).copy())
     _cache[ck] = out
     _angles.setdefault((key, W), []).append(ck)
-    while len(_cache) > LIMIT:
+    _fit()
+    return out
+
+
+def set_lean(on: bool) -> None:
+    """Keep half as many turned pictures, or all again. The oldest go at once."""
+    _lean[0] = on
+    _fit()
+
+
+def before_game() -> None:
+    """All but the LAST newest go (35 MB on a 640x480 screen when full); the outlines stay, a few KB each."""
+    _fit(LAST)
+    _scaled.clear()
+    _baked.clear()
+
+
+def _fit(limit: int | None = None) -> None:
+    while len(_cache) > (limit if limit is not None else LIMIT // 2 if _lean[0] else LIMIT):
         old, _ = _cache.popitem(last=False)
         _baked.clear()                                   # something was dropped: check the games again
         lst = _angles.get(old[:2])
@@ -208,7 +271,6 @@ def _get(ref, key, media, qy, qp, build=True, dim=False):
             lst.remove(old)
             if not lst:
                 _angles.pop(old[:2], None)
-    return out
 
 
 def move_angles(d_rest: int) -> list:

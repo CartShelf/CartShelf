@@ -20,6 +20,8 @@ from cartshelf.app import App  # noqa: E402
 from cartshelf.config import load_config  # noqa: E402
 from cartshelf.library import scan_system  # noqa: E402
 from cartshelf import port_origins  # noqa: E402
+from cartshelf import art_kinds, scraper  # noqa: E402
+from cartshelf.looks import Looks  # noqa: E402
 from cartshelf.scraper import PORT_ASKED, Accounts, ArtFetch, ScrapeJob  # noqa: E402
 from cartshelf.systems import BY_ID  # noqa: E402
 from tests.test_scraper import JPG, PNG, FakeNet, ss_game  # noqa: E402
@@ -79,6 +81,215 @@ class ArtFetchTests(unittest.TestCase):
         job.run()
         self.assertEqual(list(job.found), ["wheel"])
         self.assertIn("refused", job.message)
+
+
+def solid(colour, size=(60, 80), half=None):
+    """A real PNG: one colour, the left half another one with `half`."""
+    import io
+    s = pygame.Surface(size)
+    s.fill(colour)
+    if half:
+        s.fill(half, (0, 0, size[0] // 2, size[1]))
+    out = io.BytesIO()
+    pygame.image.save(s, out, "x.png")
+    return out.getvalue()
+
+
+class MoreArtTests(unittest.TestCase):
+    """The poster picker's fetch (`more`, 2026-12-22): every region's and version's box art and background, each named."""
+
+    setUp, tearDown = ArtFetchTests.setUp, ArtFetchTests.tearDown
+
+    def fetch(self, game, net, acc=None):
+        job = ArtFetch(game, art_kinds.FETCHED, self.dest, acc or Accounts(), get=net, more=True)
+        job.run()
+        self.assertTrue(job.finished)
+        return job
+
+    def signed_in(self):
+        return Accounts(ss_devid="dev", ss_devpassword="devpw", ss_user="me", ss_password="pw")
+
+    def port(self):
+        (self.roms / "ports" / "skysquest").mkdir(parents=True)
+        (self.roms / "ports" / "Skys Quest.sh").write_text("x")
+        return scan_system(BY_ID["ports"], self.roms, self.labels)[0]
+
+    def test_a_site_that_does_not_answer_is_named_without_its_address(self):
+        from unittest import mock
+        from cartshelf import scraper
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("no route")):
+            with self.assertRaises(scraper.ScrapeError) as got:
+                scraper.http_get("https://pictures.example/some/game.png?user=someone")
+        self.assertEqual(str(got.exception), "network error at pictures.example: no route")
+        self.assertEqual(scraper._where(scraper.LIBRETRO_GITHUB + "Some_System/master/x.png"), "libretro on GitHub")
+
+    def test_every_region_and_version_and_nothing_but_boxes_and_backgrounds(self):
+        medias = [{"type": "box-2D", "region": r, "url": f"https://img/box-{r}"} for r in ("jp", "eu", "us")]
+        medias += [{"type": "fanart", "url": "https://img/fan1"}, {"type": "fanart", "region": "../x", "url": "https://img/fan2"}]
+        medias += [{"type": k, "region": "us", "url": "https://img/no-" + k} for k in ("ss", "sstitle", "wheel", "box-2D-back", "box-3D", "steamgrid")]
+        net = FakeNet([("https://api.screenscraper.fr/api2/jeuInfos.php", ss_game(medias)), ("https://img/box-us", (200, solid((200, 0, 0)))),
+                       ("https://img/box-eu", (200, solid((203, 2, 0)))),          # the same box, a shade apart: not twice
+                       ("https://img/box-jp", (200, solid((0, 0, 200)))), ("https://img/fan1", (200, solid((0, 90, 0), (80, 45)))),
+                       ("https://img/fan2", (200, solid((0, 90, 0), (80, 45), (240, 240, 0))))])
+        job = self.fetch(self.game, net, self.signed_in())
+        self.assertEqual([art_kinds.label(k) for k in sorted(job.found, key=art_kinds.order)],
+                         ["Box art, USA", "Box art, Japan", "Background", "Background 2"])
+        self.assertFalse([c for c in net.calls if "https://img/no-" in c])
+        self.assertTrue(all(p.parent == self.dest for p in job.found.values()))
+
+    def test_dark_pictures_with_different_drawings_both_stay(self):
+        looks = Looks()
+        self.assertTrue(looks.new(solid((6, 6, 12), half=(12, 12, 20))))
+        self.assertFalse(looks.new(solid((7, 6, 12), half=(12, 13, 20))))
+        s = pygame.Surface((60, 80))
+        for y in range(0, 80, 5):
+            for x in range(0, 60, 4):
+                s.fill((14, 12, 20) if (x // 4 + y // 5) % 2 else (3, 3, 6), (x, y, 4, 5))
+        import io
+        out = io.BytesIO()
+        pygame.image.save(s, out, "x.png")
+        self.assertTrue(looks.new(out.getvalue()))
+
+    def test_no_account_gets_the_other_regions_boxes(self):
+        net = FakeNet([(LR + "Named_Boxarts/Anguna%20%28USA%29.png", (200, solid((200, 0, 0)))),
+                       (LR + "Named_Boxarts/Anguna%20%28Japan%29.png", (200, solid((0, 0, 200))))])
+        self.assertEqual(sorted(self.fetch(self.game, net).found), ["box-2D~jp", "box-2D~us"])
+        self.assertFalse([c for c in net.calls if "screenscraper" in c or "Named_Boxarts" not in c])
+
+    def test_a_region_whose_name_ends_in_languages(self):
+        europe = "Anguna%20%28Europe%29"
+        long = "%20%28En%2CFr%2CDe%29.png"
+        us = (LR + "Named_Boxarts/Anguna%20%28USA%29.png", (200, solid((200, 0, 0))))
+        net = FakeNet([us, (LR + "Named_Boxarts/" + europe + long, (200, solid((0, 0, 200))))])
+        self.assertEqual(sorted(self.fetch(self.game, net).found), ["box-2D~eu", "box-2D~us"])
+        self.assertEqual(len(net.calls), len(set(net.calls)))              # (an address that had nothing isn't asked again)
+        self.dest = self.dest / "y"
+        net = FakeNet([us, (LR + "Named_Boxarts/" + europe + ".png", (200, solid((0, 0, 200))))])
+        self.assertEqual(sorted(self.fetch(self.game, net).found), ["box-2D~eu", "box-2D~us"])
+        self.assertFalse([c for c in net.calls if europe + "%20" in c])   # Europe's plain name had it: no longer one asked
+
+    def slow_site(self, medias, then=lambda job: None):
+        """A ScreenScraper that answers only once libretro's box is there: (job, net)."""
+        import threading
+        first = threading.Event()
+        net = FakeNet([(SS + "jeuInfos.php", ss_game(medias)), (LR + "Named_Boxarts/Anguna%20%28USA%29.png", (200, solid((200, 0, 0)))),
+                       ("https://img/same", (200, solid((203, 2, 0)))), ("https://img/fan", (200, solid((0, 90, 0), (80, 45))))])
+
+        def get(url):
+            if "jeuInfos" in url:
+                self.assertTrue(first.wait(10), "libretro's box waited for ScreenScraper")
+            return net(url)
+        job = ArtFetch(self.game, art_kinds.FETCHED, self.dest, self.signed_in(), get=get, more=True)
+        was = job._write
+
+        def write(*a):
+            was(*a)
+            then(job)
+            first.set()
+        job._write = write
+        return job, net
+
+    def test_libretros_box_shows_while_screenscraper_is_still_searching_and_a_cover_of_both_once(self):
+        medias = [{"type": "box-2D", "region": "us", "url": "https://img/same"}, {"type": "fanart", "url": "https://img/fan"}]
+        job, _net = self.slow_site(medias)
+        job.run()
+        self.assertEqual(list(job.found), ["box-2D~us", "fanart"])
+
+    def test_closing_the_picker_does_not_wait_for_a_slow_screenscraper(self):
+        import threading
+        never = threading.Event()
+        self.addCleanup(never.set)
+        job = ArtFetch(self.game, art_kinds.FETCHED, self.dest, self.signed_in(), more=True,
+                       get=lambda url: (never.wait(20) and None) or (404, b"") if "jeuInfos" in url else (404, b""))
+        job.start()
+        job.cancel()
+        job.join(5)
+        self.assertFalse(job.is_alive())
+
+    def test_the_box_the_game_already_has_is_not_offered_twice(self):
+        mine = Path(self.tmp.name) / "mine.png"
+        mine.write_bytes(solid((200, 0, 0)))
+        self.game.choices = (("art", mine),)
+        net = FakeNet([(LR + "Named_Boxarts/Anguna%20%28USA%29.png", (200, solid((200, 0, 0))))])
+        self.assertEqual(self.fetch(self.game, net).found, {})
+
+    def test_a_port_gets_every_version_of_its_whole_name_each_with_its_system(self):
+        def box(n):
+            return [{"type": "box-2D", "region": "us", "url": f"https://img/{n}"}]
+        net = FakeNet([(SS + "jeuRecherche.php", ss_search((225, "Sky's Quest", box(1)), (scraper.SS_PC, "Skys Quest", box(2)),
+                                                           (scraper.SS_PC, "Skys Quest Deluxe", box(3)), (99999, "Skys Quest", box(4)))),
+                       ("https://img/1", (200, solid((200, 0, 0)))), ("https://img/2", (200, solid((0, 0, 200)))),
+                       ("https://img/", (200, solid((0, 200, 0))))])
+        found = self.fetch(self.port(), net, self.signed_in()).found
+        self.assertEqual(sorted(art_kinds.label(k) for k in found), ["Box art, PC, USA", "Box art, Switch, USA"])
+
+    def test_a_port_nothing_can_be_asked_about_says_what_helps(self):
+        job = self.fetch(self.port(), FakeNet([]))
+        self.assertEqual(job.needs, "To get art for this port, add a free ScreenScraper account or a SteamGridDB key in Accounts")
+        self.assertEqual(self.fetch(self.port_again(), FakeNet([(SS, ss_search())]), self.signed_in()).needs, "")     # signed in: it was asked
+        self.assertEqual(self.fetch(self.game, FakeNet([])).needs, "")                                      # a console game was too
+
+    def port_again(self):
+        return scan_system(BY_ID["ports"], self.roms, self.labels)[0]
+
+    def test_a_pc_game_never_gives_a_port_its_cart(self):
+        from cartshelf import port_origins
+        self.assertIsNone(port_origins.pick([("pc", {"names": ["Skys Quest"], "medias": []})], "Skys Quest", set()))
+
+    def test_one_failed_picture_or_site_never_costs_the_rest(self):
+        from cartshelf.scraper import ScrapeError
+        net = FakeNet([(LR + "Named_Boxarts/Anguna%20%28Japan%29.png", (200, solid((0, 0, 200))))])
+
+        def get(url):
+            if "%28USA%29" in url or "screenscraper" in url:
+                raise ScrapeError("network error at a site")
+            return net(url)
+        self.assertEqual(list(self.fetch(self.game, get, self.signed_in()).found), ["box-2D~jp"])
+
+    def test_screenscraper_without_a_sign_in_is_off_unless_the_setting_is_on(self):
+        import unittest.mock
+        from types import SimpleNamespace as N
+        from cartshelf.config import Config
+        self.assertFalse(Config.__dataclass_fields__["poster_guest_art"].default if hasattr(Config, "__dataclass_fields__")
+                         else Config.poster_guest_art)
+        with unittest.mock.patch.object(Accounts, "builtin", staticmethod(lambda: ("dev", "devpw"))), \
+                unittest.mock.patch.object(ArtFetch, "start", lambda self: None):
+            for on in (False, True):
+                app = N(accounts=Accounts(), cfg=N(poster_guest_art=on))
+                self.assertEqual(scraper.fetch_art(app, self.game, art_kinds.FETCHED, self.dest, more=True).ss is not None, on)
+            # the downloads' own test setting never makes the picker ask as a guest
+            app = N(accounts=Accounts(), cfg=N(ss_id_only=True, poster_guest_art=False))
+            self.assertIsNone(scraper.fetch_art(app, self.game, art_kinds.FETCHED, self.dest, more=True).ss)
+
+    def test_nothing_is_written_once_cancelled(self):
+        job = ArtFetch(self.game, art_kinds.FETCHED, self.dest, Accounts(), more=True, get=lambda url: (404, b""))
+
+        def get(url):
+            job.cancel()                                    # the picker closed while this one was coming in
+            return 200, solid((200, 0, 0))
+        job.get = job.libretro.get = get
+        job.run()
+        self.assertFalse(self.dest.exists())
+
+    def test_never_more_than_the_most(self):
+        medias = [{"type": "fanart", "region": "us", "url": f"https://img/{n}"} for n in range(60)]
+        import random
+        rnd = random.Random(1)
+
+        def noise(url):
+            import io
+            s = pygame.Surface((64, 64))
+            for i in range(256):
+                s.fill([rnd.randrange(256) for _ in range(3)], (i % 16 * 4, i // 16 * 4, 4, 4))
+            out = io.BytesIO()
+            pygame.image.save(s, out, "x.png")
+            return 200, out.getvalue()
+        net = FakeNet([("https://api.screenscraper.fr/", ss_game(medias)), ("https://img/", noise)])
+        self.assertEqual(len(self.fetch(self.game, net, self.signed_in()).found), scraper.MAX_PICTURES)
+
+    def test_screenscraper_is_asked_for_small_pictures(self):
+        self.assertIn("&maxwidth=800", scraper._smaller("https://x/api2/mediaJeu.php?a=1"))
+        self.assertEqual(scraper._smaller("https://img/box"), "https://img/box")
 
 
 class RowsTests(unittest.TestCase):
@@ -331,6 +542,41 @@ class PortOriginTests(unittest.TestCase):
         self.assertIn("https://img/disc", net.calls)                       # the console game's own disc scan
         self.assertNotIn("http", " ".join(logs.output))
         self.assertNotIn("pw", " ".join(logs.output))
+
+    def test_the_poster_picker_searches_every_spelling_too(self):
+        game, asked = self.sp_layout_port(), []
+
+        class Site:
+            def search(self, name):
+                asked.append(name)
+                return [("gc", {"names": ["Sky's Quest"], "medias": DISC})] if "'" in name else []
+        self.assertEqual(port_origins.every(game, Site()), [("gc", DISC)])
+        self.assertEqual(asked, ["Sky's Quest"])                            # the spelled one first: one slow search, not two
+
+        class Plain(Site):
+            def search(self, name):
+                asked.append(name)
+                return [("gc", {"names": ["Skys Quest"], "medias": DISC})] if "'" not in name else []
+        asked.clear()
+        self.assertEqual(port_origins.every(game, Plain()), [("gc", DISC)])
+        self.assertEqual(asked, ["Sky's Quest", "Skys Quest"])              # and still every spelling
+
+    def test_the_pickers_libretro_boxes_for_a_port_name_their_system(self):
+        def boxes(which):
+            return [(GC + f"Sky%27s%20Quest%20%28{r}%29.png", (200, solid(c, half=h))) for r, c, h in which]
+        net = FakeNet(boxes((("USA", (200, 0, 0), None), ("Japan", (0, 0, 200), None))))
+        with self.assertLogs("cartshelf.port_origins", "INFO"):
+            job = ArtFetch(self.sp_layout_port(), art_kinds.FETCHED, self.labels.parent / "fetched", Accounts(), get=net, more=True)
+            job.run()
+        self.assertEqual(sorted(art_kinds.label(k) for k in job.found), ["Box art, GameCube, Japan", "Box art, GameCube, USA"])
+
+    def test_the_log_never_says_no_sign_in_when_screenscraper_was_asked(self):
+        class Bare:
+            key, title, path = "ports:x.sh", "Moon Racer", Path("/nowhere/Moon Racer.sh")
+        for asked in (False, True):
+            with self.assertLogs("cartshelf.port_origins", "INFO") as logs:
+                self.assertIsNone(port_origins.find(Bare(), None, None, asked=asked))
+            self.assertEqual("no sign-in" in logs.output[0], not asked)
 
     def test_signed_in_with_no_match_there_libretro_still_looks(self):
         game = self.sp_layout_port()

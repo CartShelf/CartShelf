@@ -6,6 +6,7 @@
   86.3
  ],
  "px_per_mm": 4,
+ "edge_mm": 2.4,
  "colour": "#7c7082",
  "style": "moulded",
  "shading": {
@@ -151,17 +152,5 @@
   }
  ],
  "slot": "the sunken label recess",
- "mode": "rect",
- "wording": [
-  {
-   "text": "CartShelf",
-   "x": 67.1,
-   "y": 80.6,
-   "size": 3.8,
-   "colour": "#594f61",
-   "font": "plain",
-   "bold": true,
-   "italic": true
-  }
- ]
+ "mode": "rect"
 }

@@ -54,7 +54,7 @@ class Theme:
     accent_val: int = 82
     scene: str = "shelf"            # "shelf": wall + wooden shelf, "desk": carts on a desktop, "wall": a painted house wall
     wall_paint: str = "cream"       # the house wall (wall_scene.PAINTS)
-    wall_shelf: str = "sliding"     # the real shelf on the house wall: "sliding", "stationary", "off" = Stationary edgeless, "room" = 3D room (wall_scene.MOTIONS)
+    wall_shelf: str = "sliding"     # the real shelf on the house wall: "sliding", "stationary", "off" = Stationary edgeless (wall_scene.MOTIONS; 0.9.18's "room" = edgeless too)
     desk_shelf: str = "off"         # the same on a desk; Stationary edgeless until chosen (owner 2026-11-28: the still shelf on desks too)
     desk_style: str = "wood"        # "wood" (desk_wood below) or one of desk_styles.STYLES
     desk_wood: str = "walnut"
@@ -89,10 +89,11 @@ class Theme:
         try:
             raw = safe_fs.read_json(path, keeps=True)
         except FileNotFoundError:
-            theme.done = [PORTS_BLUE]                 # nothing to take off: a blue picked from now on is the user's
+            theme.done = [PORTS_BLUE, LOOK_3D]        # nothing to take off: a blue picked from now on is the user's
             return theme
         except (OSError, ValueError) as exc:
             log.error("theme.json unreadable, using the default: %s", exc)
+            theme.done = [LOOK_3D]                    # (window_light.first_3d must not write over the file by itself)
             return theme
         from . import old_paths
         raw, moved = old_paths.remap(raw, Path(path).parent)       # pictures saved in the folder of the old name (2026-11-30)
@@ -189,11 +190,12 @@ class Theme:
     def real_shelf(self) -> str:
         """The real shelf (wall_scene.py) in this scene: "off", "sliding" or "stationary"."""
         got = {"wall": self.wall_shelf, "desk": self.desk_shelf}.get(self.scene, "off") if isinstance(self.scene, str) else "off"
-        return got if got in ("off", "sliding", "stationary") else "off"   # "room" (the 3D room, room.py): the still band's ways
+        return got if got in ("off", "sliding", "stationary") else "off"   # ("room": 0.9.18's 3D room, an edgeless shelf)
 
     def room(self) -> bool:
-        """The 3D room (room.py, owner 2026-12-21): the house wall's Real shelf "3D room"."""
-        return self.scene == "wall" and self.wall_shelf == "room"
+        """The 3D look (room.py) is how every scene is drawn (owner 2026-12-22: the look, not a
+        setting); in 0.9.18 it was a choice of the house wall's Real shelf. The bottom bar asks this (bars._room)."""
+        return True
 
     def wood(self) -> tuple:
         h, s, v = WOODS.get(self.shelf_wood, (self.shelf_hue, self.shelf_sat, self.shelf_val))
@@ -236,6 +238,7 @@ PRESETS = {
 }
 # a preset keeps the cart and console colours, and the bottom bar with its colour (owner, 2026-11-25: picking a theme had switched it off)
 PORTS_BLUE = "ports_black_2026_12_02"     # Theme.done: the built-in Ports blue was looked for (Theme._ports_black)
+LOOK_3D = "look_3d_2026_12_22"            # Theme.done: this wall has had its window light for the 3D look (window_light.first_3d)
 FIRST_RUN_BLUE = "#2f6fd8"
 KEPT = ("path", "done", "custom_look", "cart_systems", "cart_games", "console_systems", "cart_shuffle", "shuffle_bar", "bar_mode", "bar_style", "bar_hue", "bar_sat", "bar_val")
 PRESET_NAMES = [("classic", "Classic wood"), ("desk", "Desk"), ("midnight", "Midnight"), ("arcade", "Arcade"),

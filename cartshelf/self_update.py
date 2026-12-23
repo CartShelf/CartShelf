@@ -392,17 +392,18 @@ def restart(app) -> None:
 
 
 PORTS_SH = Path("/userdata/roms/ports/CartShelf.sh")
+VOLUME_SH = Path("/userdata/system/cartshelf/volume-key.sh")     # (what multimedia_keys.conf runs)
 
 
 def refresh_scripts(app_dir=None, targets=None, bash="bash") -> list:
     """After this version has started fine: the installed start scripts made the same as this version's (an update over Wi-Fi
-    replaces only the app folder; Knulli runs /userdata/system/custom.sh and the Ports menu runs roms/ports/CartShelf.sh). Only
+    replaces only the app folder; Knulli runs /userdata/system/custom.sh, the Ports menu runs roms/ports/CartShelf.sh, the volume keys VOLUME_SH). Only
     CartShelf's own files are replaced (device.boot_script_installed), only by a copy `bash -n` accepts, the old one kept as .prev,
     written whole (tmp + replace). Returns the names replaced."""
     import subprocess
     from . import device
     src = Path(app_dir or Path(__file__).resolve().parent.parent) / "device" / "knulli"
-    pairs = targets if targets is not None else ((src / "custom.sh", device.CUSTOM_SH), (src / "CartShelf.sh", PORTS_SH))
+    pairs = targets if targets is not None else ((src / "custom.sh", device.CUSTOM_SH), (src / "CartShelf.sh", PORTS_SH), (src / VOLUME_SH.name, VOLUME_SH))
     done = []
     for new, installed in pairs:
         try:

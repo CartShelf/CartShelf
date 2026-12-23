@@ -34,6 +34,7 @@ class State:
     last_shelf: str | None = None
     joy_map: dict = field(default_factory=dict)
     asked_triggers: bool = False   # asked once for L2 / R2 (added 2026-11-21) on an older button map
+    xy_right: bool = False         # this map's X and Y are settled (App._mend_buttons): looked at once, or made here. Never changed again
     # play stats (owner, 2026-11-22): game key -> {"n": times started, "secs": seconds played, "last": unix time}
     plays: dict = field(default_factory=dict)
     # games the user hid (owner, 2026-11-22, item 4): off every shelf, search and Random; never gamelist.xml
@@ -61,7 +62,7 @@ class State:
         except (OSError, ValueError) as exc:
             log.error("state.json unreadable, starting fresh: %s", exc)
             return state
-        for key in ("favorites", "recents", "positions", "last_shelf", "joy_map", "asked_triggers", "plays", "hidden", "new_games", "status", "stars", "awards", "file_names", "names"):
+        for key in ("favorites", "recents", "positions", "last_shelf", "joy_map", "asked_triggers", "xy_right", "plays", "hidden", "new_games", "status", "stars", "awards", "file_names", "names"):
             if key in raw:
                 setattr(state, key, raw[key])
         return state

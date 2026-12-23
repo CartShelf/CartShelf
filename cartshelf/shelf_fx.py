@@ -256,21 +256,32 @@ class _WidthSpacing:
         self.width, self.neighbour = width, NEIGHBOUR
         self._rest: dict = {}
 
+    FAR = 40        # games counted one by one: more than any shelf shows; past it (a disc's roll during a long jump) a like-sized step
+
     def rest(self, k: int, i: int) -> float:
         """Item i's offset from the middle while item k is selected."""
-        key = (k, i)
-        got = self._rest.get(key)
-        if got is None:
-            step = 1 if i > k else -1
-            w, nb = self.width, self.neighbour
-            if i == k:
-                got = 0.0
-            elif i == k + step:
-                got = step * (w(k) * 0.5 + w(i) * nb * 0.5 + P(22))
-            else:           # one step further than the game before it
-                got = self.rest(k, i - step) + step * (w(i - step) * nb * 0.5 + w(i) * nb * 0.5 + P(14))
-            self._rest[key] = got
+        got = self._rest.get((k, i))
+        if got is not None or i == k:
+            return got or 0.0
+        step = 1 if i > k else -1
+        w, nb = self.width, self.neighbour
+        far = max(0, abs(i - k) - self.FAR)
+        last = i - far * step
+        at = k + step
+        got = step * (w(k) * 0.5 + w(at) * nb * 0.5 + P(22))
+        self._rest[k, at] = got
+        while at != last:       # one step further than the game before it
+            at += step
+            got += step * (w(at - step) * nb * 0.5 + w(at) * nb * 0.5 + P(14))
+            self._rest[k, at] = got
+        if far:
+            got += step * far * (w(i) * nb + P(14))
+            self._rest[k, i] = got
         return got
+
+    def gap(self, k: int, i: int) -> float:
+        """The room game i takes beside the picked game k (a game thrown in the bin: the gap that closes)."""
+        return self.width(k) * 0.5 + self.width(i) * self.neighbour * 0.5 + P(22)
 
     def __call__(self, i: int) -> float:
         if self.f <= 0 or self.k + 1 >= self.n:
@@ -335,7 +346,7 @@ def draw_media(r, c, app, shelf, off) -> dict:
     s1 = widest * 0.5 + widest * NEIGHBOUR * 0.5 + P(22)
     cx = r.w / 2 + off
     cam, sel = app.cam, app.index
-    spaced = _width_spacing(shelf, games, cam, zoom) if real or getattr(shelf, "shaped", False) else None
+    spaced = _width_spacing(shelf, games, cam, zoom) if real or getattr(shelf, "by_width", False) else None
     ins, ej, ent = fx.get("insert", t), fx.get("eject", t), fx.get("enter", t)
     focus = ins or ej
     others = 1.0     # how far the other games are from their places: 0 = slid off the sides
@@ -353,8 +364,8 @@ def draw_media(r, c, app, shelf, off) -> dict:
         d = i - cam + late
         ad = abs(d)
         near = min(ad, 1.0)
-        if spaced is not None:       # shapes picked for some games: each step from the two widths
-            x = cx + spaced(i) + late * s1
+        if spaced is not None:       # more than one shape: each step from the two widths
+            x = cx + spaced(i) + (late * spaced.gap(min(max(sel, 0), n - 1), i) if late else 0.0)
         else:                        # one shape (every handheld shelf): as always
             x = cx + math.copysign(s1 * near + s2 * max(ad - 1, 0), d)
         if x < -widest or x > r.w + widest:
@@ -431,14 +442,13 @@ def draw_media(r, c, app, shelf, off) -> dict:
             items = shuffled = _shuffled(r, m, items, cx, widest, sel)
     focused = extras.get("focus")
     order = shuffled or sorted(items, key=lambda it: (it[3] is focused, -it[0]))
-    if r.theme.real_shelf() != "off":            # the real shelf: the board and the games' shadows first (wall_scene.py)
+    if r.theme.real_shelf() != "off":            # the real shelf: the sliding board; which games show between its ends (wall_scene.py)
         from . import wall_scene
-        wall_scene.games(r, c, app, shelf, order, cx, zoom, real, FLOOR, focused)
-    elif r.theme.room():                         # the 3D room: soft shadows, foot lines and reflections (room.py)
-        from . import room
-        room.games(r, c, order, FLOOR)
-        for *_, st in order:                     # (its own shadows: not the flat oval too)
-            st["shadow"] = False
+        wall_scene.games(r, c, app, shelf, order, cx, zoom, real, focused)
+    from . import room                           # soft shadows, foot lines and reflections (room.py)
+    room.games(r, c, order, FLOOR)
+    for *_, st in order:                         # (not the flat oval too)
+        st["shadow"] = False
     if GPU.active and order:                  # the rows above every cart (and a jump tab over it) don't change this frame
         GPU.band_top(min((st["cy"] if "cy" in st else FLOOR - st["h"] / 2 - st["lift"]) - st["h"] * st["zoom"] / 2
                          for _, _, _, st in order) - P(jump_tab.TALL + 24 if app.jump_tab is not None else 24))

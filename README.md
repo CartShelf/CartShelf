@@ -430,6 +430,10 @@ on one page. Each line opens an on-screen keyboard (A type, B delete, Y shift,
 X space, START done, SELECT cancel). Then use **Test sign-in** (it lights up
 once the developer ID and password are in), and **Download art**. You can keep
 browsing while it downloads; a counter shows at the top right.
+**SteamGridDB key**, the line under ScreenScraper, is for more posters only: a free
+key of your own from your SteamGridDB profile's Preferences. Clear the line to stop using it.
+Too long to type? Turn on File sharing and copy a text file holding only the key, named
+`steamgriddb-key.txt`, into **Drop games here**: CartShelf saves the key and deletes the file.
 
 **On a PC** (faster), with the SD card plugged in:
 

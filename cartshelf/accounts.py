@@ -26,9 +26,10 @@ class Accounts:
     ss_devid: str = ""
     ss_devpassword: str = ""
     tgdb_key: str = ""
+    sgdb_key: str = ""                       # the person's own SteamGridDB key (posters only, sgdb_art.py)
     path: Path | None = field(default=None, repr=False)
 
-    FIELDS = ("ss_user", "ss_password", "ss_devid", "ss_devpassword", "tgdb_key")
+    FIELDS = ("ss_user", "ss_password", "ss_devid", "ss_devpassword", "tgdb_key", "sgdb_key")
 
     @classmethod
     def load(cls, path: Path) -> "Accounts":

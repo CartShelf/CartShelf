@@ -45,6 +45,8 @@ from __future__ import annotations
 import logging
 import time
 
+from . import gpu_layers
+
 log = logging.getLogger(__name__)
 
 GAP_S = 0.5              # a frame this late is drawn (sleep, a game, a held loop)
@@ -71,8 +73,10 @@ IGNORE = {
 }
 # CartShelf objects whose values are clocks and counters, not the picture; what they show is in live / state by itself:
 # the frame log, the remote command's poll, the sounds, the screensaver (its state is in the key), the effects (App.animating),
-# the volume / brightness watcher (the level card's fade), the SSH / SD watcher (its "latest" is in the key), the device
-SKIP = {"app": {"perf", "remote_cmd", "sounds", "saver", "fx", "levels", "remote", "device", "gpu_watch", "nap"}}
+# the volume / brightness watcher (the level card's fade), the SSH / SD watcher (its "latest" is in the key), the device,
+# the heat guard, the CPU clocks and the resting wait (their looks and samples drew a resting menu every 8 s, 2026-12-22)
+SKIP = {"app": {"perf", "remote_cmd", "sounds", "saver", "fx", "levels", "remote", "device", "gpu_watch", "nap", "memory_keeper", "preload",
+                "heat", "cpu_boost", "_input_wait"}}
 # never named as a probe find's source: clocks and counters that change on every frame, drawn or not
 NOISE = {"app._foreign_at", "app._sound_rested", "app._foreign_watch", "app.last_press", "renderer._battery", "app.t", "app._last_frame", "app._renders", "app._redraw_why", "app._frame_present", "app._remote_checked", "app.redraw",
          "renderer.prefetch_ms", "renderer._look_t"}
@@ -306,7 +310,7 @@ class Redraw:
             return "art"
         if self.ref is None:
             return "first"
-        if self.settle > 0:
+        if self.settle > 0 or gpu_layers.LAST[0]:      # (never at rest on a picture that isn't on the canvas)
             return "settle"
         if getattr(app, "at_rest", False) and now < self.read_due and extras(app) == self.ref[-N_EXTRAS:]:
             pass                     # resting: the whole read only every rest.READ_S (~380 values: 40 ms a frame on the SP)

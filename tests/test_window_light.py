@@ -1,5 +1,5 @@
 """The 3D room's window light (window_light.py, owner 2026-12-21): a wall item on the sticker sheet in the 3D room only; it never
-turns or peels; it is taken off the wall (and out of desk.json) when the look leaves the 3D room (SP 4 r1b)."""
+turns; it is taken off the wall (and out of desk.json) when the look leaves the 3D room (SP 4 r1b)."""
 import os
 import tempfile
 import unittest
@@ -56,13 +56,13 @@ class WindowLight(unittest.TestCase):
         desk_look.draw_stickers(c, [desk.Placement("window", 540, 126)])
         self.assertGreater(c.get_at((540, 126))[0], 10)
 
-    def test_never_turns_or_peels(self):
+    def test_never_turns(self):
         e = desk.Editor([desk.Placement("window", 540, 126)], window=True)
         e.selected = 0
         e.turn(1)
-        e.fold()
-        self.assertEqual((e.chosen.angle, e.chosen.peel), (0, False))
-        self.assertEqual(desk.Placement("window", 540, 126, angle=30, peel=True).clamp().angle, 0)
+        e.action("x")
+        self.assertEqual((e.chosen.angle, e.message), (0, ""))
+        self.assertEqual(desk.Placement("window", 540, 126, angle=30).clamp().angle, 0)
 
 
 if __name__ == "__main__":

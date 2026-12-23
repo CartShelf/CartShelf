@@ -2,6 +2,7 @@
 (CARTSHELF_GPU_CARTS_SOFT=1): same calls, same layers. Off unless asked for; the CPU turn (tilt3d) is the reference."""
 import os
 import unittest
+from unittest import mock
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 import pygame  # noqa: E402
@@ -153,6 +154,20 @@ class GpuCartsDrawn(unittest.TestCase):
         bx = sum(p[0] for p in b) / len(b)
         self.assertAlmostEqual(ax, 120 + 100, delta=1.5)                  # where the flat cart has it (cart left 120 + 100)
         self.assertNotAlmostEqual(ax, bx, delta=1)                         # moved with the turn (~2.6 px at 28 degrees)
+
+    def test_the_rehearsal_behind_the_loading_screen_shows_only_the_canvas(self):
+        self.screen.fill((20, 30, 120))
+        self.g.mode, before = "decal", self.g.stats["frames"]
+        drawn = []
+        with mock.patch.object(self.g, "_draw_cart", lambda *a, d=self.g._draw_cart: (drawn.append(a[0]), d(*a))):
+            gpu_carts.SHOT[0] = True
+            self.assertTrue(self.g.rehearse(self.screen, [self._cart(), self._cart()]))
+        shot, gpu_carts.SHOT[1] = gpu_carts.SHOT[1], None
+        self.assertEqual({shot.get_at((x, y))[:3] for x in range(0, 360, 5) for y in range(0, 240, 5)}, {(20, 30, 120)})
+        self.assertEqual(self.g.stats["frames"] - before, self.g.ring + 1)
+        self.assertEqual(len(drawn), 2 * (self.g.ring + 1))
+        self.assertFalse(self.g.split_done or self.g.covered or self.g.jobs or self.g.bad)
+        self._frame(20.0)                                                 # and the next real frame is as ever
 
     def test_the_launch_veil_darkens_gpu_carts(self):
         _, shot = self._frame(20.0, mode="decal", fade=0.8)

@@ -56,7 +56,7 @@ class AfterGame(unittest.TestCase):
 
     def warmed(self, full: bool) -> tuple:
         """(what the start after the game warmed, what was warmed once every piece ran): each piece of work as a word."""
-        from cartshelf import consoles, desk_look, loading_look, sticker_place
+        from cartshelf import consoles, desk_look, loading_look, room, sticker_place
         done, on, make = set(), [False], self.make
 
         def watched(env, profile="rg34xx-sp"):
@@ -74,7 +74,7 @@ class AfterGame(unittest.TestCase):
             return mock.patch.object(owner, name, call)
         full_warm = ui.Renderer.warm_up
         patches = [spy(ui.Renderer, "background", lambda r, shelf: [("background", getattr(shelf, "id", None))]),
-                   spy(ui.Renderer, "plank", lambda r, *a, **k: [("plank",)]),
+                   spy(room, "plank", lambda *a, **k: [("plank",)]),
                    spy(ui.Renderer, "warm_menu", lambda r, a: [("menu",)]),
                    spy(bars, "warm_up", lambda r, theme, w, ids: [("bar", s) for s in ids]),
                    spy(consoles.ConsoleCache, "aspect", lambda c, sid: [("aspect", sid)]),

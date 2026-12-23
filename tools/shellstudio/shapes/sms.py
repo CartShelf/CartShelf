@@ -1,5 +1,5 @@
 """Master System / Game Gear lit cart (2026-12-21): the printed red grid band (spec mark "grid") and the
-CartShelf wording printed white on it. lit.py paints only windows and screws, so the band is ink here."""
+words printed white on it (sms.logo.json). lit.py paints only windows and screws, so the band is ink here."""
 from __future__ import annotations
 
 import pygame
@@ -27,7 +27,7 @@ def albedo(cart, alb, mm, rect):
     old, cart.R.SS = cart.R.SS, lit.SS                                # the wording at the lit map's scale
     try:
         pen = cart.R._Pen(cart.spec)
-        for wd in cart.R.wording_lines(cart.spec):                     # "print": white ink over the band
+        for wd in lit.logo_wording(cart.spec) or cart.R.wording_lines(cart.spec):   # "print": white ink over the band
             if wd.get("print"):
                 cart.R._wording(alb, pen, wd)
     finally:

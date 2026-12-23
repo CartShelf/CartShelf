@@ -34,7 +34,10 @@ class RimTests(unittest.TestCase):
         new = bars._console_layers(sid, width, W)
         bars._console_bars.clear()
         with mock.patch.object(bars, "_draw_rim", old_rim):
-            return new, bars._console_layers(sid, width, W)
+            old = bars._console_layers(sid, width, W)
+            for name in ("back", "front", "plugged"):           # (made when asked for: with the old rim)
+                old[name]
+            return new, old
 
     def test_only_the_top_edge_changed(self):
         for s, W in ((1.0, 720), (1.5, 1280), (2.25, 2520)):

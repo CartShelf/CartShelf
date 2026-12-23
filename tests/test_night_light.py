@@ -272,15 +272,10 @@ class InTheApp(unittest.TestCase):
         night_light.WAY[0] = None
         self.assertLessEqual(furthest(self.shown(50), want), 1)
 
-    def test_the_picture_kept_for_after_a_game_has_the_tint(self):
-        plain = self.shown(0)
-        self.shown(50)
-        self.assertLessEqual(furthest(handoff.screen_left(self.app), old_tint(plain, W50)), 1)
-        self.assertEqual(furthest(self.app.canvas, plain), 0)
-
     def test_after_a_game_the_kept_picture_is_not_tinted_twice(self):
         self.shown(50)
-        kept = handoff.screen_left(self.app).copy()
+        kept = old_tint(self.shown(0), W50)
+        self.shown(50)
         self.app._held = handoff.Hold(kept, 0.0)
         self.app.render()
         self.assertIsNone(self.app._tint_due)

@@ -75,7 +75,7 @@ def cut_system_strip(img: pygame.Surface, system_id: str) -> pygame.Surface:
     if not lo <= w / h <= hi:
         return img
     cut = int(w * share)
-    return img.subsurface((cut, 0, w - cut, h)).copy()
+    return img.subsurface((cut, 0, w - cut, h))
 
 
 # US Genesis label scans (owner, 2026-12-05: "can the label be cropped to hide the genesis logo behind the cartshelf one?")
@@ -149,7 +149,7 @@ def cut_genesis_strip(img: pygame.Surface, system_id: str) -> pygame.Surface:
     if not cut:
         return img
     w, h = img.get_size()
-    return img.subsurface((cut, 0, w - cut, h)).copy()
+    return img.subsurface((cut, 0, w - cut, h))
 
 
 def key_salt(system_id: str) -> str:
@@ -187,17 +187,18 @@ def trim_borders(img: pygame.Surface, tol: int = 16, limit: float = 0.2) -> pyga
         right -= 1
     if (top, bottom, left, right) == (0, h - 1, 0, w - 1):
         return img
-    return img.subsurface((left, top, right - left + 1, bottom - top + 1)).copy()
+    return img.subsurface((left, top, right - left + 1, bottom - top + 1))
 
 
 def _crop_to(img: pygame.Surface, aspect: float) -> pygame.Surface:
-    """Largest area of `aspect` (w / h), centred sideways, top-biased vertically."""
+    """Largest area of `aspect` (w / h), centred sideways, top-biased vertically. A window on `img`, no copy (only read by the callers):
+    copying a full-size picture on a label thread keeps Python's lock, and the frame being shown waits for it (2026-12-22)."""
     w, h = img.get_size()
     if w / h > aspect:          # too wide: trim the sides equally
         cw = max(1, round(h * aspect))
-        return img.subsurface(((w - cw) // 2, 0, cw, h)).copy()
+        return img.subsurface(((w - cw) // 2, 0, cw, h))
     ch = max(1, round(w / aspect))  # too tall: keep more of the top
-    return img.subsurface((0, int((h - ch) * TOP_BIAS), w, ch)).copy()
+    return img.subsurface((0, int((h - ch) * TOP_BIAS), w, ch))
 
 
 def _blurred(img: pygame.Surface, size) -> pygame.Surface:

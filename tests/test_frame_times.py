@@ -332,7 +332,7 @@ class RegionCommandTests(CommandTests):
         self.assertEqual(len(rows_of(regions)), 2)
 
     def test_push(self):
-        self.assertTrue(self.send("frames sideways").startswith("error frames takes on, regions, off, where or push"))
+        self.assertTrue(self.send("frames sideways").startswith("error frames takes on, deep, regions, off, where or push"))
         self.send("frames on")
         self.assertEqual(self.send("frames push"), "error push while recording: frames off first")
         self.send("frames off")

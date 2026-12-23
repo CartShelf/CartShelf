@@ -48,6 +48,22 @@ def available_mb(path="/proc/meminfo") -> float | None:
     return None
 
 
+LARGE, USUAL_MOST = 2 << 20, 32 << 20        # bytes: over a screen's own picture (1.4 MB); the most glibc's own limit grows to
+_M_MMAP_THRESHOLD = -3
+
+
+def large_apart(on: bool) -> bool:
+    """`on`: blocks over LARGE come from the system and go back to it when freed. Off: as glibc is once it has freed a large one (it then
+    keeps such blocks to use again, which is quicker for the drawing). False where there is no glibc."""
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        import ctypes
+        return bool(ctypes.CDLL("libc.so.6").mallopt(_M_MMAP_THRESHOLD, LARGE if on else USUAL_MOST))
+    except (OSError, AttributeError):
+        return False
+
+
 def trim() -> bool:
     """glibc's malloc_trim(0): the free heap goes back to the system. False where there is none (Windows, macOS, Android's bionic)."""
     if not sys.platform.startswith("linux"):
@@ -75,13 +91,16 @@ def free(app, handheld: bool) -> dict:
     make again (the SP is the one short of memory; the PC keeps them, as before). Returns {"before": MB, "after": MB, "trimmed": bool}."""
     before = rss_mb()
     r = app.renderer
+    if getattr(app, "preload", None) is not None:
+        app.preload.stop()
     r.art.clear()
     r._warmed.clear()
     r.forget_screen()                       # (as after the game: those pictures are rebuilt for the new screen anyway)
     if handheld:
-        from . import art, loading_look, scene, wall_scene
+        from . import art, loading_look, scene, tilt3d, wall_scene
         _loader_let_go(r.art)
         wall_scene.forget()
+        tilt3d.before_game()
         art._standins.clear()
         scene._backdrops.clear()
         loading_look._cache.clear()        # (the loading picture is on the screen already; warm_up makes it again)

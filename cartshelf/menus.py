@@ -1575,18 +1575,8 @@ STICKERS = "Stickers & posters"
 def theme_items(app, menu) -> dict:
     """Every theme setting by label; a change redraws the shelf behind `menu` (live preview)."""
     from .theme import BAR_MODES, BAR_NAMES, DESK_STYLES, PRESET_NAMES, SCENE_NAMES, WOOD_NAMES, hsv
-    from .wall_scene import MOTIONS, PAINTS, ROOM
+    from .wall_scene import MOTIONS, PAINTS
     th = app.theme
-
-    def room_too(v, setter):
-        """The 3D room (room.py) chosen: a window light goes on the wall if there is none (window_light.ensure); then as any choice."""
-        def go(value):
-            if value == "room" and getattr(app, "desk", None) is not None:
-                from . import desk, window_light
-                if window_light.ensure(app.desk, desk.Placement):
-                    desk.save(desk.path_for(app.cfg.data_dir), app.desk)
-            setter(value)
-        return go
 
     def changed():
         th.save()
@@ -1632,7 +1622,7 @@ def theme_items(app, menu) -> dict:
                "Changing it switches Desk wood to Custom colour."),
         slider("Desk brightness", "desk_val", 100, 5, (("desk_wood", "custom"), ("desk_style", "wood"), ("scene", "desk")), th.desk),
         Item("Desk stickers", action=app.open_desk_editor, close=True,
-             help="Stick, move, turn and peel stickers on your desk."),
+             help="Stick, move, turn and resize stickers on your desk."),
         Item("Bottom bar", "choice", options=BAR_MODES, get=lambda: th.bar_mode, set=put("bar_mode"),
              help="A handheld-style strip with battery and clock, never on the Systems page. Cart shelves: only for cartridge games."),
         Item("Bar colour", "choice", options=BAR_NAMES, get=lambda: th.bar_style, set=put("bar_style")),
@@ -1651,10 +1641,10 @@ def theme_items(app, menu) -> dict:
         Item("Wall paint", "choice", options=PAINTS, get=lambda: th.wall_paint, set=put("wall_paint", ("scene", "wall")),
              help="The house wall's paint (Scene: House wall)."),
         Item("Shelf", "choice", options=WOOD_NAMES, get=lambda: th.shelf_wood, set=put("shelf_wood")),
-        Item("Real shelf", "choice", options=MOTIONS if th.scene == "desk" else MOTIONS + [ROOM],
-             get=lambda: th.desk_shelf if th.scene == "desk" else th.wall_shelf,
-             set=lambda v: (put("desk_shelf") if th.scene == "desk" else room_too(v, put("wall_shelf", ("scene", "wall"))))(v),
-             help=("Sliding and Stationary may be slow on this device; Stationary edgeless is quick." if getattr(app, "build", "") == "lite" else
+        Item("Real shelf", "choice", options=MOTIONS,
+             get=lambda: th.desk_shelf if th.scene == "desk" else "off" if th.wall_shelf == "room" else th.wall_shelf,   # ("room": 0.9.18's)
+             set=lambda v: (put("desk_shelf") if th.scene == "desk" else put("wall_shelf", ("scene", "wall")))(v),
+             help=("Sliding may be slow on this device; the two still ones are quick." if getattr(app, "build", "") == "lite" else
                    "A wooden shelf on brackets: it slides with the games, stands still, or stands still past both edges (edgeless).")),
         slider("Shelf colour", "shelf_hue", 355, 5, ("shelf_wood", "custom"), wood_colour, "°",
                "Changing it switches Shelf to Custom colour."),

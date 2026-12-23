@@ -32,6 +32,7 @@ from collections import OrderedDict
 
 import pygame
 
+from . import gpu_layers
 from . import one_pixel  # noqa: F401,E402 - the guard round pygame's smoothscale
 
 log = logging.getLogger(__name__)
@@ -41,6 +42,8 @@ COLUMN_PX = 24        # narrower carts get fewer columns: one per ~24 screen px 
 MIN_COLUMNS = 8
 BAND = os.environ.get("CARTSHELF_GPU_CARTS_BAND", "1") == "1"   # upload only the rows from the carts down (see band_top)
 BAND_REFRESH = 15     # ... and the whole canvas into each texture at least this often (frames), for anything slow up there
+SMOOTH = 0.8          # two steps of a cart's side that turn less than this (cosine, ~37 degrees) are one curve: the light runs on
+BACK = 0.7            # the side darkens towards the back by this much, so it reads as depth, not as a flat strip
 KEEP = 24             # cart textures kept (picked + neighbours of the last few games)
 PIXELFORMAT_ABGR8888 = 0x16762004
 BLENDMODE_MOD = 4
@@ -183,6 +186,8 @@ class GpuCarts:
         self.fail = ""                # a test's failure for this screen (forced_failure): "chip" | "draw" | "cart"
         self.paused = False           # remote `gpu off`: the CPU turn for an A/B in the same run
         self.split_done = False       # this frame has turned carts on the GPU
+        self.covered = False          # ... under the canvas (rehearse): nobody sees them
+        self.layers = None            # this frame's blits, when all of it is put together by the GPU (gpu_layers.py)
         self.below = None             # the canvas (drawn up to the first turned cart; shadows still go here)
         self.above = None             # the clear layer for everything after
         self.jobs: list = []
@@ -261,6 +266,8 @@ class GpuCarts:
         """The screen is closing or was closed (a game starts: App quits the display): SDL frees the renderer and every
         texture on it, so only our pointers are dropped here; destroying them now would touch freed memory."""
         self.ren = None
+        self.layers = None
+        gpu_layers.lost()
         self.split_done = self.active = False
         self._tex.clear()
         self._layer.clear()
@@ -277,14 +284,22 @@ class GpuCarts:
         self._tex.clear()
         self._layer.clear()
         self._band.clear()
+        gpu_layers.lost()
 
     # -- a frame ----------------------------------------------------------------------------------------------
 
     def begin(self, app, plain: bool) -> None:
         """Renderer._draw, first thing: may this frame use the GPU? `plain` = the normal shelf scene."""
         self.split_done, self.jobs, self.below, self.veil = False, [], None, 0.0
-        self.top = None
-        self.active = bool(self.ren) and not self.paused and plain and app.mode == "shelf" and self._same_screen()
+        self.top = self.layers = None         # (layers: of a frame drawn but never shown)
+        self.active = plain and app.mode == "shelf" and self.ready()
+
+    def ready(self) -> bool:
+        return bool(self.ren) and not self.paused and self._same_screen()
+
+    def take(self, layers, canvas: pygame.Surface) -> None:
+        """Renderer._draw: the whole frame is in `layers` (gpu_layers.py), nothing of it on the canvas."""
+        self.layers, self.below, self.split_done = layers, canvas, True
 
     def _same_screen(self) -> bool:
         """The renderer we hold is still the window's (a display closed and opened without App._open_display would
@@ -394,6 +409,28 @@ class GpuCarts:
             return False
         return True
 
+    def rehearse(self, canvas: pygame.Surface, pictures: list) -> bool:
+        """Behind the loading screen: whole GPU frames with turned carts, the canvas (the loading screen) drawn over them. Whatever the
+        driver and SDL do once per start (first triangles, vsync's first switch) then isn't in the first scroll (SP 6 2026-12-22: one swap
+        of 65 ms 0.9 s into the first scroll after every start; the cause isn't known, so this is a try). False: no GPU carts."""
+        if not self.ren or self.paused or not pictures or not self._same_screen():
+            return False
+        w, h = canvas.get_size()
+        square = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
+        self.covered = True
+        try:
+            for turn in range(self.ring + 1):
+                self.jobs, self.veil, self.top, self.below, self.split_done = [], 0.0, None, canvas, True
+                for i, ref in enumerate(pictures):
+                    self.cart(("rehearsal", i), ref, 0.12, square, (120, 120, 120), w * (i + 1) / (len(pictures) + 1), h / 2,
+                              ref.get_width() * (1.0 + 0.1 * turn), 20.0 * (-1) ** i, 4.0, i > 0, 1.0, 3.0)
+                if not self.present():
+                    return False
+        finally:
+            self.covered, self.split_done, self.jobs = False, False, []
+        self._band.clear()
+        return True
+
     def _copy(self, tex) -> None:
         """A whole layer onto the screen. A refusal is an error (the CPU path from then on), not a black picture."""
         if self.fail == "draw":
@@ -428,15 +465,20 @@ class GpuCarts:
             return False
         t0 = time.perf_counter()
         sdl, ren, st = self.sdl, self.ren, self.stats
+        layers, self.layers = self.layers, None
         try:
-            self._turn = (self._turn + 1) % self.ring
-            name = f"below{self._turn}"
-            below = self._upload(name, self.below, area=self._band_area(name, self.below))
+            if layers is None:
+                self._turn = (self._turn + 1) % self.ring
+                name = f"below{self._turn}"
+                below = self._upload(name, self.below, area=self._band_area(name, self.below))
             above = self._upload("above", self.above, blend=True) if self.mode == "layer" else None
             t1 = time.perf_counter()
             sdl.SDL_SetRenderDrawColor(ren, 0, 0, 0, 255)
             sdl.SDL_RenderClear(ren)                              # (a tiled GPU like the Mali starts each frame cheapest from a clear)
-            self._copy(below)
+            if layers is None:
+                self._copy(below)
+            else:
+                gpu_layers.play(self, layers)
             for job in self.jobs:
                 own = callable(job)            # a shape's own job (gpu_discs.DiscJob, 0.9.17)
                 try:
@@ -449,9 +491,13 @@ class GpuCarts:
                         self._draw_cart(*job)
                 except (ArithmeticError, ValueError, struct.error, pygame.error) as exc:
                     self._skip(job.key if own else job[0], exc)
+            if layers is not None:
+                gpu_layers.play(self, layers, above=True)
             if above is not None:
                 self._copy(above)
-            if CHECK is not None and self.top:
+            if self.covered:
+                self._copy(below)
+            if CHECK is not None and self.top and layers is None:
                 self._check_rows()
             if tint:
                 self._tint(tint)
@@ -467,7 +513,13 @@ class GpuCarts:
             st["upload_ms"] += (t1 - t0) * 1000
             st["draw_ms"] += (t2 - t1) * 1000
             st["swap_ms"] += (t3 - t2) * 1000
-        except (OSError, ValueError, pygame.error) as exc:      # any trouble: the CPU path from now on
+        except (OSError, ValueError, gpu_layers.Unsupported, pygame.error) as exc:      # any trouble: the CPU path from now on
+            if layers is not None:         # (only this way of putting it together: the carts on the canvas may still work)
+                gpu_layers.refused(f"shown by the CPU after an error: {exc}")
+                gpu_layers.SET[0] = False
+                gpu_layers.keep(False)
+                log.warning("gpu layers: off after an error: %s", exc)
+                return False
             log.warning("gpu carts: off after an error: %s", exc)
             self.ren = None
             self.why = f"off after an error: {exc}"
@@ -612,20 +664,23 @@ class GpuCarts:
     # -- one cart ---------------------------------------------------------------------------------------------
 
     def _edges(self, key, outline):
-        """The outline's steps with their facing and light, worked out once per game: [(i, j, nx, ny, lit)]."""
+        """The outline's steps with their facing and light, worked out once per game: [(i, j, nx, ny, light at i, light at j)]."""
         got = self._edge_cache.get(key)
         if got is not None and got[0] is outline:
             return got[1]
-        segs = []
         n = len(outline)
+        normals = []
         for i in range(n):
-            j = (i + 1) % n
-            x0, y0 = outline[i]
-            x1, y1 = outline[j]
-            nx, ny = (y1 - y0), -(x1 - x0)
-            ln = math.hypot(nx, ny) or 1.0
-            nx, ny = nx / ln, ny / ln
-            segs.append((i, j, nx, ny, 0.55 + 0.35 * max(-1.0, min(1.0, -nx * 0.55 - ny * 0.8))))
+            (x0, y0), (x1, y1) = outline[i], outline[(i + 1) % n]
+            ln = math.hypot(x1 - x0, y1 - y0) or 1.0
+            normals.append(((y1 - y0) / ln, (x0 - x1) / ln))
+
+        def lit(at, of):                        # the light at a point: along a curve shared with the next step (no facets), else this step's own
+            (nx, ny), (mx, my) = normals[of], normals[at]
+            if nx * mx + ny * my > SMOOTH:
+                nx, ny = (nx + mx) / 2, (ny + my) / 2
+            return 0.55 + 0.35 * max(-1.0, min(1.0, -nx * 0.55 - ny * 0.8))
+        segs = [(i, (i + 1) % n, *normals[i], lit(i - 1, i), lit((i + 1) % n, i)) for i in range(n)]
         self._edge_cache[key] = (outline, segs)
         if len(self._edge_cache) > 64:
             self._edge_cache.pop(next(iter(self._edge_cache)))
@@ -652,7 +707,7 @@ class GpuCarts:
         segs = [sg for sg in self._edges(key, outline) if -sg[2] * sa * cb + sg[3] * sb < -0.02]   # facing the camera
         if segs:
             front, back = {}, {}
-            for i, j, _, _, _ in segs:
+            for i, j, *_ in segs:
                 for q in (i, j):
                     if q not in front:
                         px, py = outline[q][0] * W, outline[q][1] * H
@@ -661,12 +716,15 @@ class GpuCarts:
             o = 0
             dk = (0.6 if dim else 1.0) * lightness
             er, eg, eb = edge_rgb
-            for i, j, _, _, lit in segs:
-                lt = lit * dk
-                cr, cg, cbl = int(er * lt), int(eg * lt), int(eb * lt)
-                for p in (front[i], front[j], back[j], back[i]):
-                    pack(buf, o, p[0], p[1], cr, cg, cbl, al, 0.0, 0.0)
-                    o += _VERTEX.size
+            er, eg, eb = er * dk, eg * dk, eb * dk
+            step, quad = _QUAD.size, _QUAD.pack_into
+            for i, j, _, _, li, lj in segs:         # front i, front j, back j, back i in one go (cheaper than four packs)
+                bi, bj = li * BACK, lj * BACK
+                quad(buf, o, *front[i], int(er * li), int(eg * li), int(eb * li), al, 0.0, 0.0,
+                     *front[j], int(er * lj), int(eg * lj), int(eb * lj), al, 0.0, 0.0,
+                     *back[j], int(er * bj), int(eg * bj), int(eb * bj), al, 0.0, 0.0,
+                     *back[i], int(er * bi), int(eg * bi), int(eb * bi), al, 0.0, 0.0)
+                o += step
             self._geometry(None, buf, 4 * len(segs), self._quad_index(len(segs)))
         # the front: COLUMNS columns, each a quad whose corners are projected exactly
         m = int((150 if dim else 255) * lightness)
@@ -760,6 +818,7 @@ def columns(width: float) -> int:
 
 
 _VERTEX = struct.Struct("<ff4Bff")     # SDL_Vertex: position, colour, texture position (20 bytes)
+_QUAD = struct.Struct("<ff4Bffff4Bffff4Bffff4Bff")    # four of them: one side of the edge
 
 
 STATS0 = {"frames": 0, "uploads": 0, "ms": 0.0, "upload_ms": 0.0, "draw_ms": 0.0, "swap_ms": 0.0, "decals": 0,

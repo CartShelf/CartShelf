@@ -10,7 +10,7 @@ import time
 
 import pygame
 
-from . import motion, poster, scale
+from . import give_way, motion, poster, scale
 from .scale import px as P
 
 BASE = 120               # a poster's height at size 1.0, in the desk's 720 x 480 units
@@ -51,6 +51,17 @@ def clear() -> None:
         _opened.clear()
         _last.clear()
         _shadows.clear()
+        _previews.clear()
+
+
+def forget_previews() -> None:
+    """The poster picker is done with a game: its previews and opened pictures go (the wall's posters stay made)."""
+    with _lock:
+        for path in {k[1] for k in _previews}:
+            _opened.pop(path, None)
+        for paper in _previews.values():
+            _shadows.pop(id(paper), None)
+        _previews.clear()
 
 
 def _open(path):
@@ -338,6 +349,56 @@ def _make(key) -> pygame.Surface:
     return made
 
 
+PREVIEW = object()       # marks a preview's key in _asked
+PREVIEWS = 40            # the poster picker's previews kept (two rows of tiles and the big ones; not in _made: the wall's stay there)
+_previews: dict = {}
+
+
+def preview(path, shape: str, side: int) -> pygame.Surface:
+    """A picture in a style, filling side x side, for the poster picker: made whole on the poster thread (opened, cut, scaled); until
+    then the same one at a smaller size, else a plain card. Nothing is scaled on the frame."""
+    key = (PREVIEW, path, side, scale.S, shape)
+    got = _previews.get(key)
+    if got is not None:
+        return got
+    if not BACKGROUND:
+        return _make_preview(key)
+    _ask(key)
+    with _lock:
+        small = next((s for k, s in _previews.items() if k[1] == path and k[4] == shape and k[2] < side), None)
+    if small is not None:
+        return small
+    card = _card(side, shape)
+    most = max(card.get_size())
+    return card if most <= side else _card(max(8, side * side // most), shape)
+
+
+def _make_preview(key) -> pygame.Surface:
+    _mark, path, side, _s, shape = key
+    img = _open(path)
+    pic = None if img is PENDING else img
+    _making.path = str(path)
+    try:
+        paper = _paper(pic, side, "tape", shape)
+        most = max(paper.get_size())
+        if most != side:                  # (a style's frame or sleeve is larger than its height says, a wide picture wider)
+            paper = _paper(pic, max(8, side * side // most), "tape", shape)
+    finally:
+        _making.path = None
+    w, h = paper.get_size()
+    if max(w, h) > side:                  # (rounding)
+        k = side / max(w, h)
+        paper = pygame.transform.smoothscale(paper, (max(1, int(w * k)), max(1, int(h * k))))
+    if img is not PENDING:                # (not kept: the real picture comes once it's here)
+        if BACKGROUND:
+            _shadow(paper)                # (before anyone else can have it, as in _make)
+        with _lock:
+            while len(_previews) >= PREVIEWS:
+                _previews.pop(next(iter(_previews)))
+            _previews[key] = paper
+    return paper
+
+
 BACKGROUND = False       # the app turns it on: posters are made on their own thread (tests make them at once)
 _lock = threading.RLock()
 MADE = [0]               # counts posters made: the kept wall picture (ui.Renderer._wall) is redrawn when it changes
@@ -403,7 +464,8 @@ def _work() -> None:
             if key is None:
                 break
             try:
-                _make(key)
+                with give_way.working():
+                    _make_preview(key) if key[0] is PREVIEW else _make(key)
                 from . import smart_crop
                 smart_crop.save()                     # (only when something new was learnt)
             except Exception:  # noqa: BLE001 - a bad picture never stops the posters

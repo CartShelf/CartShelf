@@ -305,6 +305,7 @@ def controls_page(ctx, ends: bool = False) -> Menu:
     out += [row(n) for n in CTL_ROWS]
     for key, label, *_ in ctl.get("hold_rows") or ():
         out.append(_hold_row(ctx, ctl, key, label))
+    out += [_toggle_row(ctx, ctl, key, label, words) for key, label, words in ctl.get("toggle_rows") or ()]
     if ctl.get("speed") is not None:
         lo, hi, step, unit = (list(ctl.get("speed_range") or [1, 15, 1, ""]) + ["", ""])[:4]
 
@@ -317,7 +318,9 @@ def controls_page(ctx, ends: bool = False) -> Menu:
     def reset():
         ctl["map"] = {}
         if isinstance(ctl.get("holds"), dict):
-            ctl["holds"] = controls.clean_holds(ctl.get("hold_game"), {})
+            ctl["holds"] = controls.default_holds(ctl)
+        if isinstance(ctl.get("toggles"), dict):
+            ctl["toggles"] = dict.fromkeys(ctl["toggles"], False)
         if ctl.get("speed") is not None:
             ctl["speed"] = ctl.get("speed_default", ctl["speed"])
         _ctl_save(ctx, ctl)
@@ -327,18 +330,26 @@ def controls_page(ctx, ends: bool = False) -> Menu:
     return _mark(Menu(CONTROLS, out), ctx)
 
 
+def _toggle_row(ctx, ctl, key, label, words):
+    """A port's own on / off row (controls.toggle_rows): the in-game tab's, for before the game."""
+    def put(v):
+        ctl["toggles"] = {**(ctl.get("toggles") or {}), key: bool(v)}
+        _ctl_save(ctx, ctl)
+    return Item(label, "toggle", get=lambda: bool((ctl.get("toggles") or {}).get(key)), set=put, help=words)
+
+
 def _hold_row(ctx, ctl, key, label):
     from .ingame import controls
-    allowed = controls.choices(key)
+    allowed = controls.choices(key, ctl)
 
     def put(v):
         holds = dict(ctl.get("holds") or {})
         other = next((k for k, b in holds.items() if b == v and k != key and v != "NONE"), None)
         if other is not None:                       # held by another row: the two swap (Galaxy thread's rule)
             give = holds.get(key)
-            if give not in controls.choices(other):
+            if give not in controls.choices(other, ctl):
                 used = {b for k, b in holds.items() if k != other} | {v}
-                give = next((b for b in controls.choices(other) if b not in used), give)
+                give = next((b for b in controls.choices(other, ctl) if b not in used), give)
             holds[other] = give
         holds[key] = v
         ctl["holds"] = holds

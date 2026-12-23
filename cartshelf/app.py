@@ -25,7 +25,7 @@ from .theme import Theme
 from .systems import SYSTEMS, System
 from .systems import for_build as systems_for_build
 from . import profiles
-from . import night_light
+from . import gpu_layers, night_light
 from .ui import Renderer
 
 log = logging.getLogger(__name__)
@@ -39,7 +39,8 @@ class Shelf:
     color: tuple
     system: System | None = None
     medias: list = field(default_factory=list)
-    shaped: bool = False       # a game here has a cart shape picked for it (shapes.py): spaced by width
+    shaped: bool = False       # a game here has a cart shape picked for it (shapes.py)
+    by_width: bool = False     # more than one shape: each cart takes its own width, not the widest one's (shelf_fx._WidthSpacing)
     allow_real: bool = False   # this build draws mixed shelves at real-life sizes (real_sizes_on)
     program: object = None     # PC: this place on the Systems page is one of the user's own programs (its game): A opens it, it is no shelf
     real: bool = False         # drawn at real-life sizes: more than one shape, filters ignored (owner, 2026-11-23)
@@ -52,12 +53,13 @@ class Shelf:
         shelf's old shapes, so a wide Genesis cart picked on a Deck shelf covered its neighbours)."""
         self.medias = sorted({g.system.media for g in self.games}) or ["port"]
         folder = self.id.startswith("folder-")
-        # One picked shape spaces its own shelf and the user's folders by width. Not All Games, Favorites ... on the
-        # handheld: those mix shapes anyway and stay spaced by the widest, so nothing overlaps; by width they drew a
-        # third more carts a frame (SP, 2026-11-23). Where mixed shelves have real-life sizes: as before.
+        # `shaped`: for the bottom bar and the stand-ins, on its own shelf and the user's folders only (where mixed shelves have
+        # real-life sizes: everywhere). The spacing is by width on every shelf of more than one shape: spaced by the widest one, a
+        # single wide cart in Recently Played or All Games put all the narrow ones far apart (2026-12-22).
         picks = self.system is not None or folder or self.allow_real
         self.shaped = picks and any("_base" in g.system.__dict__ for g in self.games) or (
             folder and len(self.medias) > 1)   # a custom folder mixing shapes
+        self.by_width = self.shaped or len(self.medias) > 1
         # the unfiltered games decide, so hold-R1 filters never change the sizes
         self.real = self.allow_real and sorting.mixed(getattr(self, "all_games", self.games))
 
@@ -239,6 +241,7 @@ class App:
         self.exit_code = 0                      # handoff.EXIT: ended to hand a game to the start loop
         self._prep_at = None                    # when the art preparation begins (handoff.PREP_AFTER; every start with a screen, P3 A)
         self._held = None                       # after a game: the picture it left, over the shelf until that is drawn (handoff.Hold)
+        self.preload = None                     # handhelds: every shelf's carts loaded behind the loading screen (preload.py)
         self._warm_later = []                   # any start with a screen: the warm-up's other pieces, one per still frame (_warm_tick)
         self._awards_due = False                # after a handed-over game: RetroAchievements' refresh, once the shelf is still
         video.SCREEN = (cfg.width, cfg.height)   # "behind" video frames at the canvas size (PC: 852 wide)
@@ -260,8 +263,10 @@ class App:
             self.back = background.start(self)
         self._mark("screen")
         self._open_display()
-        if not headless and not (self._after and handoff.show_frame(self, self._after)):   # after a game: the picture it left first
+        if not headless:                        # after a game too: one loading screen for both (owner 2026-12-22, preload.py)
             self.splash()
+            if self._after:
+                handoff.hold(self, self._after)
         self._boot_step(0.05, "Controllers")
         self.input = Input(self.state.joy_map, pad_defaults=not on_device())
         self._boot_step(self.BOOT["Controllers"], "Sounds and theme")
@@ -357,6 +362,7 @@ class App:
         self.redraw = redraw.Redraw(enabled=os.environ.get("CARTSHELF_REDRAW", "") != "all")
         from . import cpu_boost
         self.cpu_boost = cpu_boost.for_app(cfg)    # a short CPU floor after a still screen (RG SP only; cpu_boost.py)
+        self.memory_keeper = None                  # (memory_keeper: likewise)
         self.heat = None                           # (heat_guard: made once the build and pointer are known, below)
         self._redraw_why = ""
         self._frame_present = False
@@ -454,6 +460,8 @@ class App:
             self.scan_systems = None            # library.SYSTEMS, as always
             notices = []
         from . import heat_guard
+        from . import memory_keeper
+        self.memory_keeper = memory_keeper.for_app(self)       # gives freed memory back at rest, keeps less when little is left
         self.heat = heat_guard.for_app(self)    # idle on the menu and dangerously hot: sleep (live handheld only; heat_guard.py)
         self._headless = headless
         self.nap = None
@@ -546,8 +554,18 @@ class App:
         self._boot_step(self.BOOT["Your games"], "Pictures")
         # the first frame's pieces only, the rest one per still frame (_warm_tick): after a game, and since P1 (manager 2026-12-05) at
         # every start that shows a screen too (SP cold boots: Pictures 3.9-4.1 s vs 0.6-0.9 s after a game). Headless: everything now
+        if not headless:
+            from . import preload
+            if preload.here(self):
+                preload.early(self)
         self.renderer.warm_up(self, later=self._warm_later if (self._after or not headless) else None)
-        self._boot_step(self.BOOT["Pictures"], "Ready")
+        if self.preload is not None:
+            self._mark("loading")
+            preload.loading_screen(self)
+            if self._held is not None:
+                self._held.pic = self.canvas.copy()
+        if self.preload is None:
+            self._boot_step(self.BOOT["Pictures"], "Ready")
         self._mark("logo")           # (start-up steps, measurement only (P2): the logo motion's set-up; ~0 after a game, none is made)
         self.opening = None          # the start-up logo becoming the shelf (logo_shelf.py)
         if not headless and motion.on(cfg, "logo") and not self._after:
@@ -618,10 +636,13 @@ class App:
             known = knulli_pads.for_pads(self.input.joysticks)
             if known:
                 self.state.joy_map = known
+                self.state.xy_right = True
                 self.input.joy_map = dict(known)
                 self.state.save()
             else:                          # a pad Knulli doesn't know: Button setup as before
                 self.wizard = Wizard()
+        elif on_device() and not headless and self._mend_buttons():
+            pass
         elif on_device() and self.needs_trigger_setup():   # a button map from before L2 / R2 were used: ask once
             self.state.asked_triggers = True
             self.state.save()
@@ -633,6 +654,23 @@ class App:
             # "still" frames with nothing drawn)
             import gc
             gc.freeze()
+
+    def _mend_buttons(self) -> bool:
+        """X and Y the right way round, where an earlier version took them from an entry that has them swapped (knulli_pads.XY_SWAPPED).
+        Once only: whoever swaps them in Button setup afterwards keeps them so (such a map looks just like the wrong one)."""
+        from . import knulli_pads
+        if not self.state.joy_map or self.state.xy_right or not knulli_pads.listed(self.input.joysticks):
+            return False
+        known = knulli_pads.mend(self.state.joy_map, self.input.joysticks)
+        self.state.xy_right = True
+        if not known:
+            self.state.save()
+            return False
+        log.info("buttons: X and Y put the right way round for this pad")
+        self.state.joy_map = known
+        self.input.joy_map = dict(known)
+        self.state.save()
+        return True
 
     def needs_trigger_setup(self) -> bool:
         m = self.state.joy_map
@@ -863,10 +901,11 @@ class App:
         if steps is not None:
             steps.mark(name)
 
-    def _boot_step(self, fraction: float, label: str) -> None:
+    def _boot_step(self, fraction: float, label: str, mark: bool = True) -> None:
         """Redraw the start-up screen with the bar at `fraction` and the step's name (only
         while the start-up screen is up: headless runs never draw it). The step's start is marked for the log."""
-        self._mark(label)
+        if mark:
+            self._mark(label)
         bg = getattr(self, "_splash_bg", None)
         if bg is None:
             return
@@ -1084,7 +1123,14 @@ class App:
         frame_times.cut("present_blit")
         frame_times.look(self.canvas, self)   # the region mode only (`frames regions`): this frame against the last, untimed
         due = getattr(self, "_tint_due", None)   # the night light, where the canvas hasn't got it yet
-        if not GPU.present(due):              # a frame with turned carts on the GPU is shown by gpu_carts (its own layers)
+        layers = GPU.layers is not None       # nothing of this frame is on the canvas (gpu_layers.py)
+        shown = GPU.present(due)              # a frame with turned carts on the GPU is shown by gpu_carts (its own layers)
+        if layers and not shown:              # (the chip couldn't put it together: drawn on the canvas after all)
+            layers = False
+            self.renderer.draw(self.canvas, self)
+            shown = GPU.present(due)
+        gpu_layers.LAST[0] = shown and layers
+        if not shown:
             if skipped:
                 win.blit(self.canvas, (0, 0))   # (it couldn't: the copy after all)
             own = due or (GPU.flip_all and win.get_size() == self.canvas.get_size() and GPU.can_show())
@@ -1311,6 +1357,11 @@ class App:
     QUIET_AFTER_S = 1.0          # the start's quiet rescan begins this long after the first frame (its folder listings took CPU and
     QUIET_WAIT_MAX_S = 10.0      # the card from the first frames: SP 4 2026-12-19, round 3); never later than this for the first frame
 
+    def _breather(self, stopped=None, most: float | None = None):
+        """For a pass that runs by itself beside the screen: it rests between games and waits while the shelf scrolls."""
+        from .background_work import Breather
+        return Breather(self.renderer.art._scrolling, stopped, most)
+
     def _start_quiet_scan(self, after_first_frame: bool = False):
         """Scan again on a thread; _finish_quiet_scan swaps the result in when it differs. `after_first_frame` (the start's own):
         the thread first waits for the first frame (App.render sets _first_frame) and QUIET_AFTER_S more."""
@@ -1332,7 +1383,7 @@ class App:
                     # as before; App._quiet still says a rescan is due); scanning, it is one
                     threading.current_thread().name = "quiet-rescan"
                 began = time.monotonic()
-                new = scan(roms, labels, sources=sources, systems=systems)
+                new = scan(roms, labels, sources=sources, systems=systems, breathe=self._breather(most=10.0))
                 library_cache.save(cache, new, roms, labels)
                 self._scan_report(new, time.monotonic() - began)
                 old_sig, new_sig = library_cache.signature(quiet["base"]), library_cache.signature(new)
@@ -2165,7 +2216,7 @@ class App:
             log.warning("remote launch result not written: %s", exc)
 
     def launch(self, game):
-        self.cpu_boost.drop()                      # never during play (games first)
+        self.cpu_boost.for_game()                  # never during play (games first)
         if self.job is not None and getattr(self.job, "auto", False):
             self.job.cancel()                      # a self-started art download never runs beside a game (App._auto_art)
             self._auto_art_seen.clear()            # (looked up again after the game)
@@ -2337,10 +2388,25 @@ class App:
         self._game_ended(game, ok, message, secs, awards_later=handheld)
         self.renderer.forget_screen()    # pictures made for the old screen: rebuild (black background bug)
         self.renderer.warm_up(self, later=self._warm_later)   # the first frame's pieces; the rest on still frames (_warm_tick)
-        if handheld and ok:
+        if self.preload is not None and self.running:
+            self._load_again(game if ok else None)
+        elif handheld and ok:
             self._eject_ahead(game)
         gc.freeze()              # kept for good again, as after start-up
         self._launched = True    # this frame's time includes the game: perf.log skips it
+
+    def _load_again(self, game) -> None:
+        """Stay open: the game is over, everything it was given the memory of is loaded again behind the same loading screen as at power-on
+        (preload.py); then the shelf, and `game`'s eject."""
+        from . import handoff, preload
+        self.splash()
+        try:
+            preload.loading_screen(self)
+            handoff.hold(self)
+            if game is not None and self.cfg.animations and self.mode == "shelf" and self.game is not None and self.game.key == game.key:
+                self._held.eject = (game.key, anim.EJECT[anim.kind_of(game.system.media)])
+        finally:
+            self._splash_bg = None
 
     def _eject_ahead(self, game) -> None:
         """Stay open, on the handheld: the eject's frames drawn once, unseen, before the eject begins. The memory trim before the game let
@@ -2966,7 +3032,7 @@ class App:
         if self.mode == "shelf" and self.shelf is not None and not (self.menu or getattr(self, "page", None)):
             words = filters.chip_text(self.shelf)
             if words:
-                filter_look.draw_chip(self.canvas, words)
+                filter_look.draw_chip(self._drawn_on(), words)
 
     # -- quick switcher (switcher.py / switcher_look.py, its own session; hook note quick-switcher-hooks-2026-11-22.md)
 
@@ -3339,6 +3405,7 @@ class App:
         self.job = ScrapeJob(games, self.cfg.labels_dir, self.accounts, logos=getattr(self.cfg, "logo_labels", True), auto=True,
                              id_only=getattr(self.cfg, "ss_id_only", False), ss_asked=asked)
         self.job.on_asked = self._remember_asked
+        self.job.breathe = self._breather(self.job._cancel.is_set, most=10.0)
         self.job.start()
 
     def rescan_now(self):
@@ -3530,7 +3597,7 @@ class App:
             self.desk_editor = desk.Editor(self.desk, posters=self.poster_keys(), own=own_stickers.names(),   # (the folder read now: new files show)
                                            rotating=self.build != "lite", styles=True,   # (posters' styles, owner 12-21)
                                            outline=desk_look.outline,       # (never on top of each other, owner 12-21)
-                                           window=self.theme.room())          # (the window light: 3D room only)
+                                           window=self.theme.scene == "wall")          # (the window light: the house wall only)
             from . import poster_pick
             self.desk_editor.fits_style = lambda p, shape: poster_pick.placed_fits(self, p, shape)   # (X skips styles it can't fill)
 
@@ -3773,7 +3840,7 @@ class App:
         self.renderer._centered(self.canvas, "Opening RetroArch...", 30, 200, (240, 240, 240))
         self.renderer._centered(self.canvas, "Quit RetroArch saves your changes and brings you back.", 20, 246, (190, 190, 196))
         self.present()
-        self.cpu_boost.drop()
+        self.cpu_boost.for_game()
         from .gpu_carts import GPU
         GPU.lost()
         pygame.display.quit()
@@ -3845,6 +3912,7 @@ class App:
                 self.input.reset()
             else:
                 self.state.joy_map = wz.map
+                self.state.xy_right = True
                 self.input.joy_map = dict(wz.map)
                 self.state.save()
             self.wizard = None
@@ -3902,6 +3970,9 @@ class App:
         saver = getattr(self, "saver", None)
         if saver is not None and saver.clock() - saver.last_input < self.WARM_QUIET:
             return
+        self._warm_piece()
+
+    def _warm_piece(self) -> None:
         job = self._warm_later.pop(0)
         try:
             job()
@@ -3938,7 +4009,9 @@ class App:
         self._look_for_foreign(now)
         self.at_rest = rest.resting(self, now) or self.foreign_game is not None   # (a plain value: its change draws once, redraw.py)
         self._rest_sound(self.at_rest)
-        if self._prep_at is not None and time.monotonic() >= self._prep_at:
+        if self.preload is not None:
+            self.preload.tick(now, not self.animating)
+        if self._prep_at is not None and time.monotonic() >= self._prep_at and (self.preload is None or self.preload.ended):
             self._prep_at = None
             self.renderer.art.start_prep(self._prep_order())
         self._warm_tick()
@@ -3962,7 +4035,7 @@ class App:
             game = self.pending[0]
             self.pending = None
             self.launch(game)
-            if self.cfg.animations and self.android_game is None and self.playing is None:
+            if self.cfg.animations and self.android_game is None and self.playing is None and self._held is None:   # (_held: it starts it)
                 kind = anim.kind_of(game.system.media)
                 self.fx.add("eject", self.t, anim.EJECT[kind], key=game.key)
         self.fx.prune(self.t)
@@ -4148,10 +4221,10 @@ class App:
         if job is not None and job.step():         # the fail screens, when an install changed them: one drawn a frame, then a thread
             self._fail_job = None
         from . import poster_look, window_light
-        room = self.theme.room()
-        if room != getattr(self, "_room_was", None):              # the window light belongs to the 3D room (window_light.follow)
-            window_light.follow(self, room, start=getattr(self, "_room_was", None) is None)
-            self._room_was = room
+        wall = self.theme.scene == "wall"
+        if wall != getattr(self, "_wall_was", None):              # the window light belongs to the house wall (window_light.follow)
+            window_light.follow(self, wall, start=getattr(self, "_wall_was", None) is None)
+            self._wall_was = wall
         poster_look.set_state(scene=self.theme.scene, on=True, data_dir=self.cfg.data_dir)   # posters: plain on a wall, pinned on a desk (handheld too, 12-21)
         if self.poster_pick is not None:                          # a poster's art fetch done: its styles grow (poster_pick.py)
             from . import poster_pick
@@ -4200,7 +4273,7 @@ class App:
         self._draw_filters()
         if page is None and prompt is None and not jump_list:
             from . import menu_held
-            menu_held.draw(self.canvas, self, time.monotonic())   # MENU held: its symbol, then the controls overlay, over all
+            menu_held.draw(self._drawn_on(), self, time.monotonic())   # MENU held: its symbol, then the controls overlay, over all
         if getattr(self, "switcher", None) is not None or getattr(self, "start_hold", None) is not None \
                 and self.start_hold.down:
             from . import switcher_look
@@ -4230,6 +4303,11 @@ class App:
         if self.fold is not None:                 # Android: the old screen size's picture fades (android/fold.py)
             from .android import fold
             fold.draw(self)
+
+    def _drawn_on(self):
+        """What this frame was drawn on: the canvas, or the list of blits for the graphics chip (gpu_layers.py)."""
+        from .gpu_carts import GPU
+        return GPU.layers if GPU.layers is not None else self.canvas
 
     def _render_still(self, page, prompt) -> None:
         """A full-screen page (Info, Play stats, Backup) or the resume prompt: drawn once, then copied each frame
@@ -4644,6 +4722,8 @@ class App:
         self.cpu_boost.tick(now, busy=self.animating)   # dropped 1.5 s after the last press, once nothing moves
         on_menu = self._own_screen()
         self.cpu_boost.rest(getattr(self, "at_rest", False) and on_menu, game=self.foreign_game is not None)   # the rest cap (cpu_boost.py): lifted by any press; hands off during a game
+        if self.memory_keeper is not None:
+            self.memory_keeper.tick(now, bool(getattr(self, "at_rest", False)))
         if self.heat is not None and self.heat.tick(rest.idle_s(self, now), on_menu):
             self._after_heat_sleep()
         frame_times.end(self)

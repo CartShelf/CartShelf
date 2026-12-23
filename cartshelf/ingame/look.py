@@ -360,11 +360,12 @@ def ctl_help_words(key: str) -> str:
     return menu.CTL_HELP.get(key, "")
 
 
-def ctl_help(key: str) -> pygame.Surface:
+def ctl_help(key: str, words: str | None = None) -> pygame.Surface:
+    """The line under the tab: a key of ctl_help_words, or a port's own words."""
     from ..art import font, text
     from . import screen
     ml = _ml()
-    lines = ml.wrap(ctl_help_words(key), font(15), screen.PANEL_W - 70)
+    lines = ml.wrap(ctl_help_words(key) if words is None else words, font(15), screen.PANEL_W - 70)
     s = pygame.Surface((screen.PANEL_W - 48, 18 * len(lines) + 4), pygame.SRCALPHA)
     for j, ln in enumerate(lines):
         s.blit(text(15, ln, ml.GREY), (0, j * 18))
@@ -377,13 +378,13 @@ def ctl_help_keys() -> list:
     return list(menu.CTL_HELP) + [f"press_{n}" for n in names] + [f"none_{n}" for n in names]
 
 
-def ctl_extra_head() -> pygame.Surface:
-    """ "Hold buttons" with a small arrow up (the drawing is above)."""
+def ctl_extra_head(words: str = "Hold buttons") -> pygame.Surface:
+    """ "Hold buttons" (a port with on / off rows only: "This game") with a small arrow up (the drawing is above)."""
     from .. import menu_held as mh
     from ..art import text
     from . import screen
     ml = _ml()
-    t = text(16, "Hold buttons", ml.CREAM)
+    t = text(16, words, ml.CREAM)
     s = pygame.Surface((screen.PANEL_W - 48, t.get_height() + 4), pygame.SRCALPHA)
     s.blit(t, (20, 0))
     m = t.get_height() // 2
@@ -400,7 +401,7 @@ def ctl_hold_base(label: str, i: int, chosen: bool) -> pygame.Surface:
 _HOLD_LAYOUT: dict = {}
 
 
-def hold_layout(game) -> tuple:
+def hold_layout(game: str | None = None, rows=None) -> tuple:
     """(chip x, words x, words' size, "hold" shown, two lines) of a game's hold rows at Large / Largest (owner 2026-12-18:
     buttons and words grow, never collide, never leave the row). The chip clears the widest row name and its "hold", and the
     words start after the widest chip a remap can make. The biggest words that fit (the shelf's hint row rule, at worst Medium's
@@ -412,14 +413,17 @@ def hold_layout(game) -> tuple:
     from . import controls, kit, screen
     k = TEXT_SCALE[0]
     x0, gap0 = geom.CTL_HOLD_AT.get(game, (geom.CTL_HOLD_CHIP_X, geom.CTL_HOLD_WORDS_GAP))
-    key = (game, k)
+    rows = [tuple(r) for r in (controls.HOLD_ROWS.get(game, ()) if rows is None else rows)]
+    key = (game, k, tuple(rows))
     if key not in _HOLD_LAYOUT:
         ml = _ml()
         chip = max(ctl_chip(label).get_width() for label in kit.ctl_labels())    # (the widest a remap can make it)
-        if k <= 1.0 and gap0 >= chip + 6:                                # Small / Medium: the table, when even SELECT clears
-            _HOLD_LAYOUT[key] = (x0, x0 + gap0, round(13 * k), True, False)  # its words (Pikmin; Galaxy's 46 didn't: fitted)
+        clear = game != controls.PORT or (                                # (a port's words can be any length)
+            max((font(ml.Px(20)).size(r[1])[0] for r in rows), default=0) + 14 + text(round(13 * k), "hold", ml.DIM, True).get_width() <= x0
+            and max((x0 + gap0 + _words_w(r[2], r[3], round(13 * k)) for r in rows), default=0) <= screen.PANEL_W - 48 - 6)
+        if k <= 1.0 and clear and gap0 >= chip + 6:                                # Small / Medium: the table, when even SELECT clears
+            _HOLD_LAYOUT[key] = (x0, x0 + gap0, round(13 * k), True, False)  # its words (46 doesn't: fitted)
             return _HOLD_LAYOUT[key]
-        rows = controls.HOLD_ROWS.get(game, ())
         end = screen.PANEL_W - 48 - 6                                    # the row's right edge, a little clear
         name = max((font(ml.Px(20)).size(label)[0] for _, label, _, _ in rows), default=0) + ml.Px(20)
 
@@ -449,13 +453,13 @@ def _words_w(verb: str, pointer: str, size: int, two: bool = False) -> int:
     return max(w(verb), w(pointer)) if two else w(verb) + w(pointer) + 2
 
 
-def ctl_hold_words(verb: str, pointer: str, game: str | None = None) -> pygame.Surface:
+def ctl_hold_words(verb: str, pointer: str, game: str | None = None, rows=None) -> pygame.Surface:
     """A hold row's words around its chip: "hold [chip] aim with Face buttons" (Large / Largest: hold_layout)."""
     from ..art import TEXT_SCALE, text
     from . import screen
     ml = _ml()
     w = screen.PANEL_W - 48
-    chip_x, x, size, with_hold, two = hold_layout(game)
+    chip_x, x, size, with_hold, two = hold_layout(game, rows)
     printed = True                                    # (hold_layout's size is final: the Text size is in it)
     h = 24 if not two else 2 * text(size, "Ag", ml.DIM, True).get_height() + 2
     s = pygame.Surface((w, h), pygame.SRCALPHA)
@@ -477,6 +481,13 @@ def ctl_hold_words(verb: str, pointer: str, game: str | None = None) -> pygame.S
     return s
 
 
+def ctl_toggle_row(label: str, on: bool, chosen: bool) -> pygame.Surface:
+    """A port's on / off row (controls.toggle_rows), as a menu's own."""
+    from ..menus import Item
+    from . import screen
+    return _ml()._row(Item(label, "toggle", value=bool(on)), 1, chosen, screen.PANEL_W - 48)
+
+
 def ctl_speed_row(value: int, chosen: bool, kind: str = "gptk") -> pygame.Surface:
     from ..menus import Item
     from . import controls, screen
@@ -485,22 +496,33 @@ def ctl_speed_row(value: int, chosen: bool, kind: str = "gptk") -> pygame.Surfac
     return _ml()._row(item, 0, chosen, screen.PANEL_W - 48)
 
 
+def hold_lines(info) -> dict:
+    """A port's own hold rows: the lines under the tab, by the menu's help key."""
+    from . import controls
+    return {k + key: w for key, i in (info or {}).items() for k, w in (("row_", i["help"]), ("ask_", controls.press_words(i)))}
+
+
 def ctl_extra(c, v: dict) -> None:
-    """The page under the drawing: the hold rows (their chips) and the pointer's speed."""
+    """The page under the drawing: the hold rows (their chips), a port's on / off rows and the pointer's speed."""
     from . import controls
     sel, rows = v.get("sel"), v.get("hold_rows") or []
-    if rows:
-        c.blit(ctl_extra_head(), (24, geom.CTL_EXTRA_HEAD_Y))
+    toggles = v.get("toggle_rows") or []
+    if rows or toggles:
+        c.blit(ctl_extra_head("Hold buttons" if rows else "This game"), (24, geom.CTL_EXTRA_HEAD_Y))
     y = geom.CTL_EXTRA_TOP
-    chip_x = hold_layout(v.get("hold_game"))[0]
+    own = rows if v.get("hold_info") else None
+    chip_x = hold_layout(v.get("hold_game"), own)[0]
     for i, (key, label, verb, pointer) in enumerate(rows):
         c.blit(ctl_hold_base(label, 1, sel == "hold:" + key), (24, y))
         mid = y + _ml().ROW_PITCH // 2 - 2
-        words = ctl_hold_words(verb, pointer, v.get("hold_game"))
+        words = ctl_hold_words(verb, pointer, v.get("hold_game"), own)
         c.blit(words, (24, mid - words.get_height() // 2))
         label_now, state = controls.hold_state(v, key)
         p = ctl_chip(label_now, state)
         c.blit(p, (24 + chip_x, mid - p.get_height() // 2))
+        y += geom.CTL_EXTRA_PITCH
+    for key, label, _ in toggles:
+        c.blit(ctl_toggle_row(label, bool((v.get("toggles") or {}).get(key)), sel == "tog:" + key), (24, y))
         y += geom.CTL_EXTRA_PITCH
     if v.get("speed") is not None:
         c.blit(ctl_speed_row(int(v["speed"]), sel == "speed", v.get("speed_kind", "gptk")), (24, y))
@@ -515,7 +537,8 @@ def ctl_page(c, view: dict) -> None:
     sel = v.get("sel")
     if v.get("page") == "extra":
         ctl_extra(c, v)
-        c.blit(ctl_help(v.get("help") or "pick"), (44, geom.CTL_HELP_Y))
+        own = {**{"tog_" + r[0]: r[2] for r in v.get("toggle_rows") or []}, **hold_lines(v.get("hold_info"))}
+        c.blit(ctl_help(v.get("help") or "pick", own.get(v.get("help"))), (44, geom.CTL_HELP_Y))
         c.blit(ctl_row("Reset to default", "All buttons", 2, sel == "reset", kind="action"), (24, geom.CTL_RESET_Y))
         return
     c.blit(ctl_row("Change for", SCOPE_WORDS.get(v.get("scope", "game"), ""), 0, sel == "scope"), (24, geom.CTL_SCOPE_Y))
