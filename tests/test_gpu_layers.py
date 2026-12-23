@@ -221,6 +221,42 @@ class Shelf(unittest.TestCase):
                 self.assertEqual(gpu_layers.STATS["refused"], 0, gpu_layers._said)
         app.toast = None
 
+    def test_the_first_scroll_is_drawn_behind_the_loading_screen(self):
+        """preload.first_scroll: the first press finds the chip's pictures there; nothing of it is seen, nothing stays."""
+        from cartshelf import preload
+        app = self.app
+
+        def scroll():
+            before, got = gpu_layers.STATS["upload_kb"], app.index
+            app.cam = got + 0.8                       # (one step to the left just began)
+            for _ in range(8):
+                app.update(1 / 60, 0)
+                app.render()
+                app.present()
+            return gpu_layers.STATS["upload_kb"] - before
+
+        def shelf():
+            app.enter_shelf([s.id for s in app.shelves].index("gba"))
+            app.state.positions["gba"] = 4
+            app.cam, app.shelf_t, app.toast, app.opening = 4.0, 1.0, None, None
+            gpu_layers.lost()
+        shelf()
+        cold = scroll()
+        self.assertGreater(cold, 1000)
+        shelf()
+        app.canvas.fill((10, 90, 30))                  # the loading screen
+        gpu_carts.SHOT[:] = [True, None]
+        self.addCleanup(gpu_carts.SHOT.__setitem__, slice(None), [None, None])
+        with mock.patch.object(preload, "SCROLL_S", 60):
+            self.assertGreater(preload.first_scroll(app), 8)
+        self.assertEqual((app.index, app.cam, GPU.covered, GPU.layers), (4, 4.0, False, None))
+        self.assertEqual(apart(gpu_carts.SHOT[1], app.canvas)[1], 0)
+        self.assertEqual(app.canvas.get_at((300, 200))[:3], (10, 90, 30))
+        app.state.positions["gba"] = 3
+        self.assertLess(scroll(), cold / 4)
+        with mock.patch.object(app.cfg, "gpu_layers", False):
+            self.assertEqual(preload.first_scroll(app), 0)
+
     def test_the_systems_page(self):
         app = self.app
         app.mode = "home"

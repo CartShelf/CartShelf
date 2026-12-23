@@ -17,6 +17,7 @@ background: one thread, giving way to the screen.
 Handhelds only (`here`): a PC and a phone start with their own pictures, sizes and memory rules."""
 from __future__ import annotations
 
+import gc
 import logging
 import os
 import threading
@@ -40,6 +41,9 @@ FAST_BUILDS = 12         # ... behind the loading screen, where a third label th
 DRAW_EVERY_S = 0.1       # the loading screen's picture
 LOOK_S = 0.25            # how often the memory is looked at
 AGAIN_S = 1.0            # carts dropped (a colour, new art): loaded again this long after the last change
+SCROLL_S = 0.6           # at most this long for the first scroll's frames, drawn unseen (first_scroll)
+SCROLL_STEPS = 6         # ... this many carts to either side
+SCROLL_AT = (0.8, 0.25)  # ... each at these distances still to go
 FROM = 0.65              # where the bar stands when the loading begins (App.BOOT)
 
 
@@ -209,6 +213,8 @@ class Preloader:
 
     def stop(self) -> None:
         """A game starts (Stay open) or CartShelf ends: the threads end, what they still held is dropped."""
+        from . import room
+        room.stop_ahead()
         with self.lock:
             self.threads = []
             for q in (self.todo, self.asked, self.got, self.builds):
@@ -360,7 +366,47 @@ def _shadows(app) -> list:
     from . import room
     p = app.preload
     shown = [(g, p.art.scaled.get((g.key, q, dim))) for g, real in plan(app) for q, dim in p.store.rests(g, real)]
-    return room.warm_steps(app.renderer, [(g, surf) for g, surf in shown if surf is not None])
+    order = shelf_order(app)
+    first = {g.key for g in app.shelves[order[0]].games} if order else set()
+    now, later = room.warm_steps(app.renderer, [(g, surf) for g, surf in shown if surf is not None], first)
+    room.make_ahead(later)
+    return now
+
+
+def first_scroll(app, clock=time.perf_counter) -> int:
+    """The first frames of a scroll, to both sides, drawn once behind the loading screen: the graphics chip gets its pictures, and the names
+    and turned carts are made, before the first press (SP 5 2026-12-23: three frames of 65 to 107 ms in the first second after a game).
+    Nothing of it is seen and nothing stays: the place on the shelf is put back. Returns the frames drawn (0: the chip doesn't put the
+    moving shelf together here)."""
+    from . import gpu_layers
+    from .gpu_carts import GPU
+    shelf, r = app.shelf, app.renderer
+    if app.mode != "shelf" or shelf is None or len(shelf.games) < 2 or not gpu_layers.on(app.cfg) or GPU.mode != "decal" or not GPU.ready():
+        return 0
+    places, at, cam, drawn, start = app.state.positions, app.index, app.cam, 0, clock()
+    had = places.get(shelf.id)
+    try:
+        for n in range(1, SCROLL_STEPS + 1):
+            for way in (-1, 1):
+                to = at + n * way
+                if not 0 <= to < len(shelf.games):
+                    continue
+                for left in SCROLL_AT:
+                    if clock() - start >= SCROLL_S:
+                        return drawn
+                    places[shelf.id], app.cam = to, to - way * left
+                    if not r.unseen(app):
+                        return drawn
+                    drawn += 1
+    except Exception as exc:  # noqa: BLE001 - only a head start: the first scroll makes them then, as before
+        log.warning("the first scroll not drawn ahead: %s", exc)
+    finally:
+        app.cam = cam
+        if had is None:
+            places.pop(shelf.id, None)
+        else:
+            places[shelf.id] = had
+    return drawn
 
 
 def _pressed() -> bool:
@@ -432,9 +478,11 @@ def loading_screen(app, clock=time.monotonic) -> dict:
     from .gpu_carts import GPU
     if why != "closing":
         GPU.rehearse(app.canvas, [s for s in list(app.renderer.art.scaled.values())[-3:] if s.get_width() > 8])
+    ahead = first_scroll(app) if why == "all loaded" else 0
+    gc.freeze()              # all this stays: the garbage collector needn't walk it while the shelf scrolls (as App does after its start)
     app._boot_step(1.0, "Ready", mark=False)
     secs, drawn_anew = clock() - start, p.drawn
     p.report = (f"{secs:.1f} s on the loading screen ({why}), {p.done} of {p.total} carts, {ran} pieces, "
-                f"{drawn_anew} drawn for the first time, {len(p.builds) + len(p.building)} still to be, {p.words()}; {worked}")
+                f"{drawn_anew} drawn for the first time, {len(p.builds) + len(p.building)} still to be, {p.words()}, {ahead} frames of the first scroll; {worked}")
     log.info("loading: %s", p.report)
     return {"secs": secs, "why": why}

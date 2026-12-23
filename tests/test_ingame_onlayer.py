@@ -321,6 +321,27 @@ class Watcher(tw.Base):
         self.assertEqual([log[i][1] for i in conts], [11, 10])
         self.assertFalse(self.fails.exists())
 
+    def test_its_own_pictures_only_with_the_test_folder(self):
+        """shots.py: with "ingame-shots" in the data folder each page the menu shows is kept as a PNG, the last one = the layer; without
+        it the module isn't even imported."""
+        self.prepare()
+        keys = [[(pad.R1, 1), (pad.R1, 0)], [], [(pad.R1, 1), (pad.R1, 0)], [], [(pad.B, 1)]]
+        sys.modules.pop("cartshelf.ingame.shots", None)
+        self.layer_final(keys)
+        self.assertNotIn("cartshelf.ingame.shots", sys.modules)
+        folder = self.data / "ingame-shots"
+        folder.mkdir()
+        pic, _ = self.layer_final(keys)
+        names = sorted(p.name for p in folder.iterdir())
+        self.assertEqual((names[0], names[-1][3:]), ("01-menu.png", "controls.png"))
+        self.assertTrue(any(n[3:] == "achievements.png" for n in names), names)
+        got = pygame.image.load(str(folder / names[-1]))
+        self.assertEqual(pygame.image.tobytes(got, "RGB"), pygame.image.tobytes(pygame.image.frombuffer(bytes(pic), (W, H), "BGRA"), "RGB"))
+        from cartshelf.ingame import shots
+        with mock.patch.object(shots, "MOST", len(names)):                       # (a forgotten switch never fills the card)
+            self.layer_final(keys)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), names)
+
     def test_themed_with_the_sweep_and_a_new_minute(self):
         self.prepare("themed")
         keys = [[]] * 8 + [[(pad.B, 1)]]

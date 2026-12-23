@@ -1,7 +1,10 @@
 """The 3D room's game shadows (room.py): batched blits draw the same pixels as one game after another, a faded game's kept
 pieces come back unfaded, and a game off the screen adds nothing."""
 import os
+import threading
+import time
 import unittest
+from unittest import mock
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 import pygame  # noqa: E402
@@ -131,7 +134,12 @@ class Shadows(unittest.TestCase):
         """The kept parts never lie over each other (a see-through part twice is a darker patch), and none is missing beside
         the game. (Under its foot none is kept: the shelf hides that.)"""
         for surf in (cart(), self.disc(), cart(150, 220)):
-            whole, pad, _, pieces = room._shadow(surf, surf.get_size(), None)
+            whole = []
+            with mock.patch.object(room, "_sides", side_effect=lambda *a, real=room._sides: whole.append(a) or real(*a)), \
+                    mock.patch.object(room, "blur", side_effect=lambda s, r, real=room.blur: blurred.append(real(s, r)) or blurred[-1]):
+                blurred = []
+                _, pad, _, pieces = room._shadow(surf, surf.get_size(), None)
+            whole = blurred[0]                                       # (the wall's shadow before it is cut; the second: the foot line)
             seen = pygame.Surface(whole.get_size(), pygame.SRCALPHA)
             for p, at in pieces:
                 self.assertEqual(pygame.mask.from_surface(seen, 0).overlap_area(pygame.mask.Mask(p.get_size(), fill=True), at), 0)
@@ -143,6 +151,68 @@ class Shadows(unittest.TestCase):
             foot = pad - room.P(room.DZ) + surf.get_height()
             left.erase(pygame.mask.Mask((whole.get_width(), whole.get_height()), fill=True), (0, foot))
             self.assertEqual(left.count(), 0)
+
+    def many(self, n):
+        """(warm_steps' two lists for `n` games whose pictures all have another shape, their (picture, name)s)."""
+        class Game:
+            def __init__(self, i):
+                self.key = i
+                self.surf = cart(60 + i, 40)
+        shown = [Game(i) for i in range(n)]
+        with mock.patch.object(room, "_outline_of", side_effect=lambda theme, g, surf: ((g.key,), None)):
+            now, later = room.warm_steps(mock.Mock(), [(g, g.surf) for g in shown], {g.key for g in shown if g.key < 150})
+        return now, later, [(g.surf, (g.key,)) for g in shown]
+
+    def test_a_long_shelf_of_pictures_makes_no_shadow_while_it_moves(self):
+        # 66 ports, each picture another shape: those past the first 80 were made in the middle of a scroll (SP 6 2026-12-23)
+        now, later, shown = self.many(200)
+        self.assertEqual((len(now), len(later)), (room.AHEAD, 150 - room.AHEAD))       # (other shelves': only behind the loading screen)
+        for job in now:
+            job()
+        room.make_ahead(later)
+        end = time.monotonic() + 20
+        while time.monotonic() < end and any(t.name == "shadows" for t in threading.enumerate()):
+            for surf, key in shown[:40]:                                               # (the shelf is used meanwhile)
+                room.shadow(self.canvas(), surf, key, 300, 0.0, mirror=False)
+        with mock.patch.object(room, "blur", side_effect=AssertionError("a shadow made while the shelf moves")):
+            for surf, key in shown[:150]:
+                room.shadow(self.canvas(), surf, key, 300, 0.0, mirror=False)
+
+    def test_a_game_about_to_rest_uses_the_picture_it_rests_with(self):
+        # up to 4 px off its rest height it was asked for at its own height: another picture, and a shadow made for that one
+        # (SP 6 2026-12-23: 20 to 50 ms in the middle of a scroll, on the Ports shelf)
+        asked = []
+
+        class Art:
+            scaled = {}
+
+            def rest_size(self, media, dim, real):
+                return 166.0 if dim else 254.0
+
+            def get(self, g, want, dim=False, real=False):
+                asked.append(want)
+                return cart(120, max(8, int(round(want / 4)) * 4))
+        r, g = mock.Mock(art=Art()), mock.Mock(key="g")
+        with mock.patch.object(room, "_outline_of", return_value=(("g",), None)):
+            for h in [x / 2 for x in range(320, 344)] + [x / 2 for x in range(496, 520)]:
+                room.games(r, self.canvas(), [(0, g, "port", dict(alpha=1.0, h=h, zoom=1.0, lift=0.0, x=300, dim=h < 200))], 400)
+        self.assertEqual(set(asked), {166.0, 254.0})
+        self.assertEqual(len(room._shadows), 2)
+
+    def test_the_shadow_thread_ends_with_a_new_theme_or_a_game(self):
+        ran = []
+        room.make_ahead([lambda: (ran.append(1), room.forget())] + [lambda: ran.append(2)] * 50)
+        for t in [t for t in threading.enumerate() if t.name == "shadows"]:
+            t.join(5)
+        self.assertEqual(ran, [1])
+
+    def test_the_shadow_not_asked_for_longest_goes_first(self):
+        with mock.patch.object(room, "SHADOWS", 3):
+            surfs = [cart(60 + i, 40) for i in range(4)]
+            for i in (0, 1, 2, 0, 3):
+                room.shadow(self.canvas(), surfs[i], i, 300, 0.0, mirror=False)
+        self.assertEqual([k[0] for k in room._shadows], [2, 0, 3])
+        self.assertFalse(room._biggest[1, None])
 
     def test_a_lifted_game_has_its_shadow_under_it(self):
         c, surf = self.canvas(), cart()

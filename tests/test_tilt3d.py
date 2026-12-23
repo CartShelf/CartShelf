@@ -75,6 +75,70 @@ class Tilt3D(unittest.TestCase):
                     fine = tilt3d._corners(raw, tilt3d.OUTLINE_MISS * max(1.0, h / 190) ** 0.5)
                     self.assertEqual(len(tilt3d.outline_of(s)), len(fine), (media, h))
 
+    def shape(self, media: str) -> pygame.Surface:
+        pygame.init()
+        pygame.display.set_mode((10, 10))
+        from cartshelf import art
+        return pygame.transform.smoothscale(art.standin(media, "X"), (160, round(160 / art.media_aspect(media))))
+
+    def test_a_cart_never_keeps_a_stand_ins_edge_or_its_old_shapes(self):
+        # an N64 cart first seen as a square stand-in had a thin dark line above its round shoulder, for as long as CartShelf ran
+        # (2026-12-23; drawn by the processor, where the dimmed neighbour's outline was never made again)
+        from cartshelf import art, shapes, shelf_fx, systems
+
+        class Game:
+            key, title, system = "ports:a.sh", "A", systems.BY_ID["ports"]
+
+        art.reset_fonts()                                            # (another test may have ended pygame since they were made)
+        cache = art.ArtCache()
+        self.addCleanup(cache.stop)
+        self.addCleanup(tilt3d.clear)
+        g = Game()
+        g.system = shapes.system_in(g.system, "sms")
+        round_top, square = self.shape("n64"), self.shape("sms")
+
+        def seen(picture, stood):
+            def get(game, height, dim=False, real=False):
+                if stood:
+                    cache.standins += 1
+                    cache.stood = ("sms",)
+                return picture
+            cache.get = get
+            ref, name = shelf_fx._named_picture(cache, g, 170, False)
+            tilt3d.new_frame()
+            return tilt3d.turned(ref, (name, True), g.system.media, -9.0, 0.0, dim=True)
+
+        def clean():
+            tilt3d.clear()
+            return pygame.image.tobytes(seen(round_top, False), "RGBA")
+
+        want = clean()
+        tilt3d.clear()
+        for how in ("stand-in", "old shape", "every picture anew"):
+            with self.subTest(how):
+                self.assertNotEqual(pygame.image.tobytes(seen(square, how == "stand-in"), "RGBA"), want)
+                if how == "old shape":
+                    cache.forget(g.key)
+                elif how == "every picture anew":
+                    cache.clear()
+                self.assertEqual(pygame.image.tobytes(seen(round_top, False), "RGBA"), want)
+                cache.forget(g.key)
+
+    def test_no_turns_are_made_ahead_of_a_stand_in(self):
+        tilt3d.new_frame()
+        self.assertTrue(tilt3d.prebake("a", 1, 170, "n64", lambda: None))
+        self.assertEqual((len(tilt3d._cache), len(tilt3d._baked), tilt3d._budget[0]), (0, 0, tilt3d.BUILDS_PER_FRAME))
+
+    def test_a_game_gives_the_memory_back_without_losing_the_outlines(self):
+        from cartshelf import art
+        cache = art.ArtCache()
+        self.addCleanup(cache.stop)
+        tilt3d.keep_outline(("a", False), [(0, 0)])
+        cache.clear(same=True)
+        self.assertIn(("a", False), tilt3d._outlines)
+        cache.forget("a")
+        self.assertNotIn(("a", False), tilt3d._outlines)
+
     def test_face_on_returns_the_same_picture(self):
         s = pygame.Surface((120, 70), pygame.SRCALPHA)
         s.fill((60, 60, 60, 255))

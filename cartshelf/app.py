@@ -328,6 +328,7 @@ class App:
         self.accounts = downloads.load_accounts(cfg) if downloads else None      # the picture sites' log-ins; none in the Android app (art_download.py)
         self.job = None                                              # Download art's job (scraper.ScrapeJob)
         self._auto_art_at = None if headless else time.monotonic() + AUTO_ART_DELAY   # App._auto_art: first try after start-up
+        self._art_rescan = False                                    # a self-started job found art the shelves don't show yet
         self._auto_art_seen = set()                                  # game keys a self-started job already went through
         self._art_asked_keys = None                                  # App._art_asked (read on first use)
         self._asked_lock = threading.Lock()                          # ... and added to from the art job's thread
@@ -1042,7 +1043,7 @@ class App:
             self.input.open_joysticks()
             self._settle_input("after the screen reopened")
         if tries or self._screen_key() != fmt:
-            self.renderer.art.clear()
+            self.renderer.art.clear(same=True)
             self.renderer._warmed.clear()
             self.renderer.forget_screen()
             self.renderer.warm_up(self)
@@ -1420,8 +1421,10 @@ class App:
             step()
             return
         quiet = self._quiet
-        if quiet is None or not quiet["done"] or not self._quiet_ok():
+        if quiet is None or not quiet["done"]:
             return
+        if quiet["result"] is not None and quiet["changed"] and not self._quiet_ok():
+            return                       # (nothing to swap in: over at once, also under an open page; the art run waited for it, 2026-12-23)
         self._quiet = None
         new, changed = quiet["result"], quiet["changed"]
         if new is None or quiet["base"] is not self.library or not changed:
@@ -2111,6 +2114,9 @@ class App:
         """PC: a game of ours still runs: the same one = back to it, another = refused."""
         if self.playing is not None:
             self._playing_tick()               # it may have ended while we rested: its time first
+        if self.playing is not None and not getattr(self.playing, "holds", True):
+            self.playing.drop()                # Steam hasn't started it (yet), or Windows: that keeps nobody from another game
+            self.playing = None
         if self.playing is None or self.playing.ended is not None:
             return False
         if game.key == self.playing.game.key:
@@ -2284,6 +2290,9 @@ class App:
             # the loading screen animates until the game's window takes over (App.update), or the error
             self.loading = {"game": game, "start": time.monotonic(), "error": None if ok else message,
                             "wait": ok}
+            if ok:
+                from .pc import steam_playing
+                self.playing = steam_playing.start(cmd[1], game)      # (its cart comes out when the game has ended)
             self.build_shelves()
             return
         if self.build == "android":   # an emulator app starts on top of CartShelf (cartshelf/android/app_launch.py)
@@ -2468,6 +2477,9 @@ class App:
         """PC: the game has ended: as after a launch that was waited for. Its time is the process's own, not when we looked."""
         p = self.playing
         if p is None or p.ended is None:
+            return
+        if getattr(p, "never", False):         # Steam never started it, or it couldn't be told: no time, no cart coming out
+            self.playing = None
             return
         self.playing, self.last_game = None, (p.started, p.ended)
         launcher.LAST_EXIT[0] = p.code
@@ -3249,8 +3261,7 @@ class App:
                 if self._auto_art_found and job.progress.message != "Stopped":
                     n, self._auto_art_found = self._auto_art_found, 0
                     self.notify(f"Art for {n} {'game' if n == 1 else 'games'} downloaded", 3)
-                if job.progress.found and self._quiet is None and self.scanning is None:
-                    self._start_quiet_scan()
+                self._art_rescan = self._art_rescan or bool(job.progress.found)
                 return
             one = getattr(job, "one", None)
             if one is not None:                 # This game > Download art: named, and no full rescan for one picture
@@ -3265,6 +3276,9 @@ class App:
             self.notify(job.progress.message, 4.5)
             if job.progress.found:
                 self.rescan()
+        if self._art_rescan and self._quiet is None and self.scanning is None and not getattr(self, "_quiet_steps", None):
+            self._art_rescan = False                # (new art found while an earlier rescan's shelves still waited: after those)
+            self._start_quiet_scan()
         self._auto_art(time.monotonic())
 
     def _art_asked(self) -> set:
@@ -3381,7 +3395,8 @@ class App:
         a request: ScrapeJob skips the rest). Never during a game, a scan or a Download art the user started."""
         if self._auto_art_at is None or now < self._auto_art_at or not getattr(self.cfg, "auto_art", True):
             return
-        if self.job is not None or self.scanning is not None or self._quiet is not None or self.pending:
+        quiet = self._quiet
+        if self.job is not None or self.scanning is not None or self.pending or quiet is not None and not quiet["done"]:
             return
         if self.playing is not None or self.accounts is None or getattr(self.cfg, "dry_run", False):
             return
@@ -3393,7 +3408,9 @@ class App:
         ss = self.accounts.ss_use
         # asked again once signed in (ScrapeJob._todo: real scans for box-art games, the second scan for the rest; no request without);
         # a port once more, looked up as the console game it is named after (port_origins.py, owner 2026-12-22)
-        games = [g for g in self.all_games()
+        # new shelves waiting for an open page to close: their games already
+        there = [g for gs in quiet["result"].values() for g in gs] if quiet is not None and quiet["result"] is not None else self.all_games()
+        games = [g for g in there
                  if g.key not in self._auto_art_seen and not getattr(g, "uri", "")
                  and (g.key not in asked or (ss and SS_ASKED + g.key not in asked)
                       or (PORT_ASKED + g.key not in asked and is_candidate(g)))]

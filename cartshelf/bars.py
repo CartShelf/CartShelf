@@ -1088,19 +1088,71 @@ def _blit_all(c, blits) -> None:
 
 def _old_layer(c, theme, fade_from, cart_w, name: str, y_off: int) -> list:
     """While the bottom cross-fades (Renderer.bottom): the old console's layer under the new one."""
-    old_sid, _, old_w = fade_from
+    old_sid, _, old_w = fade_from[:3]
     layers = bar_layers(theme, old_sid, cart_w, old_w, c.get_width())
     if layers:
         return _blits(layers, name, 0, c.get_height() - layers["h"] + y_off)
     return []
 
 
+def _mix(c, old, new, name: str, k: float, y: int, old_name: str | None = None) -> None:
+    """`k` of the way from the old console's layer to the new one's, onto c. An even mix, see-through parts too: laid over each other the
+    old one's edges, its shut door and its top face stay whole to the end and then are gone at once (owner, 2026-12-23)."""
+    from .gpu_layers import Layers
+    a = max(0, min(255, round(255 * k)))
+    pics = [(b.face if name == "top" else b.base) for b in (old, new)]
+    w, h = pics[0].get_size()
+    if name != "top" and old.solid and new.solid:                   # left and right of the openings nothing shows through
+        x0 = min(old.x0, new.x0)
+        x1 = max(old.x0 + old.pw, new.x0 + new.pw)
+    else:
+        x0, x1 = 0, w
+    for x, n in ((0, x0), (x1, w - x1)):
+        if n > 0:
+            c.blit(_part(pics[0], (x, 0, n, h), True), (x, y))
+            over = pics[1].subsurface((x, 0, n, h))
+            over.set_alpha(a)
+            c.blit(over, (x, y))
+    both = []
+    for bar, pic, part, share in ((old, pics[0], old_name or name, 255 - a), (new, pics[1], name, a)):
+        s = pygame.Surface((x1 - x0, h), pygame.SRCALPHA)
+        s.blit(_part(pic, (x0, 0, x1 - x0, h), True), (0, 0))
+        s.blit(_part(bar.middle(part), (0, 0, bar.pw, h), True), (bar.x0 - x0, 0))
+        s = s.premul_alpha()
+        s.fill((share, share, share, share), special_flags=pygame.BLEND_RGBA_MULT)
+        both.append(s)
+    both[0].blit(both[1], (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
+    c.blit(both[0], (x0, y), special_flags=pygame.BLEND_PREMULTIPLIED)
+
+
+def _mixed(c, theme, fade_from, layers, cart_w):
+    """The old console's layers when the change is an even mix (Renderer._fade_from's fourth value), else None."""
+    if not fade_from or len(fade_from) < 4 or layers is None or isinstance(c, gpu_layers.Layers):
+        return None
+    old = bar_layers(theme, fade_from[0], cart_w, fade_from[2], c.get_width())
+    return old if old is not None and (old.face is None) == (layers.face is None) and old["h"] == layers["h"] else None
+
+
+def _between(a, b, k: float) -> tuple:
+    k = round(k * 8) / 8                                            # (few steps: each colour of the clock is a kept picture)
+    return tuple(int(x + (y - x) * k) for x, y in zip(a, b))
+
+
 def draw_bar_back(c, theme, y_off: int = 0, system_id=None, cart_w=None, slot_w=None, fade_from=None, door=None, renderer=None) -> None:
     """The inside of the entry: drawn before the games. `fade_from` = (old system id, fade, its opening
     width) while the bottom changes to another console's (Renderer._fade_from)."""
     layers = bar_layers(theme, system_id, cart_w, slot_w, c.get_width())
-    blits = _old_layer(c, theme, fade_from, cart_w, "back", y_off) if fade_from else []
-    if layers:
+    old = _mixed(c, theme, fade_from, layers, cart_w)
+    blits = _old_layer(c, theme, fade_from, cart_w, "back", y_off) if fade_from and old is None else []
+    if old is not None:
+        y = c.get_height() - layers["h"] + y_off
+        if layers.face is not None:
+            _mix(c, old, layers, "top", fade_from[1], y - layers.face.get_height())
+        _mix(c, old, layers, "back", fade_from[1], y)
+        if door is not None:
+            from . import slot_door
+            blits += slot_door.back_blits(c, layers, system_id, door, y_off)
+    elif layers:
         y = c.get_height() - layers["h"] + y_off
         if layers.face is not None:                  # the 3D look: the bar's top face, behind a cart going in
             blits += _blits(layers, "top", 0, y - layers.face.get_height())
@@ -1129,13 +1181,22 @@ def draw_bar_front(c, renderer, theme, level, charging, y_off: int = 0,
     if layers:
         name = ("front" if door[1] > 0 else "shut") if door is not None else "plugged" if closed else "front"
         bar_h, notch, light = layers["h"], layers["notch"], layers["text"]
-        if fade_from:
-            blits += _old_layer(c, theme, fade_from, cart_w, name if not doors else "shut", y_off)
-        blits += _blits(layers, name, 0, h - bar_h + y_off, fade_from[1] if fade_from else None)
+        old = _mixed(c, theme, fade_from, layers, cart_w)
+        if old is not None:
+            from . import slot_door
+            _mix(c, old, layers, name, fade_from[1], h - bar_h + y_off, "shut" if doors and fade_from[0] in slot_door.KIND else "front")
+            light = _between(old["text"], light, fade_from[1])
+        else:
+            if fade_from:
+                blits += _old_layer(c, theme, fade_from, cart_w, name if not doors else "shut", y_off)
+            blits += _blits(layers, name, 0, h - bar_h + y_off, fade_from[1] if fade_from else None)
         if door is not None and door[1] > 0:
             from . import slot_door
             blits += slot_door.front_blits(c, layers, system_id, door, y_off)
         text_mid = layers.get("text_mid")
+        if old is not None and (text_mid or old.get("text_mid")):
+            here, there = (b.get("text_mid") or bar_h // 2 + P(4) for b in (layers, old))
+            text_mid = round(there + (here - there) * fade_from[1])
     else:
         bar_h, notch, light = P(BAR_H), P(DRAWN_NOTCH), LIGHT_TEXT
         blits.append((drawn_bar(renderer, theme, w), (0, h - bar_h + y_off), None))
@@ -1150,6 +1211,8 @@ def draw_bar_front(c, renderer, theme, level, charging, y_off: int = 0,
     mid = h - bar_h + (text_mid if text_mid else bar_h // 2 + P(4)) + y_off
     # a soft outline in the opposite colour keeps text readable on any plastic
     halo = (0, 0, 0) if sum(light) > 380 else (255, 255, 255)
+    if layers and old is not None:
+        halo = _between(*((0, 0, 0) if sum(b["text"]) > 380 else (255, 255, 255) for b in (old, layers)), fade_from[1])
 
     def outlined(size, words, at):
         back = text(size, words, halo)

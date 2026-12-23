@@ -1,5 +1,47 @@
 {
   "_about": "Made by tools/release_notes.py sync from the GitHub releases' 'Notable changes' lists: edit the release notes, not this file. Newest version first; inside a version, most important first. rank 1 = notable, 3 = smaller (shown only after a one-version update). importance 1-100 = how much a slide matters across versions (a long jump shows the 6 highest): set in the release's notes file (never shown on the page or a card), then kept here.",
+  "0.9.20": [
+    {
+      "icon": "",
+      "head": "Smoother after games",
+      "line": "Less stutter when you scroll the shelf right after closing a game.",
+      "where": "Automatic",
+      "rank": 1,
+      "importance": 45
+    },
+    {
+      "icon": "",
+      "head": "Art comes sooner",
+      "line": "Art downloads now start while a menu page is still open.",
+      "where": "Automatic",
+      "rank": 1,
+      "importance": 40
+    },
+    {
+      "icon": "controllers",
+      "head": "The right X and Y",
+      "line": "On the RG35XX SP, the menu in a game names X and Y as printed on the buttons.",
+      "where": "Press MENU in a game > Shortcuts",
+      "rank": 3,
+      "importance": 34
+    },
+    {
+      "icon": "",
+      "head": "Your wall stays",
+      "line": "An update no longer adds a window light to a wall you already decorated.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 30
+    },
+    {
+      "icon": "",
+      "head": "Cleaner cart edges",
+      "line": "Carts with a rounded top no longer get a thin dark line beside them.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 26
+    }
+  ],
   "0.9.19": [
     {
       "icon": "",

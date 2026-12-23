@@ -14,7 +14,7 @@ Pages about one game show it (its cart or disc and its name) in a small window a
 """
 from __future__ import annotations
 
-from . import menus
+from . import menus, xy_keys
 from .menus import Item, Menu, info, submenu
 
 SETTINGS, CONTROLS, SHORTCUTS = "Settings", "Controls", "Shortcuts"
@@ -286,7 +286,7 @@ def controls_page(ctx, ends: bool = False) -> Menu:
         page = Menu(CONTROLS, [], paragraph=(f"{ctx.game.title} has its own Controls page: open it in the game.",))
         return _mark(page, ctx)
     out = _change_for(ctx, lambda: controls_page(ctx))
-    targets = [(t, controls.words(t)) for t in controls.TARGETS]
+    targets = [(t, controls.words(xy_keys.name(t))) for t in map(xy_keys.name, controls.TARGETS)]
 
     def row(name):
         def get():
@@ -300,9 +300,9 @@ def controls_page(ctx, ends: bool = False) -> Menu:
                 m[name] = v
             ctl["map"] = m
             _ctl_save(ctx, ctl)
-        return Item(controls.words(name) if name not in ("SELECT", "START") else name.title(), "choice", options=targets,
-                    get=get, set=put, help=f"Left / Right: what the {name} button does in the game. {name} = as it is.")
-    out += [row(n) for n in CTL_ROWS]
+        return Item(controls.words(xy_keys.name(name)) if name not in ("SELECT", "START") else name.title(), "choice", options=targets,
+                    get=get, set=put, help="Left / Right: what the {0} button does in the game. {0} = as it is.".format(xy_keys.name(name)))
+    out += [row(xy_keys.name(n)) for n in CTL_ROWS]
     for key, label, *_ in ctl.get("hold_rows") or ():
         out.append(_hold_row(ctx, ctl, key, label))
     out += [_toggle_row(ctx, ctl, key, label, words) for key, label, words in ctl.get("toggle_rows") or ()]
@@ -356,7 +356,7 @@ def _hold_row(ctx, ctl, key, label):
         _ctl_save(ctx, ctl)
         if other is not None:
             _rebuild(ctx, lambda: controls_page(ctx))
-    return Item(label, "choice", options=[(b, controls.words(b)) for b in allowed],
+    return Item(label, "choice", options=[(b, controls.words(xy_keys.name(b))) for b in allowed],
                 get=lambda: (ctl.get("holds") or {}).get(key, ""), set=put, help="Hold this button in the game for it.")
 
 
@@ -384,14 +384,14 @@ def _combo_words(ctx, btns, key) -> tuple:
     if is_ds(ctx):
         from . import drastic_keys
         b, d = btns.get(key), drastic_keys.DEFAULTS.get(key)
-        now = "MENU + " + shortcuts.BUTTONS.get(b, b) if b else "None"
-        was = ("MENU + " + shortcuts.BUTTONS.get(d, d) if d else "None") if drastic_keys.changed(btns, key) else ""
+        now = "MENU + " + shortcuts.BUTTONS.get(xy_keys.name(b), b) if b else "None"
+        was = ("MENU + " + shortcuts.BUTTONS.get(xy_keys.name(d), d) if d else "None") if drastic_keys.changed(btns, key) else ""
         return now, was
-    w = shortcuts.words(btns, key)
+    w = xy_keys.words("MENU + " + shortcuts.words(btns, key))[7:]
     now = "None" if w == "None" else "MENU + " + w
     was = ""
     if shortcuts.changed(btns, key):
-        was = "MENU + " + shortcuts.words(shortcuts.DEFAULTS, key)
+        was = xy_keys.words("MENU + " + shortcuts.words(shortcuts.DEFAULTS, key))
     return now, was
 
 
@@ -464,14 +464,15 @@ def _capture_key(ctx, a: str):
         if a != "menu":
             app.notify("Hold MENU and press the new button (B alone: keep it)")
         return ""
-    btn = ACTION_BUTTON.get(a)
-    if btn is None:
+    pressed = ACTION_BUTTON.get(a)
+    if pressed is None:
         return ""
+    btn = (xy_keys.name if is_ds(ctx) else xy_keys.knulli)(pressed)          # (its name in DraStic's file / to Knulli)
     if is_ds(ctx):
         from . import drastic_keys
         taken = drastic_keys.set_row(app.cfg.data_dir, ctx.capture, btn)
         if taken:
-            app.notify(f"MENU + {shortcuts.BUTTONS[btn]} is {taken}'s: change that one first")
+            app.notify(f"MENU + {shortcuts.BUTTONS[pressed]} is {taken}'s: change that one first")
             return ""
     else:
         scope, game, sid = _scope_args(ctx)
@@ -485,7 +486,7 @@ def _capture_key(ctx, a: str):
         else:
             taken = shortcuts.taken_by_pair(now, row, btn)
             if taken:
-                app.notify(f"MENU + {shortcuts.BUTTONS[btn]} is {taken}'s: change that one first")
+                app.notify(f"MENU + {shortcuts.BUTTONS[pressed]} is {taken}'s: change that one first")
                 return ""
             new = btn
         shortcuts.assign(app.device.conf, row, new, scope, game, sid)

@@ -392,6 +392,18 @@ def ctl_extra_head(words: str = "Hold buttons") -> pygame.Surface:
     return s
 
 
+def ctl_more() -> pygame.Surface:
+    """ "More" with a small arrow down, on the drawing's page: rows below it (ctl_extra_head's arrow leads back up)."""
+    from .. import menu_held as mh
+    from ..art import text
+    t = text(12, "More", _ml().CREAM)
+    s = pygame.Surface((t.get_width() + 14, t.get_height()), pygame.SRCALPHA)
+    s.blit(t, (0, 0))
+    m, w = t.get_height() // 2, s.get_width()
+    pygame.draw.polygon(s, mh.DIM, ((w - 10, m - 3), (w - 2, m - 3), (w - 6, m + 3)))
+    return s
+
+
 def ctl_hold_base(label: str, i: int, chosen: bool) -> pygame.Surface:
     from ..menus import Item
     from . import screen
@@ -549,6 +561,9 @@ def ctl_page(c, view: dict) -> None:
         label, state = controls.chip_state(v, n)
         p = ctl_chip(label, state)
         c.blit(p, (x if side == "l" else x - p.get_width(), y - p.get_height() // 2))
+    if v.get("extras"):
+        p = ctl_more()
+        c.blit(p, (geom.CTL_MORE_AT[0] - p.get_width(), geom.CTL_MORE_AT[1] - p.get_height() // 2))
     c.blit(ctl_help(v.get("help") or "pick"), (44, geom.CTL_HELP_Y))
     c.blit(ctl_row("Reset to default", "All buttons", 2, sel == "reset", kind="action"), (24, geom.CTL_RESET_Y))
 

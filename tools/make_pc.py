@@ -170,6 +170,7 @@ def freeze(py: Path) -> Path:
            "--collect-submodules", "cartshelf",
            "--hidden-import", "pygame._sdl2.controller",
            "--add-data", f"{STAGE / 'assets'}{sep}assets",
+           "--add-data", f"{ROOT / 'cartshelf' / 'whats_new.json'}{sep}cartshelf",     # (the only file in cartshelf/ that isn't code)
            "--exclude-module", "tkinter", "--exclude-module", "unittest", "--exclude-module", "pydoc",
            "--exclude-module", "numpy", "--exclude-module", "setuptools", "--exclude-module", "pip",
            "--exclude-module", "cartshelf.android"]   # the Android build's own package: never in the PC exe

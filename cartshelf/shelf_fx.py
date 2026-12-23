@@ -477,7 +477,7 @@ def draw_media(r, c, app, shelf, off) -> dict:
                 g = games[i]
                 ref_h = box_height(g.system.media, zoom, real)
                 if not tilt3d.prebake(g.key, d_rest, ref_h, g.system.media,
-                                      lambda g=g, ref_h=ref_h: r.art.get(g, ref_h, real=real)):
+                                      lambda g=g, ref_h=ref_h: _own_picture(r.art, g, ref_h, real)):
                     break                                               # one turn made this frame: the rest later
     player = getattr(app, "video", None)     # video snaps on the label (video.py, 2026-11-22)
     if player is not None and move is None and not getattr(player, "behind", False):
@@ -759,6 +759,19 @@ def _finger_hits(r, c, app, items, floor):
         pointer.hit((x - left, top, left + right, tall), "item", st.get("i"))
 
 
+def _named_picture(art, g, height: float, real: bool) -> tuple:
+    """(this cart's picture now, the name its turns and outline are kept under): a stand-in's are never the game's."""
+    before = art.standins
+    ref = art.get(g, height, real=real)
+    return ref, art.turn_key(g, before)
+
+
+def _own_picture(art, g, height: float, real: bool):
+    """This cart's own picture, or None while a stand-in is shown for it."""
+    ref, name = _named_picture(art, g, height, real)
+    return ref if name == g.key else None
+
+
 def _draw_item(r, c, g, kind, st, floor):
     if st["alpha"] <= 0.01:
         return
@@ -776,10 +789,10 @@ def _draw_item(r, c, g, kind, st, floor):
     elif (st.get("yaw") or st.get("pitch")) and pointer.SQUEEZE[0] is None:
         # turns are kept at one size (the picked cart's) and scaled once: no flat picture made at this size too
         # (always the picked, undimmed picture: it is the one art keeps exact; a neighbour's turn is dimmed once when made)
-        ref = r.art.get(g, st["ref_h"], real=st.get("real", False))
+        ref, name = _named_picture(r.art, g, st["ref_h"], st.get("real", False))
         k = h / st["ref_h"]
         flat = (round(ref.get_width() * k), round(ref.get_height() * k))
-        surf = tilt3d.turned(ref, (g.key, st["dim"]), g.system.media, st.get("yaw", 0.0), st.get("pitch", 0.0), flat[0],
+        surf = tilt3d.turned(ref, (name, st["dim"]), g.system.media, st.get("yaw", 0.0), st.get("pitch", 0.0), flat[0],
                              dim=st["dim"], still=st.get("still", False))
     if surf is None:
         surf = r.art.get(g, h, dim=st["dim"], real=st.get("real", False))
@@ -904,7 +917,7 @@ def _gpu_disc(r, c, g, st, floor, h, gpu) -> None:
 def _gpu_item(r, c, g, st, floor, h, gpu) -> None:
     """_draw_item for a turned cart on the GPU: its shadow on the canvas below, the cart queued for the GPU, its stickers
     and seal on the layer above (`c`), on the cart's front as on the CPU path."""
-    ref = r.art.get(g, st["ref_h"], real=st.get("real", False))
+    ref, name = _named_picture(r.art, g, st["ref_h"], st.get("real", False))
     k = h / st["ref_h"]
     flat = (round(ref.get_width() * k), round(ref.get_height() * k))
     cy = st["cy"] if "cy" in st else floor - st["h"] / 2 - st["lift"]
@@ -918,7 +931,7 @@ def _gpu_item(r, c, g, st, floor, h, gpu) -> None:
     media = g.system.media
     fw_, fh_ = flat
     decal = _decal(g, st, fw_, fh_)        # stickers / seal on the cart's front: turned with it on the GPU
-    gpu.cart(g.key, ref, tilt3d.MEDIA.get(media, 0.12), tilt3d._outline(ref, (g.key, False)), tilt3d._edge_colour(ref, media),
+    gpu.cart(g.key, ref, tilt3d.MEDIA.get(media, 0.12), tilt3d._outline(ref, (name, False)), tilt3d._edge_colour(ref, media),
              st["x"], cy, fw_, st.get("yaw", 0.0), st.get("pitch", 0.0), st["dim"], st["alpha"], tilt3d.FOCAL, decal)
     if pointer.ACTIVE[0] and st["alpha"] > 0.5:
         pointer.hit((st["x"] - fw_ / 2, cy - fh_ / 2, fw_, fh_), "item", st.get("i"))

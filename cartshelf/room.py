@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import random
 import math
+import threading
+import time
 import weakref
 
 import pygame
@@ -40,11 +42,15 @@ TURNED = .065               # the part of its width a turned game's edge stands 
 REFLECT = EDGE - FLOOR      # the reflection's rows (from the game's foot to the lip)
 REFLECT_A = 70              # its strength at the foot (fades to nothing at the lip)
 KEPT = 160
+SHADOWS = 420               # kept shadows, about 55 KB each: a shelf of pictures of every shape (Ports) needs up to four a game
+AHEAD = 80                  # made behind the loading screen; the rest of the shelf shown on a thread (make_ahead)
 
 _bands: dict = {}
 _shadows: dict = {}
 _mirrors: dict = {}
 _biggest: dict = {}
+_lock = threading.Lock()    # _shadows and _biggest: also filled by the shadow thread
+_ahead = [0]                # which make_ahead is on
 
 
 def _keep(store: dict, key, make):
@@ -57,8 +63,61 @@ def _keep(store: dict, key, make):
     return got
 
 
+def _keep_shadow(key, make):
+    """_keep for a game's shadow: the one longest not asked for goes first, from its outline's heights (_biggest) too. Also called on
+    the shadow thread (make_ahead)."""
+    with _lock:
+        got = _shadows.pop(key, None)
+        if got is not None:
+            _shadows[key] = got
+            return got
+    got = make()
+    with _lock:
+        while len(_shadows) >= SHADOWS:
+            old = next(iter(_shadows))
+            gone = _shadows.pop(old)
+            at = (old[0], old[2])
+            if at in _biggest:                                      # (a new dict: the shelf may be looking through this one)
+                _biggest[at] = {h: one for h, one in _biggest[at].items() if one is not gone}
+        _shadows[key] = got
+    return got
+
+
+def _at_rest(surf, key, tint) -> None:
+    """This game's shadow at rest, made and entered under its height."""
+    got = _shadow(surf, key, tint)
+    with _lock:
+        _biggest[key, tint] = {surf.get_height(): got, **_biggest.get((key, tint), {})}
+
+
+def make_ahead(jobs: list) -> None:
+    """These jobs on a thread of their own, one after another, while the shelf can be used already."""
+    stop_ahead()
+    if not jobs:
+        return
+    turn = _ahead[0]
+
+    def run():
+        from . import thread_names
+        thread_names.tag()
+        for job in jobs:
+            if _ahead[0] != turn:
+                return
+            try:
+                job()
+            except pygame.error:                                    # (the screen was closed: a game starts)
+                return
+            time.sleep(.001)
+    threading.Thread(target=run, name="shadows", daemon=True).start()
+
+
+def stop_ahead() -> None:
+    _ahead[0] += 1
+
+
 def forget() -> None:
     """A theme change: everything is made again when needed."""
+    stop_ahead()
     _bands.clear()
     _planks.clear()
     _shadows.clear()
@@ -209,16 +268,16 @@ def _sides(flat, gx: int, gy: int, ww: int) -> list:
     edges = sorted({*range(0, h, max(2, -(-h // 8))), mid, h})
     bands: list = []                                                # [y, rows, left, right], never across the middle (_borrowed)
     for y, end in zip(edges, edges[1:]):
-        rows = [flat.subsurface((0, q, w, 1)).get_bounding_rect(128) for q in range(y, end)]
+        rows = [flat.subsurface((0, q, w, 1)).get_bounding_rect(128) for q in (*range(y, end - 1, 3), end - 1)]   # (every third: time)
         left = max(r_.left if r_.w else w for r_ in rows) + under_left
         right = min(r_.right if r_.w else 0 for r_ in rows) - under
         if left >= right:                                           # nothing solid between them: the whole band, in two halves
             left = right = w // 2
         last = bands[-1] if bands else None
         if last and y != mid and abs(last[2] - left) <= alike and abs(last[3] - right) <= alike:
-            last[1:] = last[1] + len(rows), max(last[2], left), min(last[3], right)
+            last[1:] = last[1] + end - y, max(last[2], left), min(last[3], right)
         else:
-            bands.append([y, len(rows), left, right])
+            bands.append([y, end - y, left, right])
     out = [pygame.Rect(x, gy + y, end - x, tall_) for y, tall_, left, right in bands for x, end in ((0, gx + left), (gx + right, ww))]
     return [r_ for r_ in out if r_.w > 0]
 
@@ -256,8 +315,12 @@ def _shadow(surf, key, tint):
                 used = piece.get_bounding_rect(1)                         # its see-through margins cost a blend for nothing
                 if used.w > 0 and used.h > 0:
                     pieces.append((piece.subsurface(used).copy(), (r_.x + used.x, r_.y + used.y)))
-        return wall, pad, foot, pieces
-    return _keep(_shadows, (key, surf.get_size(), tint, scale.S), make)
+        gy, low = round(pad - P(DZ) + h), None                          # under its foot (_emit: a lifted game), the only other part used
+        under = pygame.Rect(round(pad - P(DX)), gy, w, wh - gy).clip(wall.get_rect())
+        if under.w > 0 and under.h > 0:
+            low = wall.subsurface(under).copy()
+        return (ww, wh, low), pad, foot, pieces                         # (the whole picture was four fifths of its memory)
+    return _keep_shadow((key, surf.get_size(), tint, scale.S), make)
 
 
 def _mirror(surf, key=None):
@@ -322,25 +385,23 @@ def _emit(c, surf, got, x, lift, alpha, dy, mirror, resting, out, size=None) -> 
     """shadow()'s blits for the kept shadow `got`, onto c or into `out`. `size`: the game's size on the screen right now, where the
     shadow is one made for another size (the shelf moving)."""
     w, h = size or surf.get_size()
-    wall, pad, foot, pieces = got
+    (wall_w, wall_h, low), pad, foot, pieces = got
     p16, p3, back, dx, floor, dz, foot_up, _, _ = _px()
     if x + w / 2 + pad + dx < 0 or x - w / 2 - pad - dx > c.get_width():   # off the screen (after the kept shadow above: the
         return                                                                # ones made at rest stay the same as before)
     k = max(0.0, min(1.0, 1 - lift / p16)) if lift > -p3 else 0.0
     fade = alpha if alpha < .999 else None
     wall_out, floor_out = out if out is not None else ([], [])
-    more = wall.get_width() - 2 * pad - w                           # how much wider the shadow's own game is
+    more = wall_w - 2 * pad - w                           # how much wider the shadow's own game is
     if size is None or abs(more) < 1:
-        ox, oy = x - wall.get_width() / 2 + dx, floor + dy - lift + dz - wall.get_height() + pad
+        ox, oy = x - wall_w / 2 + dx, floor + dy - lift + dz - wall_h + pad
         for pic, (px_, py_) in pieces:
             wall_out.append((pic, (ox + px_, oy + py_), fade))
-        if lift > floor - back:                                     # lifted clear of the shelf (a jump, a launch): under its foot too
-            gx, gy = round(pad - dx), round(pad - dz + h)
-            low = wall.subsurface(pygame.Rect(gx, gy, round(w), wall.get_height() - gy).clip(wall.get_rect()))
-            wall_out.append((low, (ox + gx, oy + gy), fade))
+        if low is not None and lift > floor - back:                                     # lifted clear of the shelf (a jump, a launch): under its foot too
+            wall_out.append((low, (ox + round(pad - dx), oy + wall_h - low.get_height()), fade))
         more = 0
     else:
-        _borrowed(pieces, wall.get_height() - 2 * pad, h, more, x - w / 2 + dx - pad, floor + dy - lift + dz - pad - h, pad - dz,
+        _borrowed(pieces, wall_h - 2 * pad, h, more, x - w / 2 + dx - pad, floor + dy - lift + dz - pad - h, pad - dz,
                   wall_out, fade)
     if k > .02:
         a = alpha * k
@@ -425,18 +486,20 @@ def _outline_of(theme, g, surf) -> tuple:
     return (g.system.media, tint is not None, round(100 * surf.get_width() / max(1, surf.get_height()))), tint
 
 
-def warm_steps(r, shown) -> list:
-    """The games' shadows at rest, made behind the loading screen (preload.py): one job each. `shown`: (game, its picture at rest), nearest
-    first. Each was ~8 ms on the PC in the first frame of a shelf (2026-12-22). At most KEPT // 2: a shelf of pictures of every shape
-    (Ports) then keeps what was made first."""
-    jobs, seen = [], set()
+def warm_steps(r, shown, first=frozenset()) -> tuple:
+    """The games' shadows at rest, one job each, nearest first: (those made behind the loading screen, preload.py; those for the thread,
+    make_ahead). `shown`: (game, its picture at rest). Each was ~8 ms on the PC in the first frame of a shelf (2026-12-22). `first`: the
+    keys of the games on the shelf that will be shown: all of theirs are made. (SP 6 2026-12-23, 66 ports: those past the first 80 were
+    made in the middle of a scroll, 20 to 35 ms each.)"""
+    now, later, seen = [], [], set()
     for g, surf in shown:
         key, tint = _outline_of(r.theme, g, surf)
         at = (key, surf.get_size(), tint)
-        if at not in seen and len(seen) < KEPT // 2:
-            seen.add(at)
-            jobs.append(lambda surf=surf, key=key, tint=tint: _biggest.setdefault((key, tint), {}).setdefault(surf.get_height(), _shadow(surf, key, tint)))
-    return jobs
+        if at in seen or len(seen) >= SHADOWS * 3 // 4 or len(now) >= AHEAD and g.key not in first:
+            continue
+        seen.add(at)
+        (now if len(now) < AHEAD else later).append(lambda surf=surf, key=key, tint=tint: _at_rest(surf, key, tint))
+    return now, later
 
 
 def games(r, c, order, floor) -> None:
@@ -460,13 +523,13 @@ def games(r, c, order, floor) -> None:
             continue
         near = min(rest, key=lambda q: abs(q - h)) if rest else h
         resting = abs(near - h) <= 4
-        want = h if resting else near
-        q = max(8, int(round(want / 4)) * 4)
+        q = max(8, int(round(near / 4)) * 4)                        # (its rest size also when up to 4 px off: at its own height it got a
+                                                                    # picture and a shadow of its own there, 20 to 50 ms on the SP)
         surf = kept.get((g.key, q, st["dim"])) if kept is not None else None   # (art.get's own first look)
         if surf is None and not resting and kept is not None:      # moving: only its size and outline count here (no reflection),
             surf = kept.get((g.key, q, not st["dim"]))              # which the other dimming's kept picture has too (no resize a frame)
         if surf is None:
-            surf = r.art.get(g, want, dim=st["dim"], real=real_)
+            surf = r.art.get(g, near, dim=st["dim"], real=real_)
         x = st["x"]
         turning = abs(st.get("yaw") or 0.0) > .5 or abs(st.get("pitch") or 0.0) > .5 or abs(st.get("angle") or 0.0) > .5   # (a turned or rolling game: no flat reflection)
         mirror = False if turning or not resting else (g.key, st["dim"])
@@ -512,7 +575,7 @@ def _console_shadow(cache, sid, surf, settled: bool, full: int):
         if known is not None:
             _biggest.pop((key, None), None)
             for store in (_shadows, _mirrors):
-                for k in [k for k in store if isinstance(k[0], tuple) and k[0][:2] == key]:
+                for k in [k for k in list(store) if isinstance(k[0], tuple) and k[0][:2] == key]:
                     del store[k]
         _console_of[sid] = weakref.ref(base)
     made = _biggest.setdefault((key, None), {})

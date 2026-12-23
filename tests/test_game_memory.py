@@ -3,6 +3,7 @@ the freed heap goes back to the system (malloc_trim), and the screen after the g
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -38,7 +39,10 @@ class Launch(unittest.TestCase):
         app.renderer.reset_theme()
         app.mode = "home"
         app.enter_shelf([s.id for s in app.shelves].index("gba"))
-        for _ in range(20):
+        until = time.monotonic() + 20
+        for _ in range(23):                        # always as many frames, each once the labels asked for are made (else a stand-in cart)
+            while app.renderer.art.loader.pending() and time.monotonic() < until:
+                time.sleep(0.002)
             app.update(1 / 60, 0)
             app.render()
         return app

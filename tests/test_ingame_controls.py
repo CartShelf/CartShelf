@@ -148,6 +148,7 @@ class Pages(unittest.TestCase):
                      {"sel": "reset", "scope": "system"}, {"galaxy": True, "sel": "hold:aim_dpad"},
                      {"galaxy": True, "sel": "speed", "speed": 9}, {"speed": 4, "sel": "speed"},
                      {"galaxy": True, "sel": "hold:aim_face", "capture": True},
+                     {"port": True}, {"toggles": True, "sel": "START"},          # ("More": rows under the drawing)
                      {"port": True, "sel": "hold:dpad_dpad"}, {"port": True, "sel": "hold:cstick_face", "capture": True}, {"toggles": True, "sel": "tog:easy_aim"},
                      {"toggles": True, "sel": "reset"}):
             with self.subTest(case=case):

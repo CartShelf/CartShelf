@@ -118,6 +118,27 @@ class Guard(unittest.TestCase):
         self.assertFalse((self.data / "app.prev").exists() or (self.data / "update" / "trial").exists())
         self.assertEqual((self.data / "update" / "fell-back").read_text(), "0.9.4 didn't start (exit 1)\n")
 
+    def test_an_old_folder_that_cannot_be_deleted(self):
+        """a file still open in it stays on the SP's /userdata (.fuse_hidden...): the update and the way back work all the same"""
+        rm = self.bin / "rm"
+        rm.write_text('#!/bin/bash\nfor a; do case "$a" in -*) ;; *) [ -d "$a" ] && find "$a" -mindepth 1 -name "*.fuse_hidden*" -prune -o '
+                      '-type f -exec /bin/rm -f {} + ; /bin/rm -f "$a" 2>/dev/null; find "$a" -depth -type d -empty -delete 2>/dev/null ;; '
+                      'esac; done; exit 0\n')
+        rm.chmod(0o755)
+        for name, old in (("app.prev", "0.9.2"), ("app.broken-0.9.4", "0.9.4")):
+            (self.app(name, old) / "cartshelf" / ".fuse_hidden01").write_text("open")
+        self.stage("0.9.4")
+        self.run_block("swap_update")
+        self.assertEqual((self.version("app"), self.version("app.prev")), ("0.9.4", "0.9.3"))
+        code, out = self.run_block('roll_back 1 && echo back; echo "$APP"')
+        self.assertEqual(out.split()[0], "back")
+        self.assertEqual((self.version("app"), self.version("app.broken-0.9.4")), ("0.9.3", "0.9.4"))
+        self.assertTrue((self.data / "app" / "main.py").exists())
+        rm.unlink()                                                     # (the helper is gone)
+        self.stage("0.9.4")
+        self.run_block("swap_update")
+        self.assertEqual(sorted(p.name for p in self.data.glob("app*")), ["app", "app.broken-0.9.4", "app.prev"])
+
     def test_roll_back_to_the_test_build_of_the_same_version(self):
         """its ok mark (written by the test build's own starts) doesn't vouch for the final one (2026-12-16)"""
         self.stage("0.9.3")
