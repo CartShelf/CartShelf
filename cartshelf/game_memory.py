@@ -93,7 +93,7 @@ def free(app, handheld: bool) -> dict:
     r = app.renderer
     if getattr(app, "preload", None) is not None:
         app.preload.stop()
-    r.art.clear()
+    r.art.clear(same=True)
     r._warmed.clear()
     r.forget_screen()                       # (as after the game: those pictures are rebuilt for the new screen anyway)
     if handheld:

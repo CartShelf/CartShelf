@@ -467,7 +467,7 @@ class GpuCarts:
         sdl, ren, st = self.sdl, self.ren, self.stats
         layers, self.layers = self.layers, None
         try:
-            if layers is None:
+            if layers is None or self.covered:
                 self._turn = (self._turn + 1) % self.ring
                 name = f"below{self._turn}"
                 below = self._upload(name, self.below, area=self._band_area(name, self.below))

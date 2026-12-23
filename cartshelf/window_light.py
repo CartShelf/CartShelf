@@ -82,7 +82,9 @@ def first_3d(theme) -> bool:
 
 def follow(app, wall: bool, start: bool = False) -> None:
     """The look changed (or the app started): the window light belongs to the house wall only (SP 4 r1b, 2026-12-21: it stayed in
-    desk.json after another look was picked). To the house wall: one is added if there is none (not at start, so one the user removed stays off; but once at the first start in 3D, first_3d). Out of it, by any way (another scene,
+    desk.json after another look was picked). To the house wall: one is added if there is none. Not at start, so one the user removed
+    stays off; but once at the first start in 3D (first_3d), on a wall with nothing on it: a wall somebody arranged is never changed
+    by itself (it was in 0.9.19). Out of it, by any way (another scene,
     a preset, Reset to Classic): it's taken off and desk.json saved."""
     ON[0] = wall
     theme = getattr(app, "theme", None)
@@ -101,7 +103,7 @@ def _follow(app, wall: bool, start: bool, first: bool = False) -> None:
         return
     from . import desk
     if wall:
-        changed = (first or not start) and ensure(placements, desk.Placement)
+        changed = (first and not placements or not start) and ensure(placements, desk.Placement)
     else:
         before = len(placements)
         placements[:] = [p for p in placements if getattr(p, "sticker", None) != NAME]

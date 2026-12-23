@@ -396,7 +396,7 @@ def ctl_words() -> dict:
     """What ctl.kit was drawn for: drawn again when the tab's words or chips change."""
     from . import controls, look, menu
     return {"help": dict(menu.CTL_HELP), "labels": ctl_labels(), "holds": {g: [list(r) for r in rows] for g, rows in
-            controls.HOLD_ROWS.items()}, "speed": {k: list(v) for k, v in controls.SPEEDS.items()}, "page": 5,   # 4: meta "hold_x", 5: "ctl_xgame"
+            controls.HOLD_ROWS.items()}, "speed": {k: list(v) for k, v in controls.SPEEDS.items()}, "page": 6,   # 5: "ctl_xgame", 6: "ctl_more"
             "press": look.ctl_help_words("press_A")}      # (the "press_<button>" line is made in look.py: its change redraws too)
 
 
@@ -429,7 +429,7 @@ def draw_ctl_pieces() -> tuple:
         out[f"ctl_h_{key}"] = _see(look.ctl_help(key))
     out["ctl_own"] = _see(look.paragraph(look.ctl_help_words("own")))
     from . import controls                         # the page under the drawing (G3 / G4)
-    out["ctl_xhead"] = _see(look.ctl_extra_head())
+    out["ctl_xhead"], out["ctl_more"] = _see(look.ctl_extra_head()), _see(look.ctl_more())
     for game, rows in controls.HOLD_ROWS.items():
         for i, (key, label, verb, pointer) in enumerate(rows):
             for on in (0, 1):
@@ -1086,6 +1086,9 @@ def _ctl_tab(buf, stride, view, pieces, meta) -> bytearray:
         if name in pieces:
             w, h = pieces[name][0], pieces[name][1]
             _paste(buf, stride, name, x if side == "l" else x - w, y - h // 2, pieces)
+    if v.get("extras") and "ctl_more" in pieces:
+        w, h = pieces["ctl_more"][0], pieces["ctl_more"][1]
+        _paste(buf, stride, "ctl_more", geom.CTL_MORE_AT[0] - w, geom.CTL_MORE_AT[1] - h // 2, pieces)
     _paste(buf, stride, f"ctl_h_{v.get('help') or 'pick'}", HELP_X, geom.CTL_HELP_Y, pieces)
     _paste(buf, stride, f"ctl_reset_{int(sel == 'reset')}", ROW_X, geom.CTL_RESET_Y, pieces)
     return buf

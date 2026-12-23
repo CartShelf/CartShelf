@@ -111,7 +111,9 @@ def _bucket(w: int) -> int:
 
 
 def _outline(surf: pygame.Surface, key) -> list:
-    """The picture's outline as fractions of its size (-0.5..0.5), made once per game."""
+    """The picture's outline as fractions of its size (-0.5..0.5), made once per game, dimmed or not: it is the same picture
+    (each had its own until 0.9.19, and the dimmed one was never renewed)."""
+    key = (key[0], False)
     pts = _outlines.get(key)
     if pts is None:
         pts = keep_outline(key, outline_of(surf))
@@ -313,6 +315,8 @@ def prebake(gkey, d_rest: int, ref_h: float, media: str, picture) -> bool:
         if _budget[0] <= 0:
             return False
         ref = picture()
+        if ref is None:                              # its art isn't there yet: no turns of a stand-in
+            return True
         if (((gkey, dim), ref.get_width(), yaw, pitch)) not in _cache:
             _get(ref, (gkey, dim), media, yaw, pitch, dim=dim)
             if _budget[0] <= 0:
@@ -369,6 +373,20 @@ def _turn(surf, key, media, yaw, pitch):
         ch = max(1, int(round(bl[1] - tl[1])))
         out.blit(pygame.transform.scale(surf.subsurface((sx, 0, ex - sx, H)), (cw, ch)), (lo, int(round(tl[1]))))
     return out
+
+
+def forget(gkey=None) -> None:
+    """This game's picture (None = every one) is about to change: its turns and outline go. The outline of the old shape stood
+    beside the new one as a thin dark line (an N64 cart, 2026-12-23)."""
+    if gkey is None:
+        clear()
+        return
+    for kept in (_cache, _baked):
+        for k in [k for k in kept if (k[0][0] if kept is _cache else k[0]) == gkey]:
+            del kept[k]
+    for kept in (_angles, _scaled, _outlines):
+        for k in [k for k in kept if (k[0][0] if kept is _angles else k[0]) == gkey]:
+            del kept[k]
 
 
 def clear() -> None:

@@ -113,20 +113,29 @@ class Look(unittest.TestCase):
     # -- the window light: the wall had one painted on until 0.9.18
 
     def test_an_old_wall_gets_its_window_light_once(self):
-        self.start({"scene": "wall", "wall_shelf": "off"}, [HEART])
-        self.assertEqual(self.on_wall(), ["window", "heart"])
+        self.start({"scene": "wall", "wall_shelf": "off"}, [])
+        self.assertEqual(self.on_wall(), ["window"])
         self.assertIn(LOOK_3D, self.saved()["done"])
         self.app.desk[:] = [p for p in self.app.desk if p.sticker != "window"]    # taken off by the user
         desk.save(desk.path_for(self.data), self.app.desk)
         self.start()
-        self.assertEqual(self.on_wall(), ["heart"])                 # ... stays off
+        self.assertEqual(self.on_wall(), [])                        # ... stays off
+
+    def test_a_wall_somebody_arranged_is_left_as_it_is(self):
+        for things in ({"stickers": [HEART]}, {"more": {"posters": [{"sticker": "poster:gba/A.gba", "x": 200, "y": 120, "size": 1.0}]}}):
+            raw = json.dumps({"version": 1, **things})
+            (self.data / "desk.json").write_text(raw)
+            for theme in ({"scene": "wall", "wall_shelf": "off"}, None):        # (the first start in 3D, and the one after it)
+                self.start(theme) if theme else self.start()
+                self.assertEqual(len(self.app.desk), 1)
+                self.assertEqual((self.data / "desk.json").read_text(), raw)
 
     def test_its_first_start_touches_nothing_else_in_the_stickers_file(self):
         later = {"sticker": "from_a_later_version", "x": 1, "y": 2}
-        (self.data / "desk.json").write_text(json.dumps({"version": 1, "stickers": [HEART, later], "more": {"sizes": {"heart": 1.4}}, "new": 3}))
+        (self.data / "desk.json").write_text(json.dumps({"version": 1, "stickers": [later], "more": {"sizes": {"heart": 1.4}}, "new": 3}))
         self.start({"scene": "wall"})
         now = json.loads((self.data / "desk.json").read_text(encoding="utf-8"))
-        self.assertEqual((now["stickers"][0]["sticker"], now["stickers"][1:]), ("window", [HEART, later]))
+        self.assertEqual((now["stickers"][0]["sticker"], now["stickers"][1:]), ("window", [later]))
         self.assertEqual((now["more"], now["new"]), ({"sizes": {"heart": 1.4}}, 3))
 
     def test_a_damaged_stickers_file_is_not_written_over(self):

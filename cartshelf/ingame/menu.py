@@ -11,11 +11,13 @@ stay on CartShelf's own START menu). Achievements: a badge grid, the D-pad moves
 """
 from __future__ import annotations
 
+from .. import xy_keys
 from . import geom, pad
 
 HELP = {
     "resume": "Back to the game, right where you were.",
-    "save": "Left / Right: the slot. A saves into it (a state already there is replaced). While playing: MENU + Y.",
+    "save": "Left / Right: the slot. A saves into it (a state already there is replaced). "
+            + xy_keys.words("While playing: MENU + Y."),
     "load": "Left / Right: the slot. A loads it and goes back to the game.",
     # Rewind and RetroArch menu (owner 2026-12-18: "I don't want anyone to ever have to open EmulationStation for anything"; a gift
     # SP's friend opened it to find rewind). The help lines name RetroArch's own shortcuts too, so nobody needs to look them up.
@@ -359,6 +361,8 @@ class Menu(_Plain):
                 c["capture"], c["note"] = None, ""
             return None
         name = ES_NAME.get(code)
+        if name and xy_keys.turned() and not xy_keys.knulli_turned() and not c.get("ds"):
+            name = xy_keys.name(name)           # (Knulli's entry put right: x is the key printed X)
         if name is None:
             return None
         row = c["capture"]
@@ -406,7 +410,8 @@ class Menu(_Plain):
             return None
         from ..emu_rows import scope_words
         rows = [{"key": "scope", "label": "Change for", "words": scope_words(c.get("scope", "game"), c.get("short", ""))}]
-        rows += [{"key": r["key"], "label": r["label"], "btns": list(r["btns"]), "changed": bool(r.get("changed")),
+        rows += [{"key": r["key"], "label": r["label"], "btns": [(xy_keys.name if c.get("ds") else xy_keys.knulli)(b) for b in r["btns"]],
+                  "changed": bool(r.get("changed")),
                   "wait": c.get("capture") == r["key"]} for r in c["rows"]]
         rows.append({"key": "reset", "label": "Reset to default", "words": "All shortcuts"})
         h = self.set_help()
@@ -446,7 +451,7 @@ class Menu(_Plain):
                 i = extras.index(c) + (1 if down else -1)
                 self.csel = extras[i] if 0 <= i < len(extras) else ("reset" if down else "START")
             else:
-                col = _LEFT_COL if c in _LEFT_COL else _RIGHT_COL
+                col = _LEFT_COL if c in _LEFT_COL else [xy_keys.name(b) for b in _RIGHT_COL]
                 i = col.index(c) + (1 if down else -1)
                 self.csel = col[i] if 0 <= i < len(col) else ((extras[0] if extras else "reset") if down else "scope")
             return None
@@ -572,17 +577,24 @@ class Menu(_Plain):
             self.asel = n - 1                       # the last row is short: go to its last badge
         return None
 
+    def _ctl_shown(self) -> dict:
+        """The Controls tab's parts that name buttons, as printed on this pad (xy_keys.py)."""
+        n = xy_keys.name
+        head, _, last = self.ctl_help().rpartition("_")
+        return {"map": {n(k): n(v) for k, v in (self.ctl.get("map") or {}).items()}, "sel": n(self.csel),
+                "help": f"{head}_{n(last)}" if head in ("press", "none") else self.ctl_help(),
+                "holds": {k: n(v) for k, v in (self.ctl.get("holds") or {}).items()}}
+
     def view(self) -> dict:
         """What the drawing needs, as plain data (sent to draw.py)."""
         return {"sel": self.sel, "armed": self.armed, "tab": self.tab, "asel": self.asel, "tabs": list(self.tabs),
                 "set": self.set_view() if self.tab == geom.TAB_SET else None,
                 "sc": self.sc_view() if self.tab == geom.TAB_SC else None,
-                "ctl": {"own": bool(self.ctl.get("own")), "map": dict(self.ctl.get("map") or {}),
-                        "scope": self.ctl.get("scope", "game"), "sel": self.csel, "capture": self.capture,
-                        "help": self.ctl_help(), "extras": self.ctl_extras(),
+                "ctl": {"own": bool(self.ctl.get("own")), **self._ctl_shown(),
+                        "scope": self.ctl.get("scope", "game"), "capture": self.capture, "extras": self.ctl_extras(),
                         "page": "extra" if self.csel in self.ctl_extras() or (self.csel == "reset" and self.ctl_extras())
                         else "main",
-                        "holds": dict(self.ctl.get("holds") or {}), "hold_rows": list(self.ctl.get("hold_rows") or []),
+                        "hold_rows": list(self.ctl.get("hold_rows") or []),
                         "toggles": dict(self.ctl.get("toggles") or {}), "toggle_rows": list(self.ctl.get("toggle_rows") or []),
                         "speed": self.ctl.get("speed"), "speed_default": self.ctl.get("speed_default"),
                         "speed_kind": self.ctl.get("speed_kind", "gptk"), "hold_game": self.ctl.get("hold_game"),

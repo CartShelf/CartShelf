@@ -1700,6 +1700,7 @@ class ArtCache:
         self.real = False      # the shelf being drawn is at real-life sizes (get / prefetch): which resting sizes _build_with makes
         self.fits_last = 0     # default carts fitted into a slot size during the current frame (mixed shelves)
         self.mixed = False     # this frame's shelf has mixed shapes (shuffled / real-life sizes; shelf_fx sets it): one heavy job a frame
+        self.stood = ()        # which shape the last stand-in handed out had (turn_key)
         self.standins = 0      # plain stand-in carts handed out, ever (handoff.Hold: a frame without one has all its art)
         self.focus = None      # the selected game's key: the one cart that may wait for its art
         self.placeholders: dict = {}
@@ -1854,6 +1855,7 @@ class ArtCache:
         w = max(1, round(q * media_aspect(media)))
         home = shapes.base_of(game.system)
         key = ("slot", home.media, w, q, dim)
+        self.stood = ("slot", home.media, media)
         surf = self.placeholders.get(key)
         if surf is not None:
             return surf
@@ -1862,6 +1864,7 @@ class ArtCache:
             base = self.placeholders[home.media] = standin(home.media, home.short, cache_dir=self._standin_dir())   # memory / disk
         if base is None or self.fits_last >= SLOT_FITS:
             empty = ("empty", w, q)
+            self.stood = ("empty", media)
             surf = self.placeholders.get(empty)
             if surf is None:
                 surf = self.placeholders[empty] = pygame.Surface((w, q), pygame.SRCALPHA)
@@ -1894,8 +1897,14 @@ class ArtCache:
     def _standin_dir(self):
         return self.cache_dir.parent / "standins" if self.cache_dir else None
 
+    def turn_key(self, game, standins: int):
+        """The name a picture's turns and outline are kept under (tilt3d): the game's own; for a stand-in handed out since
+        `standins` was read one of its shape's, so the game's real cart never gets a stand-in's outline."""
+        return game.key if self.standins == standins else ("stand-in", *self.stood)
+
     def _placeholder(self, game, q: int, dim: bool):
         self.standins += 1
+        self.stood = (game.system.media,)
         key = (game.system.media, q, dim)
         surf = self.placeholders.get(key)
         if surf is None:
@@ -1918,7 +1927,11 @@ class ArtCache:
                            keep={k for k in self.placeholders if isinstance(k, str)})
         return surf
 
-    def clear(self):
+    def clear(self, same: bool = False):
+        """Every drawn cart goes. `same`: only for the memory, the pictures will be the same ones again (their turns stay)."""
+        if not same:
+            from . import tilt3d
+            tilt3d.forget()
         self._gen += 1
         with self.loader.lock:
             self._ahead.clear()
@@ -1982,6 +1995,7 @@ class ArtCache:
                 if later(args[0]):                       # (only in the cloud: the loading thread gets it; the stand-in meanwhile)
                     self.loader.request(args, urgent=game.key == self.focus)
                     self.standins += 1
+                    self.stood = (media,)
                     return standin(media, game.system.short)
                 label = self._label(*args)
                 self.loaded_last += 1
@@ -2052,6 +2066,8 @@ class ArtCache:
 
     def forget(self, key: str) -> None:
         """Drop one game's drawn cart (the studio changed it)."""
+        from . import tilt3d
+        tilt3d.forget(key)
         self._gen += 1
         with self.loader.lock:
             self._ahead.pop(key, None)

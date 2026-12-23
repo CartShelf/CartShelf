@@ -41,6 +41,13 @@ stamp_now() {
 	touch -d "@$(date +%s)" "$1"
 }
 
+# A folder gone, or at least out of the way: a file a helper still has open stays behind on /userdata (.fuse_hidden...), rm leaves its
+# folder, and a mv onto that name would go INTO it. Deleted at the next call.
+clear_away() {
+	rm -rf "$DATA"/app.old-* "$1"
+	[ ! -e "$1" ] || mv "$1" "$DATA/app.old-$(date +%s)$RANDOM"
+}
+
 swap_update() {
 	local h=$DATA new old
 	# a swap cut short (power off): never left without a CartShelf
@@ -52,8 +59,7 @@ swap_update() {
 	old=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$h/app/cartshelf/__init__.py" 2>/dev/null)
 	[ -n "$new" ] || { guard_log "update: app.new has no version: left as it is"; return 0; }
 	if [ -d "$h/app" ]; then
-		rm -rf "$h/app.prev"
-		mv "$h/app" "$h/app.prev" || { guard_log "update: couldn't move the current CartShelf aside: not updated"; return 0; }
+		clear_away "$h/app.prev" && mv "$h/app" "$h/app.prev" || { guard_log "update: couldn't move the current CartShelf aside: not updated"; return 0; }
 	fi
 	if ! mv "$h/app.new" "$h/app"; then
 		[ -d "$h/app.prev" ] && mv "$h/app.prev" "$h/app"
@@ -79,6 +85,7 @@ roll_back() {
 		return 1
 	fi
 	rm -rf "$h"/app.broken-*
+	clear_away "$h/app.broken-$new"
 	mv "$h/app" "$h/app.broken-$new" 2>/dev/null
 	if [ -d "$h/app.prev" ]; then
 		mv "$h/app.prev" "$h/app" && stamp_now "$h/app/main.py"

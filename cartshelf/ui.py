@@ -525,7 +525,7 @@ class Renderer:
         self._panel_in_backdrop = None
         self._panels.clear()
         self._scratch = None
-        self.art.clear()
+        self.art.clear(same=True)
         art_module._texts.clear()
         art_module._masks.clear()
         art_module._templates.clear()
@@ -770,6 +770,11 @@ class Renderer:
     # never changes it, so nothing differs there.
     BOTTOM_REST = 0.2
     BOTTOM_EASE = 0.15
+    # Where the "bottom" motion is on (the PC build: Windows and Linux; owner 2026-12-23) it doesn't wait for the rest: it starts as the
+    # shelf comes within BOTTOM_NEAR of the game (a held direction keeps further away: nothing changes until it is let go) and glides
+    # over BOTTOM_GLIDE s, slow at both ends. Turned back on the way, it glides back from where it is.
+    BOTTOM_NEAR = 0.6
+    BOTTOM_GLIDE = 0.32
 
     def bottom(self, app):
         return self._once("bottom", lambda: self._bottom(app))
@@ -790,7 +795,14 @@ class Renderer:
             return want, None, 1.0
         if want != b["want"]:
             b["want"], b["since"] = want, now
-        if want != b["shown"] and app.cam == float(app.index) and now - b["since"] >= self.BOTTOM_REST:
+        glide = bool(motion.on(self.cfg, "bottom"))
+        took = self.BOTTOM_GLIDE if glide else self.BOTTOM_EASE
+        near = abs(app.cam - app.index) <= self.BOTTOM_NEAR
+        if glide and b["frm"] is not None and want == b["frm"] and near:             # turned back on the way
+            left = max(0.0, took - (now - b["t0"]))
+            b.update(frm=b["shown"], shown=want, t0=now - left, from_w=b.get("to_w") or b.get("from_w"))
+        elif want != b["shown"] and (near and b["frm"] is None if glide else
+                                     app.cam == float(app.index) and now - b["since"] >= self.BOTTOM_REST):
             slot = getattr(self, "_slot", None)
             b.update(frm=b["shown"], t0=now, shown=want,
                      from_w=self._entry_w(b["shown"], slot[0] if slot else None))
@@ -801,7 +813,8 @@ class Renderer:
             b["cart_w"] = None
         k = 1.0
         if b["frm"] is not None:
-            k = ease_out_cubic(min(1.0, max(0.0, now - b["t0"]) / self.BOTTOM_EASE))
+            p = min(1.0, max(0.0, now - b["t0"]) / took)
+            k = p * p * (3 - 2 * p) if glide else ease_out_cubic(p)
             if k >= 1.0:
                 b["frm"] = None
         return b["shown"], b["frm"], k
@@ -864,9 +877,10 @@ class Renderer:
         else:                             # the new one is a disc drive: the old slot eases to its size
             end = self._entry_w(new, start)
             w = start + (end - start) * k if start and end else start
-        return frm, k, w
+        return (frm, k, w, True) if motion.on(self.cfg, "bottom") else (frm, k, w)      # (True: bars.py mixes the two evenly)
 
     SLOT_SPEED = 18.0  # how quickly the opening slides to a new cart's width (per second); 9 until 2026-12-22
+    SLOT_GLIDE = 11.0  # the same where the "bottom" motion is on
 
     def slot_width(self, app):
         """The bar's opening right now (owner, 2026-11-20: "an animation of it getting wider
@@ -894,9 +908,10 @@ class Renderer:
         elif fading:                         # a new bottom: from the old width with the Up / Down ease
             _, _, k = self.bottom(app)
             start = b.get("from_w") or target
+            b["to_w"] = target
             shown = start + (target - start) * k
         else:
-            k = 1 - math.exp(-max(0.0, now - last) * self.SLOT_SPEED)
+            k = 1 - math.exp(-max(0.0, now - last) * (self.SLOT_GLIDE if motion.on(self.cfg, "bottom") else self.SLOT_SPEED))
             shown += (target - shown) * k
             if abs(target - shown) < 1:
                 shown = target
@@ -1201,6 +1216,26 @@ class Renderer:
             return False
         GPU.take(layers, c)
         return True
+
+    def unseen(self, app) -> bool:
+        """The shelf as it would be shown now, put together by the graphics chip under the canvas's own picture (preload.first_scroll).
+        False: the chip didn't take it."""
+        from . import art as art_module
+        from .gpu_carts import GPU
+        layers = gpu_layers.Layers(app.canvas.get_size())
+        saved = self._lift, self.art.focus, art_module.DRAFT[0], art_module.EXACT_LEFT[0]
+        self._fm = {}
+        GPU.begin(app, True)
+        try:
+            self._scene(layers, app)
+            GPU.take(layers, app.canvas)
+            GPU.covered = True
+            return GPU.present()
+        finally:
+            GPU.covered = GPU.active = GPU.split_done = False
+            GPU.layers, GPU.jobs = None, []
+            self._fm = None
+            self._lift, self.art.focus, art_module.DRAFT[0], art_module.EXACT_LEFT[0] = saved
 
     def _plain(self, app, notices: bool = False) -> bool:
         """Nothing but the shelf (or the Systems page) on this frame; `notices`: a message or a level card may be there."""

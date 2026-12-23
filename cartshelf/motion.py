@@ -22,7 +22,8 @@ BATCH_2 = ("glide", "page", "paint", "wave")                   # #1, #2, #13, #1
 BATCH_3 = ("logo", "empty", "sort", "seal", "time", "star", "tab", "desk", "lamp", "wake", "bin", "door")    # #21, #19, #10, #18, #17, #5, #11, #22, #24, #12, #15, #26: owner's OK 2026-11-23
 SP = ("toast", "glide", "values", "dots", "wave", "sort",       # #4, #1, #3, #7, #14, #10: owner's OK after the bench of 8f0a6bc
       "seal", "time", "star", "tab", "wake", "door")             # #18, #17, #5, #11, #12, #26: after the bench of e5f0056; #13, #21, #24, #15 stay off there
-MOVES = {"lite": SP, "pc": BATCH_1 + BATCH_2 + BATCH_3, "android": BATCH_1 + BATCH_2 + BATCH_3}
+MOVES = {"lite": SP, "pc": BATCH_1 + BATCH_2 + BATCH_3 + ("bottom",),   # (the bar glides to the next cart shape's: ui.Renderer.bottom)
+         "android": BATCH_1 + BATCH_2 + BATCH_3}
 START = {"lite": "calm", "pc": "full", "android": "full"}      # the setting before the user picks
 HELP = {"full": "Full: everything moves.",
         "calm": "Calm: today's cart animations, and changes fade. Nothing extra.",

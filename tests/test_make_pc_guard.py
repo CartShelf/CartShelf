@@ -43,6 +43,17 @@ class GuardTests(unittest.TestCase):
         with mock.patch("builtins.open", side_effect=PermissionError(13, "in use")):
             self.assertTrue(make_pc.exe_running(self.out / "CartShelf.exe"))
 
+    def test_every_file_beside_the_code_is_packed(self):
+        """PyInstaller takes the .py files by itself; whats_new.json was left out until 2026-12-23."""
+        with mock.patch.object(make_pc.demo, "run") as run, mock.patch.object(make_pc.demo, "version_info", return_value=[]), \
+                mock.patch.object(make_pc, "BUILD", self.out.parent / "build"):
+            make_pc.freeze(Path("python"))
+        packed = [str(a) for a in run.call_args[0][0]]
+        folder = make_pc.ROOT / "cartshelf"
+        for f in folder.rglob("*"):
+            if f.is_file() and f.suffix not in (".py", ".pyc", ".key") and "android" not in f.parts:
+                self.assertIn(f"{f}{make_pc.os.pathsep}{f.parent.relative_to(make_pc.ROOT).as_posix()}", packed)
+
     def test_swap_replaces_whole(self):
         self.swap()
         self.assertEqual(self.marker(), "new")

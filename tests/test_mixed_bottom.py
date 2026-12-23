@@ -261,5 +261,84 @@ class MixedBottomTests(unittest.TestCase):
         self.assertNotIn("bottom", self.app.studio.options())
 
 
+
+class GlideTests(unittest.TestCase):
+    """The PC build (motion "bottom", owner 2026-12-23): in step with the shelf and evenly, not late and at once."""
+    setUp, tearDown = MixedBottomTests.setUp, MixedBottomTests.tearDown
+    frames, key, folder, go_to = MixedBottomTests.frames, MixedBottomTests.key, MixedBottomTests.folder, MixedBottomTests.go_to
+
+    def make(self):
+        return MixedBottomTests.make(self, "pc")
+
+    def corner(self):
+        """The bar's plain plastic beside the clock, small: a wide part of it."""
+        c = self.app.canvas
+        w, h = c.get_size()
+        return pygame.transform.average_color(c, (w // 40, h - h // 9, w // 5, h // 10))[:3]
+
+    def ready(self, *sids):
+        self.folder(*sids)
+        self.go_to(sids[0])
+        self.frames(1.0)
+        self.app.shelf.games.sort(key=lambda g: sids.index(g.system.id))
+        self.app.set_index(0)
+        self.frames(1.0)
+
+    def test_it_starts_with_the_shelf_and_changes_a_little_a_frame(self):
+        self.ready("snes", "gba")
+        first = self.corner()
+        self.app.shelf_action("right")
+        seen = [first]
+        for _ in range(45):
+            self.frames(DT)
+            seen.append(self.corner())
+        far = max(abs(a - b) for a, b in zip(first, seen[-1]))
+        steps = [max(abs(a - b) for a, b in zip(x, y)) for x, y in zip(seen, seen[1:])]
+        self.assertGreater(far, 60)
+        self.assertLessEqual(max(steps), far * 0.16)                              # (0.25 in the first frame alone before)
+        self.assertGreater(sum(steps[:12]), far * 0.2)                            # under way within 0.2 s
+        self.assertEqual(sum(steps[32:]), 0)                                      # and done by then
+
+    def test_turned_back_it_glides_back(self):
+        self.ready("snes", "gba")
+        self.app.shelf_action("right")
+        self.frames(0.22)
+        self.assertIsNotNone(self.app.renderer._fade_from(self.app))
+        seen = [self.corner()]
+        self.app.shelf_action("left")
+        for _ in range(45):
+            self.frames(DT)
+            seen.append(self.corner())
+        steps = [max(abs(a - b) for a, b in zip(x, y)) for x, y in zip(seen, seen[1:])]
+        self.assertLessEqual(max(steps), 26)
+        self.assertEqual(self.app.renderer.bar_system(self.app), "snes")
+
+    def test_a_held_direction_changes_nothing_until_let_go(self):
+        self.ready("snes", "gba", "psx", "nes", "dreamcast")
+        r = self.app.renderer
+        for _ in range(4):                                                        # (a held key's rate)
+            self.app.shelf_action("right")
+            self.frames(0.07)
+        seen = r._bot["frm"], r.bar_system(self.app)
+        self.frames(1.0)
+        self.assertEqual(r.bar_system(self.app), "dreamcast")
+        self.assertIn(seen, ((None, "snes"), ("snes", seen[1])))                  # one change under way at most
+
+    def test_the_mix_ends_as_the_new_bar_and_starts_as_the_old(self):
+        from cartshelf import bars
+        self.ready("snes", "gba", "psx")
+        th, c = self.app.theme, self.app.canvas
+        for a, b in (("snes", "gba"), ("gba", "psx"), ("psx", "snes")):
+            old, new = (bars.bar_layers(th, sid, None, None, c.get_width()) for sid in (a, b))
+            for k, bar in ((0.0, old), (1.0, new)):
+                want, got = pygame.Surface(c.get_size()), pygame.Surface(c.get_size())
+                for s in (want, got):
+                    s.fill((90, 120, 60))
+                bars._blit_all(want, bars._blits(bar, "front", 0, 10))
+                bars._mix(got, old, new, "front", k, 10)
+                diff = max(abs(x - y) for x, y in zip(pygame.image.tobytes(want, "RGB"), pygame.image.tobytes(got, "RGB")))
+                self.assertLessEqual(diff, 4, (a, b, k))
+
+
 if __name__ == "__main__":
     unittest.main()

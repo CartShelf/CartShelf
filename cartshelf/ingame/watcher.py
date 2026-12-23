@@ -1212,6 +1212,7 @@ class Watcher:
             self._timing("full menu", tap_wall)
             log.info("timing: %s (hardware layer; %s)", ", ".join(f"{n} {ms:.0f} ms" for n, ms in phases), cma_kb(self.meminfo))
             self._memory("menu up")
+            self._shot(lay, m)
 
             def paint(frame=None):
                 """Only the panel changes while the menu is open (opaque: alpha 255), and the clock's corner on the minute."""
@@ -1231,6 +1232,7 @@ class Watcher:
                     for y in range(cy, cy + ch):
                         at = y * stride + cx * 4
                         lay.write(at, pic[at:at + cw * 4])
+                self._shot(lay, m)
             if not self.pad.grabbed:               # (Keep running: open() took it before the drawing and gives it back)
                 self.pad.take()
                 took = True
@@ -1252,6 +1254,17 @@ class Watcher:
             lay.close()                                # off, then freed: before the pad and the game are given back
             if took and self.pad.grabbed:
                 self.pad.release()
+
+    def _shot(self, lay, m) -> None:
+        """Only for tests, with the folder "ingame-shots" in the data folder: the picture on the layer kept as a PNG (shots.py)."""
+        folder = os.path.join(str(self.data), "ingame-shots")
+        if not os.path.isdir(folder):
+            return
+        try:
+            from . import shots
+            log.info("shot: %s", shots.save(folder, lay, m.view()))
+        except Exception as exc:          # noqa: BLE001 - never the menu's problem
+            log.warning("shot: %s", exc)
 
     def reveal_layer(self, lay, settled, pieces, geo, clock=time.monotonic, strips=None, first=None) -> int:
         """R1's sweep on the layer, timed by the clock (geom.REVEAL_S) as reveal(): the layer goes on with the first frame
@@ -1508,7 +1521,7 @@ class Watcher:
             from .. import drastic_keys
             c = m.sc or {"scope": "system", "sel": 0, "top": 0, "capture": None, "note": ""}
             b = drastic_keys.now(self.data)
-            c.update(scope="system", short=short, rows=[{"key": k, "label": label, "btns": (b.get(k),),
+            c.update(scope="system", short=short, ds=True, rows=[{"key": k, "label": label, "btns": (b.get(k),),
                                                          "changed": drastic_keys.changed(b, k)} for k, label, _ in drastic_keys.ROWS])
             m.sc = c
         elif m.tab == geom.TAB_SC:

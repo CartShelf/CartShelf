@@ -109,8 +109,8 @@ class OffTests(Base):
 
     def test_which_builds_show_it(self):
         self.assertEqual(motion.MOVES["lite"], ("toast", "glide", "values", "dots", "wave", "sort", "seal", "time", "star", "tab", "wake", "door"))      # the SP: after a bench the owner OKs
-        for build in ("pc", "android"):                          # only what the owner has seen run
-            self.assertEqual(motion.MOVES[build], ("toast", "dots", "values", "glide", "page", "paint", "wave", "logo", "empty", "sort", "seal", "time", "star", "tab", "desk", "lamp", "wake", "bin", "door"))
+        for build, more in (("pc", ("bottom",)), ("android", ())):                       # only what the owner has seen run
+            self.assertEqual(motion.MOVES[build], ("toast", "dots", "values", "glide", "page", "paint", "wave", "logo", "empty", "sort", "seal", "time", "star", "tab", "desk", "lamp", "wake", "bin", "door", *more))
 
     def test_old_settings_on_the_pc_and_the_phone(self):
         for build in ("pc", "android"):
