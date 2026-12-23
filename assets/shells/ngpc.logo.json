@@ -1,0 +1,7 @@
+{
+ "_note": "Embossed SNK and NEOGEO POCKET low on the Neo Geo Pocket cart, left and right of the arrow (checked on photos 2026-12-22; owner: real words only where the real one has them). Our own type, not a copy of any logo artwork. Delete this file and re-export for blank plastic.",
+ "wording": [
+  {"text": "SNK", "x": 9.0, "y": 48.0, "size": 2.6, "font": "plain", "bold": true, "spacing": 0.25},
+  {"text": "NEOGEO POCKET", "x": 35.2, "y": 48.0, "size": 1.35, "font": "plain", "bold": true}
+ ]
+}

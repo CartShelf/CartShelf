@@ -1,6 +1,6 @@
 """Mixed cart shapes on one shelf are spaced by their own widths (owner, 2026-11-22: "when using multiple
 shapes I want them more spread apart"; a wide Genesis cart picked on a Steam shelf covered its neighbours).
-One-shape shelves (every handheld shelf) keep exactly the old spacing."""
+One-shape shelves keep exactly the old spacing."""
 import math
 import os
 import sys
@@ -96,36 +96,40 @@ class MixedSpacingTests(unittest.TestCase):
                 old = math.copysign(s1 * min(abs(d), 1) + s2 * max(abs(d) - 1, 0), d)
                 self.assertAlmostEqual(sp(i), old, places=6, msg=(cam, i))
 
-    def test_a_picked_shape_does_not_respace_all_games_on_the_handheld(self):
-        """SP, 2026-11-23: one shaped Ports game made All Games space by width: a third more carts drawn a frame."""
+    def test_every_mixed_shelf_gives_each_cart_its_own_room(self):
+        """All Games, Favorites, Recently Played, New Games, folders and search: the gap between two carts is a one-shape shelf's,
+        whatever else is on the shelf (2026-12-22: one wide cart put every narrow one far apart)."""
         from cartshelf import folders
         app = self.app
         app.cfg.all_games_shelf = True
         ports = sorted(app.library["ports"], key=lambda g: g.title)
-        app.state.favorites += [ports[0].key, app.library["nes"][0].key]
+        app.state.favorites += [ports[0].key, app.library["nes"][0].key, ports[1].key, ports[2].key]
+        app.state.recents[:] = [app.library["nes"][1].key, ports[3].key, ports[4].key, ports[5].key]
         fid = folders.new(app.cfg.data_dir, "Mine", None, [g.key for g in ports[:3]])
         app.build_shelves()
 
         def shelf(sid):
             return next(s for s in app.shelves if s.id == sid)
 
-        def carts(cam):
+        def carts(sid, cam):
             app.mode = "home"
-            app.enter_shelf([s.id for s in app.shelves].index("all"))
+            app.enter_shelf([s.id for s in app.shelves].index(sid))
             return self.items(cam)
-        before = carts(3.0)
+        for sid in ("all", "favorites", "recents"):
+            self.assertTrue(shelf(sid).by_width, sid)
+            self.assertFalse(shelf(sid).shaped, sid)                  # (the bottom bar's rule: as before)
+            self.assertFalse(shelf(sid).real, sid)
+            for cam in range(len(shelf(sid).games)):
+                row = carts(sid, float(cam))
+                near = min(range(len(row)), key=lambda k: abs(row[k][0] - app.canvas.get_width() / 2))
+                self.assertAlmostEqual(row[near][0], app.canvas.get_width() / 2, delta=0.5)        # the picked one in the middle
+                for k, ((x1, w1), (x2, w2)) in enumerate(zip(row, row[1:])):
+                    want = 22 if near in (k, k + 1) else 14
+                    self.assertAlmostEqual((x2 - w2 / 2) - (x1 + w1 / 2), want, delta=2.5, msg=(sid, cam, k))
         app.theme.cart_games[ports[0].key] = {"shape": "gba"}
         app.apply_shapes(everything=True)
-        for sid in ("all", "favorites"):
-            self.assertFalse(shelf(sid).shaped, sid)
-            self.assertFalse(shelf(sid).real, sid)
-        self.assertTrue(shelf("ports").shaped)                      # its own shelf and folders: by width, as before
+        self.assertTrue(shelf("ports").shaped)
         self.assertTrue(shelf(folders.shelf_id(fid)).shaped)
-        self.assertLessEqual(len(carts(3.0)), len(before) + 1)
-        for cam in range(0, 12):                                    # and nothing overlaps there
-            row = carts(float(cam))
-            for (x1, w1), (x2, w2) in zip(row, row[1:]):
-                self.assertGreaterEqual((x2 - w2 / 2) - (x1 + w1 / 2), -1, cam)
         app.theme.bar_mode = "carts"                                # the bottom bar's usual rule (a Deck has one since 2026-12-11)
         deck = ports[1]
         app.state.favorites.append(deck.key)
@@ -161,6 +165,16 @@ class MixedSpacingTests(unittest.TestCase):
         self.app.studio.set_shape("md")
         self.assertTrue(self.app.shelf.shaped)
         self.assertIn("md", self.app.shelf.medias)            # was the shelf's old list: the overlap bug
+
+    def test_a_long_jump_on_a_big_shelf(self):
+        """All Games, thousands long: a disc's roll asks where it rests from any distance, no recursion and no count of every game."""
+        games = [mock.Mock(**{"system.media": MIX[n % len(MIX)]}) for n in range(5000)]
+        sp = shelf_fx._WidthSpacing(games, 2.5, 1.0)
+        t0 = time.perf_counter()
+        far = [sp.rest(4990, i) for i in range(12)]
+        self.assertLess(time.perf_counter() - t0, 0.05)
+        self.assertEqual(far, [shelf_fx._WidthSpacing(games, 9.25, 1.0).rest(4990, i) for i in range(12)])      # the same from frame to frame
+        self.assertTrue(all(x < -10000 for x in far))
 
     def test_spacing_is_cheap(self):
         self.shape_ports()

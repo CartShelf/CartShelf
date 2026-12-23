@@ -3,6 +3,7 @@ shelf of more than one shape; one-shape shelves, and the handheld until its spee
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -172,7 +173,9 @@ class RealSizesTests(unittest.TestCase):
         r = self.app.renderer
         self.open("all", 4)
         for _ in range(400):
+            r.art.begin_frame()
             r.prefetch(self.app)
+            time.sleep(0.002)                         # (printed carts come from the label threads too)
         g = self.app.shelf.games[5]
         real_q, full_q = r.art._rest_q(g, True, True), r.art._rest_q(g, True)
         self.assertLess(real_q, full_q)

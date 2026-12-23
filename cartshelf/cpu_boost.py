@@ -49,6 +49,7 @@ POLICY = "/sys/devices/system/cpu/cpufreq/policy0"
 MARK = "/tmp/cartshelf_cpu_floor"        # the min it had, while ours is set
 TOP_MARK = "/tmp/cartshelf_cpu_top"      # the max it had, while the rest cap is set
 REST_TOP_KHZ = 816000                    # the rest cap's ceiling: the highest listed step at or under it (792000 on the RG SP)
+STOCK_TOP_KHZ = 1512000                  # the RG SP's normal maximum (its table also lists 1600 / 1704, over stock); less where the CPU's own is
 FLOOR_KHZ = 1008000
 STILL_S = 0.5      # a press after this long without one raises the floor
 HOLD_S = 1.5       # dropped this long after the last press
@@ -165,6 +166,27 @@ class Boost:
         except (OSError, ValueError) as exc:
             self._off(f"putting back the CPU minimum failed: {exc}")
 
+    def for_game(self) -> None:
+        """Just before CartShelf starts a game: drop(), and a rest cap nobody owns any more is lifted too. A port started outside
+        CartShelf while it rested took our cap for the normal maximum and put it back when it ended, after our own note of it was
+        gone: every later game then started at 792 MHz, and a port's clock script works its steps out from the maximum it finds
+        (2026-12-23). Only the rest cap's own step counts as left over; any other lower maximum is someone's choice."""
+        self.drop()
+        if self.in_game or not (self.enabled or self.cap_on):
+            return
+        try:
+            top = int(self.max_path.read_text().strip())
+            if top != self._rest_step():
+                return
+            stock = self.top_seen or 0
+            if stock <= top:                         # (this run never saw the normal one)
+                stock = min(int(self.max_path.with_name("cpuinfo_max_freq").read_text().strip()), STOCK_TOP_KHZ)
+            if stock > top:
+                self.max_path.write_text(str(stock))
+                log.warning("CPU top clock was still at the rest cap (%s kHz) before a game: now %s kHz", top, stock)
+        except (OSError, ValueError) as exc:         # never in a game's way
+            log.warning("CPU top clock not checked before the game: %s", exc)
+
     def others_busy(self, now: float | None = None) -> bool:
         """True when programs other than CartShelf used over BUSY_CORES of a core over about the last LOAD_WINDOW s. Samples at
         most every LOAD_EVERY s (`now` given: the caller's clock; None: judge on the samples there are). Unknown = False."""
@@ -259,13 +281,17 @@ class Boost:
             atexit.register(self.drop)
             self._exit_hooked = True
 
+    def _rest_step(self) -> int | None:
+        """The rest cap's value on this device: the highest listed step at or under rest_top (None: every step is higher)."""
+        listed = self.max_path.with_name("scaling_available_frequencies")
+        freqs = sorted(int(f) for f in listed.read_text().split()) if listed.is_file() else []
+        fits = [f for f in freqs if f <= self.rest_top]
+        return fits[-1] if fits else (self.rest_top if not freqs else None)
+
     def _cap(self) -> None:
         try:
             top = int(self.max_path.read_text().strip())
-            listed = self.max_path.with_name("scaling_available_frequencies")
-            freqs = sorted(int(f) for f in listed.read_text().split()) if listed.is_file() else []
-            fits = [f for f in freqs if f <= self.rest_top]
-            target = fits[-1] if fits else (self.rest_top if not freqs else None)
+            target = self._rest_step()
             if target is None or top <= target:      # nothing lower to go to, or already that low (someone else's setting)
                 return
             low = int(self.min_path.read_text().strip())

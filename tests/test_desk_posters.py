@@ -114,7 +114,7 @@ class EditorTests(unittest.TestCase):
         self.assertIn("at most", e.message)
         self.assertTrue(e.picking)
 
-    def test_turn_all_the_way_round_straight_again_and_flat(self):
+    def test_turn_all_the_way_round_and_straight_again(self):
         e = self.ed([desk.Placement("poster:*1", 200, 120)])
         e.action("a")
         for _ in range(3):
@@ -125,9 +125,6 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(e.chosen.angle, 360 - 9 * desk.POSTER_TURN)
         e.action("select")
         self.assertEqual((e.chosen.angle, e.message), (0, "Straight"))
-        e.action("x")
-        self.assertFalse(e.chosen.peel)
-        self.assertEqual(e.message, "Posters lie flat")
         e.action("r2")
         self.assertAlmostEqual(e.chosen.size, 1.1)
 
@@ -265,7 +262,7 @@ class LookTests(unittest.TestCase):
             c = pygame.Surface((1280, 720))
             c.fill((255, 255, 255))
             desk_look.draw_stickers(c, [desk.Placement("poster:a", 360, 200, 45)])
-            s = desk_look.placed("poster:a", 45, False)
+            s = desk_look.placed("poster:a", 45)
             x0, y0 = desk_look._at(c, desk.Placement("poster:a", 360, 200))
             self.assertEqual(c.get_at((int(x0) - s.get_width() // 2 + 2, int(y0) - s.get_height() // 2 + 2))[:3], (255, 255, 255))
 

@@ -199,9 +199,35 @@ def pick(games: list, name: str, hinted: set):
     return next((sid, g) for sid, g in whole if sid == systems[0])
 
 
-def find(game, ss=None, libretro=None) -> Match | None:
+def searches(names) -> list:
+    """The order ScreenScraper is asked in: a spelling with an apostrophe first: it is how ScreenScraper writes the name, and each
+    search can take 20 s there."""
+    return sorted(names, key=lambda n: "'" not in n)
+
+
+def every(game, ss) -> list:
+    """[(system id or "pc", its medias)] of every game on ScreenScraper whose whole name is the port's, on our systems and PC (the
+    poster picker: the person sees each picture with its system and chooses; nothing is put on a cart from this). When the
+    port's own game files point to consoles and the game is on one of them, only those and PC."""
+    import logging
+    files = game_files(game)
+    hinted = {s for _stem, systems in files for s in systems}
+    whole = []
+    for name in searches(names_of(game, files)):          # every spelling, as find() does
+        want = key(name)
+        whole = [(sid, g) for sid, g in ss.search(name) if sid and any(key(n) == want for n in g.get("names", ()))]
+        if whole:
+            break
+    if any(sid in hinted for sid, _ in whole):
+        whole = [(sid, g) for sid, g in whole if sid in hinted or sid == "pc"]
+    logging.getLogger(__name__).info("port %s: pictures of %s", game.key, [sid for sid, _ in whole] or "no game of its name")
+    return [(sid, g.get("medias", [])) for sid, g in whole]
+
+
+def find(game, ss=None, libretro=None, asked: bool = False) -> Match | None:
     """The console game this port is named after, from ScreenScraper (signed in: `ss`) or libretro (the consoles its game files
-    can come from). Logs the names, the consoles and the number of matches (never a URL)."""
+    can come from). Logs the names, the consoles and the number of matches (never a URL); `asked`: that ScreenScraper was asked
+    already, by every()."""
     import logging
     from .scraper import LIBRETRO_SYSTEMS, Libretro
     log = logging.getLogger(__name__)
@@ -213,8 +239,7 @@ def find(game, ss=None, libretro=None) -> Match | None:
     if ss is not None:
         # every spelling is asked (SP 5, 2026-12-22: a title without its apostrophe found nothing while the name in the port's own
         # files has it); names_of keeps each spelling once and at most MAX_NAMES of them
-        # a spelling with an apostrophe first: it is how ScreenScraper writes the name, and each search can take 20 s there
-        for name in sorted(names, key=lambda n: "'" not in n):
+        for name in searches(names):
             found = ss.search(name)
             chosen = pick(found, name, hinted)
             log.info("port %s: ScreenScraper %r, consoles %s, %d found, %s", game.key, name, sorted(hinted) or "any",
@@ -224,26 +249,27 @@ def find(game, ss=None, libretro=None) -> Match | None:
                 return Match(sid, media_of(sid), name, best.get("medias", []), "")
         # no whole-name match there: libretro's lists, as without a sign-in (box art; the scan needs ScreenScraper)
     if libretro is None or not hinted:
-        log.info("port %s: %s and no game files: not looked up (names %s)", game.key,
-                 "no whole-name match on ScreenScraper" if ss is not None else "no sign-in", names)
+        log.info("port %s: %s and no game files: libretro not asked (names %s)", game.key,
+                 "no whole-name match on ScreenScraper" if ss is not None else
+                 "ScreenScraper asked already" if asked else "no sign-in", names)
         return None
     systems = sorted(s for s in hinted if s in LIBRETRO_SYSTEMS and media_of(s))
     # the game files' own names first: dumps are named as libretro's lists are ("X (USA).iso"); then the names with regions
     tries = [(stem, tuple(s for s in sys_ids if s in systems)) for stem, sys_ids in files]
     tries += [(f"{form} {region}", tuple(systems)) for name in names for form in libretro_forms(name)
               for region in LIBRETRO_REGIONS]
-    asked = set()
+    done = set()
     for lr_name, sys_ids in tries:
         hits = []
         for sid in sys_ids:
-            if (sid, lr_name) in asked or len(asked) >= LIBRETRO_MAX_ASKS:
+            if (sid, lr_name) in done or len(done) >= LIBRETRO_MAX_ASKS:
                 continue
-            asked.add((sid, lr_name))
+            done.add((sid, lr_name))
             data = libretro.fetch(sid, lr_name, Libretro.BOXART)
             if data:
                 hits.append(Match(sid, media_of(sid), names[0], [], lr_name, data))
         if hits:
             log.info("port %s: libretro %r, consoles %s, %d found", game.key, lr_name, list(sys_ids), len(hits))
             return hits[0] if len(hits) == 1 else None
-    log.info("port %s: libretro, names %s, consoles %s, 0 found (%d asked)", game.key, names, systems, len(asked))
+    log.info("port %s: libretro, names %s, consoles %s, 0 found (%d asked)", game.key, names, systems, len(done))
     return None

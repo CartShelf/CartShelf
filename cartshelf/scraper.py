@@ -39,6 +39,7 @@ import zlib
 from .record import record   # (not dataclasses: no exec() at import, 4b)
 from pathlib import Path
 
+from .background_work import Breather
 from .library import rom_stem
 
 log = logging.getLogger(__name__)
@@ -138,9 +139,21 @@ from .accounts import Accounts  # noqa: E402,F401  (scraper.Accounts, as before)
 # -- http ---------------------------------------------------------------------
 
 def _where(url: str) -> str:
-    """The URL without its query string, which holds the credentials."""
-    parts = urllib.parse.urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc}{parts.path}"
+    """The site's name only: the rest of an address says which game, and its query string holds the sign-in."""
+    if url.startswith(LIBRETRO_GITHUB):
+        return "libretro on GitHub"
+    return urllib.parse.urlsplit(url).hostname or "the site"
+
+
+MAX_BYTES = 12 * 1024 * 1024      # an answer or a picture larger than this is not read to its end
+
+
+def read_all(resp) -> bytes:
+    """An answer's bytes; ValueError when there are more than MAX_BYTES (a handheld has 1 GB of memory for everything)."""
+    data = resp.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError("too large")
+    return data
 
 
 def http_get(url: str, timeout: float = 25) -> tuple:
@@ -148,7 +161,7 @@ def http_get(url: str, timeout: float = 25) -> tuple:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, resp.read()
+            return resp.status, read_all(resp)
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read() or b""
     except (urllib.error.URLError, OSError) as exc:
@@ -270,6 +283,7 @@ class ScreenScraper:
         ours = {}
         for sid, ss_id in SS_SYSTEMS.items():
             ours.setdefault(str(ss_id), sid)
+        ours[str(SS_PC)] = "pc"                 # (no shelf of ours: pick() never takes it for a cart, every() offers its pictures)
         out = []
         for g in games:
             if not isinstance(g, dict) or not g.get("id"):
@@ -586,6 +600,7 @@ class ScrapeJob(threading.Thread):
         self.on_asked = None   # called on this thread with each game's new keys as its answer comes in (App._remember_asked:
                                # SP 6 2026-12-22, a restart mid-run asked every game again from the first)
         self._flushed = 0
+        self.breathe = Breather()      # gives way to the screen between games; App's own runs wait for a scroll too (App._auto_art)
         self.labels_dir = labels_dir
         self.force = force
         self.get = get
@@ -599,6 +614,9 @@ class ScrapeJob(threading.Thread):
 
     def cancel(self):
         self._cancel.set()
+
+    def stopping(self) -> bool:
+        return self._cancel.is_set()
 
     def _flush_asked(self) -> None:
         """The keys asked since the last call, handed to on_asked (saved at once, so a restart carries on where it stopped). A
@@ -795,6 +813,7 @@ class ScrapeJob(threading.Thread):
         try:
             for game in self.games:
                 self._flush_asked()
+                self.breathe()
                 if self._cancel.is_set():
                     p.message = "Stopped"
                     break
@@ -890,35 +909,259 @@ class ScrapeJob(threading.Thread):
 LIBRETRO_KINDS = {"box-2D": Libretro.BOXART, "wheel": Libretro.LOGO, "sstitle": Libretro.TITLE, "ss": Libretro.SNAP}
 
 
+MAX_PICTURES = 24         # one game's `more` fetch at most (each is downloaded and looked at on the handheld)
+MAX_SIDE = 800            # ScreenScraper is asked for pictures no larger (a poster is drawn far smaller)
+REGION_TAGS = (("us", "(USA)"), ("eu", "(Europe)"), ("jp", "(Japan)"), ("", "(World)"), ("us", "(USA, Europe)"))
+LONG_TAGS = (("eu", "(Europe) (En,Fr,De)"), ("us", "(Japan, USA) (En,Ja)"), ("eu", "(Europe) (En,Fr,De,Es,It)"))   # libretro's names often
+# end in languages; asked for only when that region's plain name had nothing
+NO_REGION_SETS = {"fbneo", "mame", "neogeo", "scummvm", "dos"}   # (libretro names these without a region)
+SS_PC = 138               # ScreenScraper's "PC Windows": a port's PC version (its pictures only, for the poster picker)
+
+
+def media_variants(medias: list, kind: str) -> list:
+    """[(region, url)] of every picture of one type, best region first, each address once."""
+    rank = {r: i for i, r in enumerate(REGION_ORDER)}
+    found = [m for m in medias if m.get("type") == kind and m.get("url")]
+    found.sort(key=lambda m: rank.get(m.get("region") or "", len(rank)))
+    return list({m["url"]: (str(m.get("region") or "").lower(), m["url"]) for m in reversed(found)}.values())[::-1]
+
+
+def needs_account() -> str:
+    """For a port that nothing can be asked about: no sign-in, and no game files that say which console it is from."""
+    try:
+        from . import sgdb_art  # noqa: F401 - (taken out: only ScreenScraper is named)
+        key = " or a SteamGridDB key"
+    except ImportError:
+        key = ""
+    return f"To get art for this port, add a free ScreenScraper account{key} in Accounts"
+
+
+def _smaller(url: str) -> str:
+    """A ScreenScraper picture's address asking for at most MAX_SIDE a side (mediaJeu.php's own maxwidth / maxheight)."""
+    return f"{url}&maxwidth={MAX_SIDE}&maxheight={MAX_SIDE}" if "mediaJeu.php?" in url and "maxwidth" not in url else url
+
+
 class ArtFetch(threading.Thread):
     """The pictures `kinds` (ScreenScraper media types: "box-2D", "box-3D", "fanart", "screenmarquee", "wheel", "ss", "sstitle",
     "support-texture", "support-2D" ...) for ONE game, on demand (owner 2026-12-21: posters fetch art for the game picked, never
     every shape for every game ahead of time). One ScreenScraper lookup when signed in (ScrapeJob's rules), then libretro for the
     kinds it has (LIBRETRO_KINDS). Each found picture is written to `dest`/<kind>.png|.jpg; nothing else is kept, and no URL is
     written anywhere (ScreenScraper's media URLs carry the sign-in). Runs in the background: the caller polls `finished` (or
-    passes `on_done`, called on this thread) and reads `found` {kind: Path}; `message` says why there is nothing."""
+    passes `on_done`, called on this thread) and reads `found` {kind: Path}; `message` says why there is nothing.
 
-    def __init__(self, game, kinds, dest: Path, accounts: Accounts, get=http_get, id_only: bool = False, on_done=None):
+    `more` (the poster picker, 2026-12-22): every region's and version's picture of each type, not only the best one, named as in
+    art_kinds.py ("box-2D~jp"), ones that look the same once (looks.py). For a port, signed in: every game of its whole name on our
+    systems and PC, each labelled with its system, because the person sees and chooses here. After cancel() returns nothing more is
+    written, so the folder can be deleted."""
+
+    def __init__(self, game, kinds, dest: Path, accounts: Accounts, get=http_get, id_only: bool = False, on_done=None,
+                 more: bool = False):
         super().__init__(daemon=True)
         self.game = game
         self.kinds = tuple(dict.fromkeys(kinds))
         self.dest = Path(dest)
         self.get = get
         self.ss = ScreenScraper(accounts, get) if accounts.ss_use or (id_only and accounts.ss_ready) else None
-        self.libretro = Libretro(get)
+        self.sgdb_key = accounts.sgdb_key
+        self.libretro = Libretro(self._once if more else get)
+        self._not_there = set()                 # (`more`: addresses that had nothing; the names tried overlap)
         self.on_done = on_done
+        self.more = more
         self.found = {}
         self.message = ""
+        self.needs = ""                         # (`more`: a port no site could be asked about, and what would change that)
         self.finished = False
         self._cancel = threading.Event()
+        self._looks = None                      # (`more`: looks.Looks)
+        self._writing = threading.Lock()
+        self._taken = 0                         # (`more`: bytes of pictures downloaded)
+
+    def _once(self, url: str) -> tuple:
+        if url in self._not_there:
+            return 404, b""
+        status, data = self.get(url)
+        if status == 404:
+            self._not_there.add(url)
+        return status, data
 
     def cancel(self):
-        self._cancel.set()
+        with self._writing:                     # (a picture being written is finished first; none after)
+            self._cancel.set()
+
+    def _add(self, kind: str, region: str, data: bytes, system: str = "") -> None:
+        """One more picture of a type (`more`): saved under its own name unless one that looks the same is there already."""
+        from . import small_pictures
+        self._taken += len(data)
+        data = small_pictures.small(data)
+        if not image_ext(data) or not self._looks.new(data):
+            return
+        from . import art_kinds
+        n = 1
+        while art_kinds.stem(kind, region, n, system) in self.found:
+            n += 1
+        self._save(art_kinds.stem(kind, region, n, system), data)
+
+    def _had(self) -> None:
+        """The game's own box art counts as had: the picker shows it already (poster_pick.OWN_KINDS)."""
+        from . import small_pictures
+        own = list(getattr(self.game, "choices", ()) or ())
+        label = getattr(self.game, "label", None)
+        if label and str(label) not in {str(p) for _kind, p in own}:
+            own.append(("", label))
+        for kind, p in own:
+            if kind in ("art", "") and p:
+                try:
+                    self._looks.new(small_pictures.small(Path(p).read_bytes()))
+                except OSError:
+                    pass
+
+    def _stop_now(self) -> bool:
+        """Asked before every picture: closed, enough downloaded, or little memory left (what is there already stays)."""
+        from . import small_pictures
+        if self._cancel.is_set() or self._taken >= small_pictures.ALL_BYTES:
+            return True
+        if small_pictures.low():
+            if not self.message.startswith("not enough"):
+                self.message = "not enough free memory for more pictures"
+                log.warning("poster art: under %d MB available: no more pictures", small_pictures.LOW_MB)
+            return True
+        return False
+
+    def _full(self) -> bool:
+        return len(self.found) >= MAX_PICTURES or self._stop_now()
+
+    def _get(self, url: str) -> bytes:
+        """A picture's bytes, b"" when there is none: one that fails never costs the others."""
+        try:
+            status, data = self.get(url)
+        except ScrapeError as exc:
+            log.warning("one picture not fetched: %s", exc)
+            self.message = self.message or str(exc)
+            return b""
+        return data if status == 200 else b""
+
+    def _more_screenscraper(self, games: list) -> None:
+        """[(system for the label, medias)]: each game's best picture of each type first, then the next ones."""
+        lists = [(kind, system, media_variants(medias, kind)) for system, medias in games for kind in self.kinds]
+        for turn in range(max((len(pics) for _k, _s, pics in lists), default=0)):
+            for kind, system, pics in lists:
+                if self._full():
+                    return
+                if turn < len(pics):
+                    region, url = pics[turn]
+                    self._add(kind, region, self._get(_smaller(url)), system)
+
+    def _more_libretro(self, system: str, stem: str, between=lambda: None, port: bool = False) -> None:
+        """libretro's front boxes: this game's and the other regions' under the same name. `between`: called before each. A
+        port's are labelled with the system, as ScreenScraper's are."""
+        if "box-2D" not in self.kinds or system not in LIBRETRO_SYSTEMS:
+            return
+        tries = [(next((r for r, tag in REGION_TAGS if tag in stem), ""), stem)]
+        if system not in NO_REGION_SETS:
+            name = stem.split(" (", 1)[0]
+            tries += [(r, f"{name} {tag}") for r, tag in REGION_TAGS if tag not in stem]
+            if self.ss is None:                 # (ScreenScraper has every region)
+                tries += [(r, f"{name} {tag}") for r, tag in LONG_TAGS if tag not in stem]
+        long, had = {f"{name} {tag}" for _r, tag in LONG_TAGS} if len(tries) > 1 else set(), set()
+        for region, title in tries:
+            if title in long and region in had:
+                continue
+            between()
+            if self._full():
+                return
+            try:
+                data = self.libretro.fetch(system, title, Libretro.BOXART)
+            except ScrapeError as exc:
+                log.warning("one picture not fetched: %s", exc)
+                self.message = self.message or str(exc)
+                continue
+            if data:
+                had.add(region)
+                self._add("box-2D", region, data, system if port else "")
+
+    def _run_more(self) -> None:
+        from . import looks, port_origins       # (looks needs pygame: only here, never at start-up)
+        game = self.game
+        self._looks = looks.Looks()
+        self._had()
+        if not port_origins.is_candidate(game):
+            self._console_game(game.system.id, rom_stem(game.path))
+            return
+        games = []
+        try:
+            if self.ss:
+                games = port_origins.every(game, self.ss)
+        except (StopScraping, ScrapeError) as exc:          # (refused, or no answer: libretro is still asked)
+            self._no_screenscraper(exc)
+        self._more_screenscraper(games)
+        if self._full():
+            return
+        match = port_origins.find(game, None, self.libretro, asked=bool(self.ss))
+        if match is not None:
+            self._more_libretro(match.system, match.libretro, port=True)
+        elif not self.ss and not self.sgdb_key and not any(systems for _stem, systems in port_origins.game_files(game)):
+            self.needs = needs_account()
+
+    def _no_screenscraper(self, exc) -> None:
+        log.warning("ScreenScraper: %s", exc)
+        self.message = str(exc)
+
+    def _console_game(self, system: str, stem: str) -> None:
+        """libretro's boxes show while ScreenScraper is still looking the game up (SP 5, 2026-12-22: 22 s for one answer). Its
+        pictures are fetched as soon as it has answered, on this thread like the others: never two writers."""
+        if not (self.ss and system in SS_SYSTEMS):
+            self._more_libretro(system, stem)
+            return
+        answered, got, taken = threading.Event(), [], []
+
+        def ask():
+            try:
+                got.append(self.ss.medias(system, rom_info(self.game.path, system)))
+            except Exception as exc:            # (raised again below, on the fetch's own thread)
+                got.append(exc)
+            answered.set()
+
+        def take():
+            if taken or not answered.is_set():
+                return
+            taken.append(True)
+            if isinstance(got[0], (StopScraping, ScrapeError)):      # (refused, or no answer: libretro's stay)
+                self._no_screenscraper(got[0])
+            elif isinstance(got[0], Exception):
+                raise got[0]
+            else:
+                self._more_screenscraper([("", got[0])])
+        threading.Thread(target=ask, name="poster-lookup", daemon=True).start()
+        self._more_libretro(system, stem, take)
+        while not answered.wait(0.2):
+            if self._cancel.is_set():
+                return
+        take()
+
+    def _more_fan_made(self) -> None:
+        """SteamGridDB's posters and backgrounds, with the person's own key only (skipped without a word otherwise)."""
+        if not self.sgdb_key or self._stop_now():
+            return
+        try:
+            from . import sgdb_art
+        except ImportError:                     # (taken out: sgdb_art.py)
+            return
+        try:
+            for kind, data in sgdb_art.Client(self.sgdb_key, stopped=self._stop_now).pictures(sgdb_art.names_of(self.game)):
+                self._add(kind, "", data)
+        except sgdb_art.Error as exc:
+            log.warning("%s", exc)
+            self.message = self.message or str(exc)
 
     def _save(self, kind: str, data: bytes) -> None:
         ext = image_ext(data)
         if not ext:
             return
+        with self._writing:
+            if not self._cancel.is_set():
+                self._write(kind, ext, data)
+
+    def _write(self, kind: str, ext: str, data: bytes) -> None:
         self.dest.mkdir(parents=True, exist_ok=True)
         target = self.dest / (kind + ext)
         tmp = self.dest / (kind + ext + ".part")
@@ -930,41 +1173,54 @@ class ArtFetch(threading.Thread):
                 (self.dest / (kind + other)).unlink(missing_ok=True)
         self.found[kind] = target
 
+    def _run_one(self) -> None:
+        """The best picture of each kind asked for."""
+        from . import port_origins
+        game = self.game
+        system, stem, medias = game.system.id, rom_stem(game.path), None
+        if port_origins.is_candidate(game):     # a port named as a console game: that game's pictures (owner 2026-12-22)
+            try:
+                match = port_origins.find(game, self.ss, self.libretro)
+            except StopScraping as exc:
+                log.warning("ScreenScraper stopped (%s): libretro only", exc)
+                self.message = str(exc)
+                match = port_origins.find(game, None, self.libretro)
+            if match is None:
+                system, medias = "", []
+            else:
+                system, medias = match.system, match.medias
+                stem = match.libretro or f"{match.name} (USA)"
+        elif self.ss and system in SS_SYSTEMS:
+            try:
+                medias = self.ss.medias(system, rom_info(game.path, system))
+            except StopScraping as exc:
+                log.warning("ScreenScraper stopped (%s): libretro only", exc)
+                self.message, medias = str(exc), []
+        for kind in self.kinds:
+            if self._cancel.is_set() or not medias:
+                break
+            media, data = fetch_media(self.get, medias, (kind,), game.key)
+            if media:
+                self._save(kind, data)
+        for kind in self.kinds:
+            if self._cancel.is_set() or kind in self.found or kind not in LIBRETRO_KINDS or not system:
+                continue
+            data = self.libretro.fetch(system, stem, LIBRETRO_KINDS[kind])
+            if data:
+                self._save(kind, data)
+
     def run(self):
         game = self.game
-        from . import port_origins
         try:
-            system, stem, medias = game.system.id, rom_stem(game.path), None
-            if port_origins.is_candidate(game):     # a port named as a console game: that game's pictures (owner 2026-12-22)
-                try:
-                    match = port_origins.find(game, self.ss, self.libretro)
-                except StopScraping as exc:
-                    log.warning("ScreenScraper stopped (%s): libretro only", exc)
-                    self.message = str(exc)
-                    match = port_origins.find(game, None, self.libretro)
-                if match is None:
-                    system, medias = "", []
-                else:
-                    system, medias = match.system, match.medias
-                    stem = match.libretro or f"{match.name} (USA)"
-            elif self.ss and system in SS_SYSTEMS:
-                try:
-                    medias = self.ss.medias(system, rom_info(game.path, system))
-                except StopScraping as exc:
-                    log.warning("ScreenScraper stopped (%s): libretro only", exc)
-                    self.message, medias = str(exc), []
-            for kind in self.kinds:
-                if self._cancel.is_set() or not medias:
-                    break
-                media, data = fetch_media(self.get, medias, (kind,), game.key)
-                if media:
-                    self._save(kind, data)
-            for kind in self.kinds:
-                if self._cancel.is_set() or kind in self.found or kind not in LIBRETRO_KINDS or not system:
-                    continue
-                data = self.libretro.fetch(system, stem, LIBRETRO_KINDS[kind])
-                if data:
-                    self._save(kind, data)
+            if self.more:
+                from . import give_way
+                with give_way.working():        # (the picker is being drawn meanwhile)
+                    self._run_more()
+                    self._more_fan_made()
+                from . import game_memory
+                game_memory.trim()             # (what opening the pictures took goes back to the system)
+            else:
+                self._run_one()
         except (ScrapeError, OSError) as exc:
             log.warning("art for %s failed: %s", game.key, exc)
             self.message = self.message or str(exc)
@@ -981,8 +1237,10 @@ class ArtFetch(threading.Thread):
                 log.exception("ArtFetch on_done failed")
 
 
-def fetch_art(app, game, kinds, dest: Path, on_done=None) -> ArtFetch:
-    """Start an ArtFetch with the app's accounts and settings; returns the running thread."""
-    job = ArtFetch(game, kinds, dest, app.accounts, id_only=getattr(app.cfg, "ss_id_only", False), on_done=on_done)
+def fetch_art(app, game, kinds, dest: Path, on_done=None, more: bool = False) -> ArtFetch:
+    """Start an ArtFetch with the app's accounts and settings; returns the running thread. The poster picker (`more`) asks
+    ScreenScraper without a sign-in only when poster_guest_art says so, never because of the ss_id_only test."""
+    guest = getattr(app.cfg, "poster_guest_art", False) or (not more and getattr(app.cfg, "ss_id_only", False))
+    job = ArtFetch(game, kinds, dest, app.accounts, on_done=on_done, more=more, id_only=guest)
     job.start()
     return job

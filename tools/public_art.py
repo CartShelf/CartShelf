@@ -2,10 +2,10 @@
 (2026-11-22, owner via the manager: the first README GIFs showed "SUPER NINTENDO", "GENESIS",
 "GAME BOY ADVANCE" on the shells).
 
-Owner rule since 2026-11-22: ONE icon set for every build, CartShelf wording only. Shell Studio's
-renderer never draws a wording line that holds a brand word (render.BRANDS), so a cart or console icon
-freshly rendered from its spec is brand-free by construction. What can still leak is a STALE picture:
-one exported before that rule, or edited by hand. check(...) therefore re-renders every spec-made cart
+Owner rule for carts and discs since 2026-12-22: words only where the real one has them, the real words, in our own
+type (assets/shells/<media>.logo.json); everything else is blank plastic. Console icons keep the 2026-11-22 rule: ONE
+icon set for every build, CartShelf wording only (the renderer never draws a spec line that holds a brand word,
+render.BRANDS). What can still leak is a STALE picture: one exported before those rules, or edited by hand. check(...) therefore re-renders every spec-made cart
 (assets/shells/*.json -> assets/carts/<media>.png) and console icon (assets/console_shells ->
 assets/consoles_drawn/<system id>.png) in memory and refuses any file that no longer matches its spec;
 it also refuses other picture folders, the owner's own console photos and Skraper whole-cart photos.
@@ -38,7 +38,7 @@ def spec_media() -> dict:
     """media -> spec path, for every Shell Studio cart spec."""
     out = {}
     for path in sorted(SHELLS.glob("*.json")):
-        if path.name.endswith(".logo.json"):         # a shape's optional top-band logo (lit.py), not a spec
+        if path.name.endswith(".logo.json"):         # the real cart's words (lit.logo_wording), not a spec
             continue
         spec = json.loads(path.read_text(encoding="utf-8"))
         out[spec.get("media") or path.stem] = path

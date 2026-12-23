@@ -6,6 +6,7 @@
   100.0
  ],
  "px_per_mm": 4,
+ "edge_mm": 1.9,
  "colour": "#3a3e4a",
  "style": "flat",
  "shading": {

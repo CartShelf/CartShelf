@@ -4,7 +4,9 @@ their own thread in the app."""
 import json
 import os
 import sys
+import random
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -41,7 +43,8 @@ class Fetch:
         for kind in kinds:
             if kind in self.sizes:
                 self.dest.mkdir(parents=True, exist_ok=True)
-                self.found[kind] = Path(picture(self.dest / (kind + ".png"), *self.sizes[kind]))
+                hue = [(60, 200, 60), (60, 60, 200), (200, 200, 60), (60, 200, 200), (200, 60, 200)][list(self.sizes).index(kind) % 5]
+                self.found[kind] = Path(picture(self.dest / (kind + ".png"), *self.sizes[kind], hue))   # (each its own look)
         self.finished = True
 
     def cancel(self):
@@ -156,7 +159,7 @@ class Tests(unittest.TestCase):
     def fetching(self, made):
         from cartshelf import scraper
 
-        def fake(app_, game, kinds, dest, on_done=None):
+        def fake(app_, game, kinds, dest, on_done=None, more=False):
             job = Fetch(dest, {"box-2D": (512, 512), "ss": (240, 160), "support-2D": (300, 310), "fanart": (500, 400)})
             made.append(kinds)
             job.run(kinds)
@@ -190,7 +193,7 @@ class Tests(unittest.TestCase):
         poster_pick.action(app, "a")
         self.assertEqual(flow.stage, "art")
         names = [c[0] for c in flow.cands]
-        self.assertEqual(names, ["Box art", "Box art", "Background art"])   # never a screenshot or a cart / disc picture
+        self.assertEqual(names, ["Box art", "Box art", "Background"])   # never a screenshot or a cart / disc picture
         poster_pick.action(app, "b")                                        # back to the styles, the fetch kept
         self.assertEqual(flow.stage, "style")
         poster_pick.action(app, "a")
@@ -241,6 +244,227 @@ class Tests(unittest.TestCase):
         poster_pick.poll(app)
         self.settle(flow)
         self.assertEqual(flow.note, "No new pictures: no answer from the internet")      # never an address on screen
+
+    def test_pictures_show_as_they_arrive_and_the_chosen_one_stays(self):
+        g = self.game()
+        app, ed = self.app(g)
+        app.cfg.data_dir = None
+        poster_pick.action(app, "a")
+        app.cfg.data_dir = self.data
+        flow = app.poster_pick
+        self.settle(flow)
+        flow.style_sel = [s for s, _ in flow.styles].index("")
+        poster_pick.action(app, "a")
+        flow.stage, flow.shape = "art", ""
+        flow.cands, flow.sel = list(dict(flow.styles)[""]), 0
+        chosen = flow.cands[0][1]
+        job = flow.job = Fetch(poster_pick.fetch_dir(self.data, g.key), {k: (512, 512) for k in ("box-2D~us", "box-2D~jp", "fanart~@pc")})
+        app.poster_pick = flow
+        job.run(["box-2D~jp"])
+        job.finished = False                                                # still going
+        poster_pick.poll(app)
+        self.settle(flow)
+        self.assertIs(flow.job, job)
+        self.assertIn("1 so far", flow.note)
+        self.assertEqual(flow.cands[flow.sel][1], chosen)
+        job.run(job.sizes)
+        poster_pick.poll(app)
+        self.settle(flow)
+        self.assertIsNone(flow.job)
+        self.assertEqual(flow.cands[flow.sel][1], chosen)
+        self.assertEqual([c[0] for c in flow.cands][-3:], ["Box art, USA", "Box art, Japan", "Background, PC"])
+
+    def test_while_still_looking_it_says_so_and_one_picture_is_not_taken_at_once(self):
+        g = SimpleNamespace(key="gba:Kirby.gba", title="Kirby", label=self.box, choices=(), system=None, path="/x/Kirby.gba")
+        app, ed = self.app(g)
+        app.cfg.data_dir = None
+        poster_pick.action(app, "a")
+        flow = app.poster_pick
+        self.settle(flow)
+        flow.job = SimpleNamespace(finished=False, found={}, message="", cancel=lambda: None)      # the sites haven't answered yet
+        said, was = [], poster_pick._veil
+        self.addCleanup(setattr, poster_pick, "_veil", was)
+        poster_pick._veil = lambda c, f, b, title, note: said.append(note)
+        c = pygame.Surface((720, 480))
+        draw = lambda: (poster_pick.draw_styles if flow.stage == "style" else poster_pick.draw_art)(c, flow, c, lambda *a: None)    # noqa: E731
+        draw()
+        self.assertIn("Getting more art", said[-1])
+        poster_pick.action(app, "a")                                        # one picture so far: its page, not straight to the wall
+        self.assertEqual((flow.stage, len(flow.cands)), ("art", 1))
+        draw()
+        self.assertIn("still looking", said[-1])
+        flow.job = None
+        draw()
+        self.assertEqual(said[-1], "1 picture fits this style")
+
+    def nothing_app(self, needs):
+        """The picker open on a game without any picture, its fetch just ended with `needs`."""
+        from cartshelf import scraper
+        from cartshelf.accounts import Accounts
+        g = SimpleNamespace(key="ports:Game.sh", title="Game", label=None, choices=(), system=None, path="/x/Game.sh")
+        app, _ed = self.app(g)
+        app.accounts, app.menu, app.entry, app.fetches = Accounts(path=self.data / "accounts.json"), None, None, []
+        app.cfg.roms_dir = str(self.data / "roms")
+
+        def fake(app_, game, kinds, dest, on_done=None, more=False):
+            app.fetches.append(game.key)
+            return SimpleNamespace(finished=True, found={}, message="No pictures found for Game", needs=needs, cancel=lambda: None)
+        self.addCleanup(setattr, scraper, "fetch_art", scraper.fetch_art)
+        scraper.fetch_art = fake
+        poster_pick.action(app, "a")
+        self.turn(app)
+        return app, app.poster_pick
+
+    def turn(self, app):
+        poster_pick.poll(app)
+        self.settle(app.poster_pick)
+
+    def shown(self, flow):
+        """(the large words, the button, the hints) of the page as drawn."""
+        from unittest import mock
+        words, buttons, keys = [], [], []
+        c = pygame.Surface((720, 480))
+        with mock.patch.object(poster_pick, "text", side_effect=lambda size, t, col: words.append((size, t)) or pygame.Surface((9, 9))), \
+                mock.patch.object(poster_pick.ml, "ask_button", side_effect=lambda _c, r, t, *a: buttons.append(t)):
+            poster_pick.draw_styles(c, flow, c, lambda _c, pairs: keys.extend(pairs))
+        return " ".join(t for size, t in words if size >= poster_pick.P(20)), buttons, keys
+
+    def test_nothing_found_is_said_large_and_a_tries_again(self):
+        app, flow = self.nothing_app("")
+        words, buttons, keys = self.shown(flow)
+        self.assertIn("No art for this game yet", words)
+        self.assertEqual((buttons, keys), (["Try again"], [("A", "Try again"), ("B", "Another game")]))
+        for a in ("a", "x"):
+            poster_pick.action(app, a)
+            self.turn(app)
+        self.assertEqual((len(app.fetches), app.menu), (3, None))
+
+    def test_a_port_that_needs_an_account_opens_accounts_and_comes_back(self):
+        app, flow = self.nothing_app("Add an account")
+        words, buttons, keys = self.shown(flow)
+        self.assertIn("No art for this port yet Add an account", words)
+        self.assertEqual((buttons, keys), (["Open Accounts"], [("A", "Open Accounts"), ("B", "Another game")]))
+        poster_pick.action(app, "x")                          # nothing to ask: no search
+        poster_pick.action(app, "a")
+        self.assertEqual([i.label for i in app.menu.items], ["ScreenScraper", "SteamGridDB key"])
+        for a in ("a", "b", "left"):                           # the presses are the menu's now
+            self.assertFalse(poster_pick.action(app, a))
+        app.menu = None                                         # closed with nothing added: the same page, no search
+        self.turn(app)
+        self.assertEqual((flow.stage, flow.game.title, len(app.fetches)), ("style", "Game", 1))
+        poster_pick.action(app, "a")
+        app.accounts.sgdb_key = "not-a-real-key"
+        self.turn(app)
+        self.assertEqual(len(app.fetches), 1)                   # (not before Accounts is closed)
+        app.menu = None
+        for _ in range(4):                                      # looked for again by itself, once
+            self.turn(app)
+        self.assertEqual((flow.stage, flow.game.title, len(app.fetches)), ("style", "Game", 2))
+
+    def test_leaving_a_game_lets_go_of_its_pictures(self):
+        from cartshelf import looks, versions
+        pic = Path(self.data) / "a.png"
+        pygame.image.save(self.busy(1), str(pic))
+        looks.Looks().new_file(pic)
+        versions.same_files(pic, pic)
+        poster_look._make_preview((poster_look.PREVIEW, str(pic), 60, 1, "square"))
+        kept = (looks._files, versions._grids, versions._pairs, poster_look._previews, poster_look._opened)
+        self.assertTrue(all(kept))
+        poster_pick._stop(poster_pick.Flow(None, None, "shelf"))
+        self.assertFalse(looks._files or versions._grids or versions._pairs or poster_look._previews or str(pic) in poster_look._opened)
+
+    def test_the_dimmed_wall_is_kept_until_the_wall_changes(self):
+        flow = poster_pick.Flow(None, None, "shelf")
+        c, wall = pygame.Surface((720, 480)), pygame.Surface((720, 480))
+        wall.fill((200, 200, 200))
+        poster_pick._veil(c, flow, wall, "A", "b")
+        kept = flow.dimmed[1]
+        poster_pick._veil(c, flow, wall, "A", "c")
+        self.assertIs(flow.dimmed[1], kept)
+        self.assertLess(c.get_at((5, 300))[0], 100)
+        poster_pick._veil(c, flow, wall.copy(), "A", "c")
+        self.assertIsNot(flow.dimmed[1], kept)
+
+    @staticmethod
+    def busy(n, w=300, h=300):
+        return pygame.image.frombytes(random.Random(n).randbytes(w * h * 3), (w, h), "RGB")
+
+    def test_a_small_or_nearly_empty_picture_goes_last(self):
+        got = Path(self.data)
+        pics = {"good": self.busy(1), "small": self.busy(2, 200, 120), "empty": pygame.Surface((1200, 400))}
+        for name, pic in pics.items():
+            pygame.image.save(pic, str(got / (name + ".png")))
+        later = {n: poster_pick._later((n, str(got / (n + ".png")), poster_pick.FETCHED, p.get_size(), "box-2D")) for n, p in pics.items()}
+        self.assertEqual(later, {"good": False, "small": True, "empty": True})
+        self.assertFalse(poster_pick._later(("own", str(got / "small.png"), "", (200, 120), "")))      # (the game's own: as it was)
+
+    def test_other_versions_of_a_painting_come_after_everything_else(self):
+        from unittest import mock
+        pics = [(n, "/x/" + n, poster_pick.FETCHED, (600, 900), k) for n, k in
+                (("Box art", "box-2D"), ("Poster", "sgdb-grid"), ("Poster 2", "sgdb-grid"), ("Poster 3", "sgdb-grid"), ("Back", "sgdb-hero"))]
+        with mock.patch("cartshelf.versions.groups", side_effect=lambda p, look: [0, 0, 2][:len(p)]):
+            got = poster_pick._versions_last(pics, pics)
+            fit = poster_pick._versions_last(pics[2:], pics)            # (the first one doesn't fit this style: the next stands for it)
+        self.assertEqual([c[0] for c in got], ["Box art", "Poster", "Poster 3", "Back", "Poster 2"])
+        self.assertEqual(got[-1][2], "Another version of Poster")
+        self.assertEqual([c[0] for c in fit], ["Poster 2", "Poster 3", "Back"])
+
+    def test_pictures_show_before_versions_are_told_and_new_ones_do_not_wait(self):
+        import threading
+        from unittest import mock
+        g = SimpleNamespace(key="gba:Game.gba", title="Game", label=None, choices=(), system=None, path="/x/Game.gba")
+        app, stopped, go, seen = SimpleNamespace(cfg=SimpleNamespace(data_dir=self.data)), [], threading.Event(), []
+        flow = poster_pick.Flow(None, None, "shelf")
+        flow.game = g
+
+        def tell(game, data_dir, stop):
+            go.wait(5)
+            stopped.append(stop())
+            return not stop()
+        with mock.patch.object(poster_pick, "survey", side_effect=lambda *_a: seen.append(1) or [("square", [(f"look {len(seen)}", "/x/a", "")])]), \
+                mock.patch.object(poster_pick, "tell_versions", side_effect=tell):
+            poster_pick._look(app, flow)
+            first = flow.looking
+            for _ in range(500):
+                if flow.styles:
+                    break
+                time.sleep(0.01)
+            self.assertEqual(flow.styles[0][1][0][0], "look 1")
+            self.assertTrue(first.is_alive())
+            self.assertFalse(flow.busy)                     # (nothing the player waits for)
+            poster_pick._look(app, flow)                   # another picture came
+            second = flow.looking
+            go.set()
+            first.join(5)
+            second.join(5)
+        self.assertEqual(sorted(stopped), [False, True])       # the first one gave up, the second one sorted
+        self.assertEqual(len(seen), 3)
+
+    def test_fetched_art_without_a_title_goes_last(self):
+        from unittest import mock
+        from cartshelf import smart_crop
+        g = SimpleNamespace(key="gba:Game.gba", title="Game", label=None, choices=(), system=None, path="/x/Game.gba")
+        got = poster_pick.fetch_dir(self.data, g.key)
+        got.mkdir(parents=True)
+        for n, name in enumerate(("box-2D", "fanart", "sgdb-grid", "sgdb-grid~2", "sgdb-grid~3")):
+            pygame.image.save(self.busy(n), str(got / (name + ".png")))
+        seen = {"box-2D": None, "fanart": None, "sgdb-grid": None, "sgdb-grid~2": "unsure", "sgdb-grid~3": [0, 0, 1, 1]}
+        with mock.patch.object(smart_crop, "known", side_effect=lambda p: {"b": 0, "t": seen[Path(p).stem]}), \
+                mock.patch.object(poster_pick, "fits", return_value=True), mock.patch("cartshelf.looks.Looks.new_file", return_value=True):
+            names = [c[0] for c in poster_pick.candidates(g, "square", self.data)[0]]
+        self.assertEqual(names, ["Box art", "Fan-made poster 2", "Fan-made poster 3", "Background", "Fan-made poster"])
+
+    def test_the_style_page_says_what_the_picture_is(self):
+        from unittest import mock
+        flow = poster_pick.Flow(None, None, "shelf")
+        flow.game, flow.stage = SimpleNamespace(title="Game"), "style"
+        c, words = pygame.Surface((720, 480)), []
+        for pics in ([("Fan-made poster", "/x/a.png", "")], [("Box art, Japan", "/x/b.png", ""), ("Background", "/x/c.png", "")]):
+            flow.styles = [("square", pics)]
+            with mock.patch.object(poster_pick, "text", side_effect=lambda size, t, col: words.append(t) or pygame.Surface((9, 9))):
+                poster_pick.draw_styles(c, flow, c, lambda *_a: None)
+        self.assertIn("Fan-made poster  -  the only picture for this style", words)
+        self.assertIn("Box art, Japan  -  the first of 2 pictures for this style", words)
 
     def test_a_ports_own_picture_is_not_called_box_art(self):
         g = SimpleNamespace(key="ports:Game.sh", title="Game", label=self.wide, choices=(("art", self.wide),), system=None, path="/x/Game.sh")
@@ -317,6 +541,53 @@ class Tests(unittest.TestCase):
         poster_pick.draw_art(c, app.poster_pick, c.copy(), desk_look._hints)
 
 
+class PreviewTests(unittest.TestCase):
+    """The picker's previews: made on the poster thread, only those that show, never handed over while still being read."""
+
+    def setUp(self):
+        pygame.init()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.pic = str(Path(self.tmp.name) / "a.png")
+        s = pygame.Surface((90, 60))
+        s.fill((200, 40, 40))
+        pygame.image.save(s, self.pic)
+        poster_look.clear()
+        self.addCleanup(poster_look.clear)
+
+    def test_it_fills_its_square_in_every_style(self):
+        for shape in poster_look.SHAPES:
+            w, h = poster_look.preview(self.pic, shape, 100).get_size()
+            self.assertLessEqual(max(w, h), 100, shape)
+            self.assertGreaterEqual(max(w, h), 94, shape)
+
+    def test_made_on_the_thread_with_its_shadow_before_it_is_shown(self):
+        done, was = [], poster_look._shadow
+        self.addCleanup(setattr, poster_look, "BACKGROUND", False)
+        self.addCleanup(setattr, poster_look, "_shadow", was)
+        poster_look.BACKGROUND = True
+
+        def shadow(s):
+            done.append((threading.current_thread().name, bool(poster_look._previews)))
+            return was(s)
+        poster_look._shadow = shadow
+        card = poster_look.preview(self.pic, "", 80)
+        self.assertLessEqual(max(card.get_size()), 80)
+        for _ in range(200):
+            if poster_look._previews and not poster_look.making():
+                break
+            time.sleep(0.01)
+        self.assertEqual(done, [("posters", False)])
+        self.assertIsNot(poster_look.preview(self.pic, "", 80), card)
+
+    def test_only_the_tiles_that_show_are_asked_for(self):
+        asked = []
+        tile = pygame.Surface((10, 10))
+        tiles = [(lambda i=i: asked.append(i) or tile, str(i)) for i in range(30)]
+        poster_pick._row(pygame.Surface((720, 480)), tiles, 15, 60, 5, 40)
+        self.assertEqual(asked, [13, 14, 15, 16, 17])
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -349,7 +620,7 @@ class NoOverlapTests(unittest.TestCase):
         """SP 6 t1: X on a Framed tall poster seemed to do nothing (Framed wide, next, would have overlapped its neighbour)."""
         from cartshelf import desk_look
         tall = desk.Placement("poster:r", 300, 200, 0, False, 1.0, "frame_tall")
-        half = desk_look.placed("poster:r", 0, False, 1.0, "frame_tall", "").get_width() // 2
+        half = desk_look.placed("poster:r", 0, 1.0, "frame_tall", "").get_width() // 2
         e = self.ed([tall, desk.Placement("heart", 300 + half + 40, 200)])
         e.selected = 0
         e.action("a")
@@ -386,7 +657,7 @@ class NoOverlapTests(unittest.TestCase):
     def test_round_shapes_count_as_round(self):
         from cartshelf import desk_look
         rec = desk.Placement("poster:r", 300, 200, 0, False, 1.0, "record")
-        half = desk_look.placed("poster:r", 0, False, 1.0, "record", "").get_width() // 2
+        half = desk_look.placed("poster:r", 0, 1.0, "record", "").get_width() // 2
         corner = desk.Placement("heart", 300 + half + 22, 200 + half + 22)      # inside the record's square, outside its circle
         self.assertEqual(self.ed([rec, corner])._overlap(1), 0)
         square = desk.Placement("poster:r", 300, 200, 0, False, 1.0, "frame")

@@ -53,7 +53,7 @@ class BarTests(Base):
     def test_nothing_chosen_is_as_drawn(self):
         for sid in bars.CONSOLE_BARS:
             bars.CHOSEN[0] = None
-            plain = {k: pixels(v) for k, v in bars._console_layers(sid).items() if k in ("back", "front", "plugged")}
+            plain = {k: pixels(bars._console_layers(sid)[k]) for k in ("back", "front", "plugged")}
             self.clear()
             for th in (NONE, SimpleNamespace(bar_style="system"), SimpleNamespace(bar_style="system", console_systems="?"),
                        SimpleNamespace(bar_style="system", console_systems={sid: "?"}), theme(sid, "red"), theme(sid, None), theme(sid, "#12345"),
@@ -62,7 +62,7 @@ class BarTests(Base):
                 bars.CHOSEN[0] = th
                 self.assertIs(bars.spec_of(sid), bars.CONSOLE_BARS[sid])
                 self.assertNotIn("battery", got)
-            self.assertEqual({k: pixels(v) for k, v in bars._console_layers(sid).items() if k in plain}, plain, sid)
+            self.assertEqual({k: pixels(bars._console_layers(sid)[k]) for k in plain}, plain, sid)
 
     def test_a_colour_is_that_console_only_and_both_stay_ready(self):
         th = theme("n64", "#c9a445")

@@ -95,6 +95,25 @@ class Loop(unittest.TestCase):
         f = self.fake / "games"
         return f.read_text().split() if f.exists() else []
 
+    def test_a_cartshelf_that_died_leaves_no_clock_behind(self):
+        """Killed or crashed at rest (or during a press) it can't put its CPU values back: the loop does, before anything else starts."""
+        cpu = self.tmp / "policy0"
+        cpu.mkdir()
+        top, low = cpu / "scaling_max_freq", cpu / "scaling_min_freq"
+        notes = self.tmpdir / "cartshelf_cpu_top", self.tmpdir / "cartshelf_cpu_floor"
+        for now, want in (("792000", "1512000"), ("1200000", "1200000")):      # the rest cap; someone else's later step stays
+            with self.subTest(now=now):
+                top.write_text(now + "\n")
+                low.write_text("1008000\n")
+                notes[0].write_text("1512000")
+                notes[1].write_text("480000")
+                self.assertEqual(self.run_loop(["exit 139"], CARTSHELF_CPU=self.posix(cpu)), 139)
+                self.assertEqual((top.read_text().strip(), low.read_text().strip()), (want, "480000"))
+                self.assertFalse(any(n.exists() for n in notes))
+        top.write_text("792000\n")                                             # no note: not ours to touch
+        self.assertEqual(self.run_loop(["exit 0"], CARTSHELF_CPU=self.posix(cpu)), 0)
+        self.assertEqual(top.read_text().strip(), "792000")
+
     def test_a_kill_after_a_game_is_no_failed_return(self):
         # SP 2 2026-12-10: a runner's KILL ~20 s after a game wrote handoff-off; 137 / 143 are stops on purpose (custom.sh starts it again)
         for code in (137, 143):

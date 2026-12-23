@@ -372,11 +372,31 @@ def draw_menu_pieces() -> tuple:
     return out, meta
 
 
+def draw_port_pieces(ctl: dict) -> dict:
+    """A port's own rows (controls.port_holds, toggle_rows) with their help lines: for this game only, so in game.kit."""
+    from . import look
+    out = {}
+    if ctl.get("hold_info"):
+        rows = ctl.get("hold_rows") or []
+        for key, label, verb, pointer in rows:
+            for on in (0, 1):
+                out[f"ctl_hb_{key}_{on}"] = _see(look.ctl_hold_base(label, 1, bool(on)))
+            out[f"ctl_hw_{key}"] = _see(look.ctl_hold_words(verb, pointer, ctl.get("hold_game"), rows))
+        for name, words in look.hold_lines(ctl["hold_info"]).items():
+            out[f"ctl_h_{name}"] = _see(look.ctl_help("", words))
+    for key, label, words in ctl.get("toggle_rows") or ():
+        for value in (0, 1):
+            for on in (0, 1):
+                out[f"ctl_tg_{key}_{value}_{on}"] = _see(look.ctl_toggle_row(label, bool(value), bool(on)))
+        out[f"ctl_h_tog_{key}"] = _see(look.ctl_help("", words))
+    return out
+
+
 def ctl_words() -> dict:
     """What ctl.kit was drawn for: drawn again when the tab's words or chips change."""
     from . import controls, look, menu
     return {"help": dict(menu.CTL_HELP), "labels": ctl_labels(), "holds": {g: [list(r) for r in rows] for g, rows in
-            controls.HOLD_ROWS.items()}, "speed": {k: list(v) for k, v in controls.SPEEDS.items()}, "page": 4,   # 4: meta "hold_x"
+            controls.HOLD_ROWS.items()}, "speed": {k: list(v) for k, v in controls.SPEEDS.items()}, "page": 5,   # 4: meta "hold_x", 5: "ctl_xgame"
             "press": look.ctl_help_words("press_A")}      # (the "press_<button>" line is made in look.py: its change redraws too)
 
 
@@ -415,6 +435,7 @@ def draw_ctl_pieces() -> tuple:
             for on in (0, 1):
                 out[f"ctl_hb_{key}_{on}"] = _see(look.ctl_hold_base(label, 1, bool(on)))
             out[f"ctl_hw_{key}"] = _see(look.ctl_hold_words(verb, pointer, game))
+    out["ctl_xgame"] = _see(look.ctl_extra_head("This game"))
     for kind, (lo, hi, step, _unit, _d) in controls.SPEEDS.items():
         for v in range(lo, hi + 1, step):
             for on in (0, 1):
@@ -518,6 +539,13 @@ def prepare(data_dir, title: str, info: str, extra: dict | None = None, panel=No
     d = folder(data_dir)
     look = look_of(panel) + text_look()
     size = text_percent()
+    ctl = (extra or {}).get("controls") or {}
+    if ctl.get("hold_info"):           # a port's own hold rows: where their chips go (the watcher has no pygame to work it out)
+        try:
+            from . import look as _look
+            extra = {**extra, "controls": {**ctl, "hold_x": _look.hold_layout(ctl.get("hold_game"), ctl.get("hold_rows"))[0]}}
+        except Exception as exc:       # noqa: BLE001 - geom's place, never a failed launch
+            log.warning("in-game menu: hold rows not measured: %s", exc)
     try:
         d.mkdir(parents=True, exist_ok=True)
         tmp = d / (GAME + ".tmp")
@@ -541,6 +569,7 @@ def prepare(data_dir, title: str, info: str, extra: dict | None = None, panel=No
         if words:                      # this game's own line on the Achievements tab (the version RA supports): game.kit
             from . import look as _look
             game_pieces["ach_words"] = _see(_look.paragraph(str(words), ACH_LINES))
+        game_pieces.update(draw_port_pieces((extra or {}).get("controls") or {}))
         write(d / GAME_KIT, game_pieces)
         settings = (extra or {}).get("settings")
         if isinstance(settings, dict):              # Settings / Shortcuts tabs: drawn once per system's rows and look
@@ -1066,13 +1095,14 @@ def _ctl_extra(buf, stride, v, pieces, cm) -> None:
     """look.ctl_extra from the pieces."""
     from . import controls, geom
     sel, rows = v.get("sel"), v.get("hold_rows") or []
-    if rows:
-        _paste(buf, stride, "ctl_xhead", ROW_X, geom.CTL_EXTRA_HEAD_Y, pieces)
+    toggles = v.get("toggle_rows") or []
+    if rows or toggles:
+        _paste(buf, stride, "ctl_xhead" if rows else "ctl_xgame", ROW_X, geom.CTL_EXTRA_HEAD_Y, pieces)
     y = geom.CTL_EXTRA_TOP
     mid_off = CTL_ROW_PITCH // 2 - 2               # the Controls tab keeps 38 px rows (look.ctl_extra)
     labels = cm.get("labels", [])
     game = v.get("hold_game")
-    chip_x = (cm.get("hold_x") or {}).get(game) or geom.ctl_hold_at(game)[0]   # (Text size's place, drawn by CartShelf)
+    chip_x = v.get("hold_x") or (cm.get("hold_x") or {}).get(game) or geom.ctl_hold_at(game)[0]   # (Text size's place, drawn by CartShelf)
     for key, *_ in rows:
         _paste(buf, stride, f"ctl_hb_{key}_{int(sel == 'hold:' + key)}", ROW_X, y, pieces)
         if f"ctl_hw_{key}" in pieces:
@@ -1081,6 +1111,10 @@ def _ctl_extra(buf, stride, v, pieces, cm) -> None:
         name = "ctl_c_0_q" if state == "q" else (f"ctl_c_{labels.index(label)}_{state}" if label in labels else "")
         if name in pieces:
             _paste(buf, stride, name, ROW_X + chip_x, y + mid_off - pieces[name][1] // 2, pieces)
+        y += geom.CTL_EXTRA_PITCH
+    for key, *_ in toggles:
+        value, on = int(bool((v.get("toggles") or {}).get(key))), int(sel == "tog:" + key)
+        _paste(buf, stride, f"ctl_tg_{key}_{value}_{on}", ROW_X, y, pieces)
         y += geom.CTL_EXTRA_PITCH
     if v.get("speed") is not None:
         _paste(buf, stride, f"ctl_sp_{v.get('speed_kind', 'gptk')}_{int(v['speed'])}_{int(sel == 'speed')}", ROW_X, y, pieces)

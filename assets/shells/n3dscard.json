@@ -64,18 +64,6 @@
  "marks": [],
  "slot": "the sunken label recess",
  "mode": "rect",
- "wording": [
-  {
-   "text": "CartShelf",
-   "x": 16.5,
-   "y": 34.1,
-   "size": 1.6,
-   "colour": "#7a7e80",
-   "font": "plain",
-   "bold": true,
-   "italic": true
-  }
- ],
  "body_points": [
   [
    0.0,

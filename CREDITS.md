@@ -14,7 +14,9 @@ The pieces below are not CartShelf's own and keep their own licences.
 
 Every cart and disc picture (`assets/carts/`) is drawn in code by CartShelf (Shell Studio
 specs in `assets/shells/`, `tools/draw_*.py`, and the Deck-style Ports shell); each one's
-source is written in `assets/carts/carts.json`. None of them is AI art.
+source is written in `assets/carts/carts.json`. None of them is AI art. A cart shows words only
+where the real one has them (`assets/shells/*.logo.json`): set in our own type, no logo artwork.
+Those names are trademarks of their owners; CartShelf is not affiliated with or endorsed by them.
 
 No AI art is left in CartShelf (owner decision, 2026-11-21). The Adobe Firefly pictures used
 from 2026-11-20 were deleted on 2026-11-21: the Systems-page badges and console pictures
@@ -73,7 +75,7 @@ SDL2_ttf 2.24.0, WavPack 5.6.0 and libxmp 4.6.3 (the versions in pygame-ce's whe
 
 Box art from libretro's thumbnails (https://thumbnails.libretro.com and its GitHub copies), label art from ScreenScraper
 (https://www.screenscraper.fr), TheGamesDB (https://thegamesdb.net) and SteamGridDB (https://www.steamgriddb.com, the
-Scrape Helper, with your own key) when you download art. Their pictures belong to their owners and are never part of
+Scrape Helper and posters, with your own key) when you download art. Their pictures belong to their owners and are never part of
 CartShelf.
 <!-- /not in the Android app -->
 

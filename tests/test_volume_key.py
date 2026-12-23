@@ -4,6 +4,7 @@ volume-button / volume-button-release (as Knulli's: the held file, the first ste
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -45,7 +46,8 @@ class VolumeKeys(unittest.TestCase):
                         CARTSHELF_KEY_DOWN=str(d / "down"), CARTSHELF_KEY_UP=str(d / "up"),
                         CARTSHELF_VOLUME_BUTTON=str(bin_ / "volume-button"), CARTSHELF_VOLUME_BUTTON_RELEASE=str(bin_ / "volume-button-release"),
                         CARTSHELF_CLOCK=str(d / "clock"), CARTSHELF_LEVEL_BAR=str(d / "level-bar"),
-                        CARTSHELF_PROC=str(d / "proc"), CARTSHELF_LEVEL_NOTE=str(d / "level-note"))
+                        CARTSHELF_PROC=str(d / "proc"), CARTSHELF_LEVEL_NOTE=str(d / "level-note"),
+                        CARTSHELF_INPUTS=str(d / "no-inputs"))           # (never this PC's own keyboard)
         # The handlers' clock is a file here (CARTSHELF_CLOCK): which handler ran first decides, never how long this PC takes to start
         # a shell (33-72 ms idle, past the script's 0.3 s TAP window under load: the "6 != 1" flake of 2026-12-02). On the SP
         # triggerhappy starts both handlers at the same moment and dash starts in a few ms.
@@ -122,6 +124,73 @@ class VolumeKeys(unittest.TestCase):
         stopped = self.count()
         self.assertEqual(self.settle(0.8), stopped)              # no step after the release ...
         self.assertLessEqual(stopped - let_go, 1)                # ... but the one that may already have been on its way
+
+    def test_a_lost_release_ends_by_itself(self):
+        """SP 1, 2026-12-22: the release never came and volume-button repeated for two hours."""
+        self.env["CARTSHELF_HOLD_MAX"] = "1.5"
+        p = self.key("voldown")
+        p.wait(LONG)
+        self.assertTrue(self.until(lambda: self.count() >= 3))           # it repeats ...
+        self.assertTrue(self.until((self.steps.parent / "steps.end").exists))      # ... and is let go
+        self.assertFalse(self.held.exists())
+        self.assertFalse(Path(self.env["CARTSHELF_KEY_DOWN"]).exists())
+
+    def test_the_kernel_says_no_key_is_down(self):
+        """Ended as soon as the look at the input devices says so, long before the limit; a newer press is left alone."""
+        look = self.steps.parent / "look"
+        look.write_bytes(b"#!/bin/sh\nexit 0\n")
+        os.chmod(look, 0o755)
+        self.env["CARTSHELF_PYTHON"] = str(look)
+        t = time.monotonic()
+        self.key("voldown").wait(LONG)
+        self.assertTrue(self.until((self.steps.parent / "steps.end").exists))
+        self.assertLess(time.monotonic() - t, 14)
+        self.assertFalse(self.held.exists())
+
+    def test_the_look_itself(self):
+        """KEYS_UP with made-up devices: ends 0 soon after the key is up, waits while it is down, 3 when nothing answers."""
+        code = SCRIPT.read_text(encoding="utf-8").split("KEYS_UP='", 1)[1].split("'\n", 1)[0]
+        fake = ("import fcntl, sys, time\nt0 = time.monotonic()\nup = float(sys.argv.pop())\n"
+                "def ioctl(fd, c, b):\n    assert c == 0x80604518\n"
+                "    if time.monotonic() - t0 < up: b[14] = 4\nfcntl.ioctl = ioctl\n")
+        d = self.steps.parent / "inputs"
+        d.mkdir()
+
+        def run(up, limit="6"):
+            t = time.monotonic()
+            rc = subprocess.run([sys.executable, "-I", "-S", "-c", fake + code, str(d), limit, str(up)]).returncode
+            return rc, time.monotonic() - t
+        self.assertEqual(run(0)[0], 3)
+        (d / "event0").write_bytes(b"")
+        rc, took = run(0)
+        self.assertEqual(rc, 0)
+        self.assertLess(took, 5)
+        self.assertGreater(run(1.5)[1], 1.5)
+        self.assertGreater(run(99, "2")[1], 2.0)
+
+    def test_ordinary_presses_never_start_python(self):
+        look, asked = self.steps.parent / "look", self.steps.parent / "asked"
+        look.write_bytes(f"#!/bin/sh\n: > '{asked}'\n".encode())
+        os.chmod(look, 0o755)
+        self.env["CARTSHELF_PYTHON"] = str(look)
+        for _ in range(3):
+            self.key("volup").wait(LONG)                         # still down at its check: it would repeat
+            self.key("release").wait(LONG)
+            self.tick(100)
+        time.sleep(1.5)
+        self.assertFalse(asked.exists())
+
+    def test_the_limit_of_an_older_press_doesnt_end_a_newer_one(self):
+        self.env["CARTSHELF_HOLD_MAX"] = "1.5"
+        self.key("volup").wait(LONG)
+        self.key("release").wait(LONG)
+        self.assertTrue(self.until((self.steps.parent / "steps.end").exists))
+        self.tick(100)
+        self.env["CARTSHELF_HOLD_MAX"] = "30"
+        self.key("volup").wait(LONG)
+        time.sleep(1.8)                                                  # past the first press's limit
+        self.assertTrue(self.held.exists())
+        self.key("release").wait(LONG)
 
     def test_a_tap_long_after_the_last_release(self):
         self.key("release").wait(LONG)

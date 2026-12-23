@@ -3,7 +3,8 @@ chose mock-up A "free placement"). The UI session draws it all (desk_look.py: dr
 draw_editor); this file is how it works.
 
 - `Placement`: one sticker on the desk: which sticker, centre x / y (px, multiples of GRID), angle
-  (degrees, 15 deg steps), peel (corner folded back).
+  (degrees, 15 deg steps). `peel` is only carried: stickers could show a folded corner until 0.9.18 (removed, owner 2026-12-22);
+  a saved one is drawn flat and its value goes back to the file as it was.
 - `load` / `save`: <data_dir>/desk.json, its own file so theme presets never wipe the layout. What older builds don't know (sizes, the
   upright phone's own places: `Upright`, `load_upright`) is kept twice: under "more" there (so a backup carries it, also to an old build) and
   in desk_more.json, which an old build never touches: its save drops "more" from desk.json, the copy brings it back.
@@ -15,15 +16,15 @@ Buttons (agreed with the owner via the UI session):
   appears mid-desk, held (one already on the desk is lifted instead: each sticker once), Up / SELECT /
   B close the sheet.
 - Holding a sticker: D-pad moves it GRID px a press, faster while held down (crosses the desk in
-  about a second), L / R turn 15 deg, L2 / R2 smaller / bigger, X folds / unfolds the corner, A sets it down, Y removes it.
+  about a second), L / R turn 15 deg, L2 / R2 smaller / bigger, A sets it down, Y removes it.
 - Nothing held: D-pad selects the nearest sticker that way (Down past the lowest one opens the
-  sheet), A lifts the selected one, X peel, Y remove, SELECT opens the sheet.
+  sheet), A lifts the selected one, Y remove, SELECT opens the sheet.
 - B (sheet closed) or START: done; leaving saves if anything changed.
 
 Posters (owner, 2026-11-25; poster.py): the sheet's last tile, "Poster", opens the picker: "Rotating" first, then every game
 that has art of its own. Left / Right choose (L / R ten at a time), A puts it up (held, like a new sticker), B / Up back to the
-stickers. A poster is a placement named "poster:..." and moves, turns (5 deg steps), sizes and is removed like a sticker; it
-doesn't peel. Turning (owner, 2026-11-25: "rotate them if needed"): L / R as always, SELECT while holding one = straight again,
+stickers. A poster is a placement named "poster:..." and moves, turns (5 deg steps), sizes and is removed like a sticker.
+X = its next style; right after Y (Remove) X puts what was removed back. Turning (owner, 2026-11-25: "rotate them if needed"): L / R as always, SELECT while holding one = straight again,
 the mouse wheel over the editor turns the chosen one (pointer.py), two fingers on a phone as before. At most poster.MAX. Saved under "more" (an older build keeps them and shows none).
 PC and phone (landscape) only: `posters` False (the handheld, an upright phone's places) hides the tile.
 """
@@ -39,7 +40,7 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 STICKERS = ("heart", "star5", "rocket", "ghost", "alien")   # the owner-approved five, each once
-WINDOW = "window"    # the window light (window_light.py, owner 2026-12-21): on the sheet like a sticker, never turned or peeled
+WINDOW = "window"    # the window light (window_light.py, owner 2026-12-21): on the sheet like a sticker, never turned
 GRID = 8
 LEFT, RIGHT, TOP, BOTTOM = 40, 680, 40, 360    # centres: the whole sticker (~70 px) on screen, above the title line
 TURN = 15
@@ -52,7 +53,7 @@ GLIDE = ((0, GRID), (3, 2 * GRID), (6, 4 * GRID), (9, 6 * GRID))
 HELD_GAP = 0.15     # presses further apart than this are taps, not a held D-pad: the run starts over
 START = (360, 200)                                          # where a new sticker appears
 POSTER = "poster"                                           # the sheet's tile that opens the poster picker
-BEHIND = ("window",)                                        # behind everything: anything may sit on it (the window light, 3D room)
+BEHIND = ("window",)                                        # behind everything: anything may sit on it (the window light)
 STYLE = "style:"                                            # the style picker's items: "style:<shape>" (poster_look.SHAPES)
 GAME = "game:"         # the poster picker's "a game's art" item: the game first, then its styles (poster_pick.py, owner 12-22)
 POSTER_TURN = 5                                             # posters turn in smaller steps (owner: "rotate them if needed")
@@ -75,7 +76,7 @@ class Placement:
     x: int
     y: int
     angle: int = 0
-    peel: bool = False
+    peel: bool = False          # not drawn any more, only kept for the file
     size: float = 1.0
     shape: str = ""             # a poster's style (poster_look.SHAPES; "" = its art's own shape), owner 2026-12-21
     art: str = ""               # a poster's chosen picture (poster_pick.py; "" = its game's own art)
@@ -110,7 +111,7 @@ class Upright(Placement):
 
 
 def _still(p):
-    """The window light never turns or peels (owner 2026-12-21)."""
+    """The window light never turns (owner 2026-12-21)."""
     if p.sticker == WINDOW:
         p.angle, p.peel = 0, False
     return p
@@ -153,6 +154,27 @@ def _write(path: Path, what: dict) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(what, indent=1), encoding="utf-8")
     safe_fs.replace(tmp, path)   # retried: Windows may hold the file a moment
+
+
+def put_first(path: Path, placement) -> None:
+    """One sticker more in the file, under the others, and nothing else in it touched: for a change nobody asked for in an editor
+    (window_light.first_3d), where save() would drop what this build doesn't show. A file that can't be read stays as it is."""
+    from . import safe_fs
+    try:
+        raw = safe_fs.read_json(path)
+    except FileNotFoundError:
+        raw = {"version": 1}
+    except (OSError, ValueError) as exc:
+        log.warning("%s unreadable, left as it is: %s", path.name, exc)
+        return
+    if not isinstance(raw.get("stickers", []), list):
+        return
+    item = {k: v for k, v in asdict(placement).items() if k not in ("size", "shape", "art")}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write(path, {**raw, "stickers": [item, *raw.get("stickers", [])]})
+    except OSError as exc:
+        log.warning("%s not saved: %s", path.name, exc)
 
 
 def _list(items, kind, posters: bool = False) -> list:
@@ -246,7 +268,7 @@ class Editor:
         """`posters`: the game keys that have art, for the picker (poster.Source.order); None = no posters here (the handheld,
         an upright phone's places): the sheet has the stickers only."""
         self.clock = clock
-        self.window = window                      # the window light on the sheet: the 3D room only (window_light.follow)
+        self.window = window                      # the window light on the sheet: the house wall only (window_light.follow)
         self.field = field                        # an upright phone's free band (android/desk_touch.py); None = the desk as always
         self.kind = Placement if field is None else Upright
         self.start = START if field is None else (FULL // 2, FULL // 2)
@@ -272,6 +294,7 @@ class Editor:
         self.message = ""
         self.changed = False
         self._run = (None, 0, 0.0)                # (direction, presses in a row, when) for gliding
+        self._gone: list = []                     # [(place in the list, placement)] removed just now: X puts the last one back
 
     @property
     def chosen(self) -> Placement | None:
@@ -282,7 +305,7 @@ class Editor:
 
     @property
     def sheet_items(self) -> list:
-        """The sheet's tiles: the five stickers, the user's own (own_stickers.py), the window light (3D room), then "Poster" where posters can go."""
+        """The sheet's tiles: the five stickers, the user's own (own_stickers.py), the window light (house wall), then "Poster" where posters can go."""
         return list(STICKERS) + self.own + ([WINDOW] if self.window else []) + ([POSTER] if self.posters is not None else [])
 
     @property
@@ -330,6 +353,10 @@ class Editor:
         self.message = ""
         if a not in ("up", "down", "left", "right"):
             self._run = (None, 0, 0.0)
+        if a == "x" and self._gone:
+            return self._put_back()
+        if a != "y":                              # anything else goes on from here: X is the next style again
+            self._gone.clear()
         if a == "start":
             self.held, self.sheet = False, False
             return "close"
@@ -426,7 +453,7 @@ class Editor:
         elif a in ("l2", "r2"):
             self.resize(1 if a == "r2" else -1)
         elif a == "x":
-            self.fold()
+            self.next_style()
         elif a == "a":
             self.held = False
         elif a == "y":
@@ -450,7 +477,7 @@ class Editor:
         elif a == "a" and self.chosen is not None:
             self._lift()
         elif a == "x" and self.chosen is not None:
-            self.fold()
+            self.next_style()
         elif a == "y" and self.chosen is not None:
             self._remove()
         elif a == "select":
@@ -496,8 +523,8 @@ class Editor:
                 self.changed = self.changed or p.size != was
                 self.message = f"Size {round(p.size * 100)} %"
 
-    def fold(self):
-        """X: a sticker's corner peels; a poster (in the style editor) takes the next style."""
+    def next_style(self):
+        """X: a poster (in the style editor) takes the next style; nothing on a sticker."""
         from .poster import is_poster, is_rotating
         if self.chosen is not None and is_poster(self.chosen.sticker) and self.styles and not is_rotating(self.chosen.sticker):
             from .poster_look import SHAPES, SHAPE_NAMES
@@ -516,13 +543,6 @@ class Editor:
             else:
                 self.message = "No other style fits here: move it to more space"
                 log.info("poster style: none other fits without overlapping")
-        elif self.chosen is not None and is_poster(self.chosen.sticker):
-            self.message = "Posters lie flat"
-        elif self.chosen is not None and self.chosen.sticker == WINDOW:
-            self.message = "Light can't peel"
-        elif self.chosen is not None:
-            self.chosen.peel = not self.chosen.peel
-            self.changed = True
 
     def take(self, name: str):
         """The sticker on the sheet: added mid-desk, or chosen when it's on the desk already."""
@@ -606,13 +626,22 @@ class Editor:
         self.held = True
 
     def _remove(self):
-        self.placements.pop(self.selected)
+        self._gone.append((self.selected, self.placements.pop(self.selected)))
+        log.info("desk editor: %s removed", self._gone[-1][1].sticker)
         self.held = False
         self.changed = True
         self.selected = self._nearest_to(*self.start) if self.placements else None
         if not self.placements:
             self.sheet = True
-        self.message = "Removed"
+        self.message = "Removed" if self.field is not None else "Removed  (X: put it back)"
+
+    def _put_back(self):
+        """X right after Y: the last one removed, exactly as it was. Again: the one before it."""
+        at, p = self._gone.pop()
+        self.placements.insert(at, p)
+        self.selected, self.held, self.sheet, self.changed = at, False, False, True
+        self.message = "Back where it was"
+        log.info("desk editor: %s put back", p.sticker)
 
     def _nearest_to(self, x, y):
         return min(range(len(self.placements)),

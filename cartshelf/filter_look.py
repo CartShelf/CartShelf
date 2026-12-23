@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pygame
 
+from . import gpu_layers
 from .art import text
 from .scale import px as P
 
@@ -35,5 +36,5 @@ def draw_chip(c, words: str) -> None:
     """The gold chip top left of a filtered shelf."""
     t = text(P(15), words, INK)
     r = pygame.Rect(P(20), P(18), t.get_width() + P(26), P(30))
-    pygame.draw.rect(c, GOLD, r, border_radius=r.h // 2)
+    gpu_layers.sketch(c, r, lambda s, dx, dy: pygame.draw.rect(s, GOLD, r.move(dx, dy), border_radius=r.h // 2))
     c.blit(t, (r.x + P(13), r.centery - t.get_height() // 2))

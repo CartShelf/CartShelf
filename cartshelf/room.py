@@ -1,4 +1,5 @@
-"""The 3D room (owner, 2026-12-21, mock-ups B6/B7; 0.9.18): the house wall with a deep, lit shelf in front of it.
+"""The 3D look (owner, 2026-12-21, mock-ups B6/B7; a choice in 0.9.18, since 0.9.19 how CartShelf looks for everyone, owner
+2026-12-22: "like a new look"): the wall with a deep, lit shelf in front of it.
 
 What the owner picked: the house wall in its own paint, endless from left to right (no side walls, corners or ceiling); the carts face-on as
 always; a deep varnished shelf whose top face is seen from a little above, with a lit front lip; soft shadows behind the carts
@@ -6,34 +7,36 @@ and a faint reflection of each one in the varnish; one soft square of window lig
 item, window_light.py: it moves like a sticker, never turns, and removing it turns the light off); the console bottom as a solid
 block with its slot cut into the top (bars.py, TOP_H).
 
-Everything is drawn once: the shelf band (the wall's band with the shelf in it, opaque, one blit a frame, like still_band), each
-outline's shadow and the reflection of each picture (kept like wall_scene's shadows). Nothing is drawn per pixel per frame, so the
-CPU path and the GPU path draw the same thing at the same cost as Stationary edgeless plus one small blit per game.
+Everything is drawn once: the shelf band (the wall's band with the shelf in it, opaque, one blit a frame), each
+outline's shadow and the reflection of each picture. Nothing is drawn per pixel per frame, so the CPU path and the GPU path draw the
+same thing: one blit for the shelf and a few small ones per game.
 
-Stored as the house wall's Real shelf "room" (theme.wall_shelf); theme.real_shelf() reads it as "off" (no board, no brackets,
-nothing slides), so every place that treats Stationary edgeless leaves the room alone; theme.room() says it is on.
+Every background has this shelf, the same shadows and the 3D bottom bar: the house wall, the desks (behind it as a wall) and the plain wall
+(plank(): that wall has a colour per system, so its shelf is kept apart from it). Real shelf's three choices are three shapes of it:
+edgeless ("off"; 0.9.18's "room" too) = band(); stationary = band(ends=True), also one blit a frame; sliding = wall_scene.board, whose
+pieces come from board_strip(). Only the house wall has the window light.
 
 Units: handheld units (scale.px), like wall_scene."""
 from __future__ import annotations
 
 import random
+import math
 import weakref
 
 import pygame
 
-from . import scale
+from . import gpu_layers, scale
 from .scale import px as P
 from .scene import _shade, _vgrad
-from .wall_scene import FLOOR, _a, _grain_wrap, blur
+from .wall_scene import EDGE, FLOOR, FRONT, _a, _grain_wrap, blur
+from .wall_scene import TOP as BACK   # the top face's back edge (where it meets the wall); EDGE: its front edge, the lit lip; FRONT: its foot
 
-BACK = 322                  # the top face's back edge (where it meets the wall)
-EDGE = 352                  # its front edge, the lit lip
-FRONT = 382                 # the foot of the front face
 LIP = 2                     # rows of the lit lip
 UNDER = 26                  # the shelf's soft shadow on the wall below it
 DX, DZ, SOFT = 14, 10, 7    # a game's shadow on the wall: right, down, blur (the light: upper left, in front)
 DARK = 70                   # its darkness
 FOOT = 5                    # the dark line where a game stands on the varnish
+TURNED = .065               # the part of its width a turned game's edge stands in from its box at most (_reach)
 REFLECT = EDGE - FLOOR      # the reflection's rows (from the game's foot to the lip)
 REFLECT_A = 70              # its strength at the foot (fades to nothing at the lip)
 KEPT = 160
@@ -57,6 +60,7 @@ def _keep(store: dict, key, make):
 def forget() -> None:
     """A theme change: everything is made again when needed."""
     _bands.clear()
+    _planks.clear()
     _shadows.clear()
     _mirrors.clear()
     _biggest.clear()
@@ -67,39 +71,102 @@ def forget() -> None:
 
 # -- the shelf band (static) ---------------------------------------------------------------------------------------------------
 
-def band(back, wood, dy: int = 0) -> tuple:
+def band(back, wood, dy: int = 0, ends: bool = False) -> tuple:
     """(picture, y): the background's rows from just above the shelf's back edge to below its shadow, with the shelf drawn in. Made
-    once per wall / wood / floor; opaque, so a frame costs one plain blit."""
+    once per wall / wood / floor; opaque, so a frame costs one plain blit. `ends`: Stationary, both ends in view, on its brackets."""
     w, h = back.get_size()
-    key = (id(back), w, h, tuple(wood), dy, scale.S)
+    key = (id(back), w, h, tuple(wood), dy, scale.S, ends)
     got = _bands.get(key)
     if got is None:
         y0 = max(0, P(BACK) + dy - P(4))
         y1 = min(h, P(FRONT) + dy + P(UNDER))
-        pic = back.subsurface((0, y0, w, max(1, y1 - y0))).copy()
-        _draw_shelf(pic, wood, P(BACK) + dy - y0)
+        if ends:
+            from . import wall_scene as ws
+            whole = back.copy()
+            ws.board(whole, back, wood, P(ws.END), w - P(ws.END), 0, dy=dy)
+            y1 = min(h, P(FRONT) + dy + P(80))                            # (its brackets and its shadow on the wall reach lower)
+            pic = whole.subsurface((0, y0, w, max(1, y1 - y0))).copy()
+        else:
+            pic = back.subsurface((0, y0, w, max(1, y1 - y0))).copy()
+            _draw_shelf(pic, wood, P(BACK) + dy - y0)
         got = (pic.convert() if pygame.display.get_surface() else pic, y0)
         _bands.clear()                                                    # one at a time: a new wall, wood or floor replaces it
         _bands[key] = got
     return got
 
 
+_planks: dict = {}
+
+
+def plank(c, wood, dy: int = 0) -> None:
+    """The edgeless shelf on its own, for the plain wall (a picture per system: a band for each would be made at every shelf change):
+    the shelf opaque, the dark line above it and its shadow below see-through."""
+    w = c.get_width()
+    key = (w, tuple(wood), scale.S)
+    got = _planks.get(key)
+    if got is None:
+        shelf = pygame.Surface((w, P(FRONT) - P(BACK)))
+        _faces(shelf, wood, 0)
+        shown = pygame.display.get_surface()
+        _planks.clear()
+        got = _planks[key] = [(s.convert_alpha() if alpha else s.convert()) if shown else s
+                              for s, alpha in ((_seam(w), True), (shelf, False), (_under(w), True))]
+    y = P(BACK) + dy
+    c.blits(((got[0], (0, y - got[0].get_height())), (got[1], (0, y)), (got[2], (0, y + got[1].get_height()))), doreturn=False)
+
+
+def _under(w: int):
+    """The shelf's shadow on the wall below."""
+    under = _a(w, P(UNDER))
+    for y in range(P(UNDER)):
+        pygame.draw.line(under, (0, 0, 0, int(120 * (1 - y / P(UNDER)) ** 2)), (0, y), (w, y))
+    return under
+
+
+def _seam(w: int):
+    """The wall darkens just above the shelf (it meets the wall)."""
+    seam = _a(w, P(4))
+    for y in range(P(4)):
+        pygame.draw.line(seam, (0, 0, 0, int(60 * (y + 1) / P(4))), (0, y), (w, y))
+    return seam
+
+
+def _glow(w: int, th: int):
+    """The varnish catching the light, left of the middle."""
+    glow = _a(max(1, w // 8), max(1, th))
+    pygame.draw.ellipse(glow, (255, 236, 200, 46), (glow.get_width() * .08, th * .35, glow.get_width() * .55, th * .9))
+    return pygame.transform.smoothscale(pygame.transform.smoothscale(glow, (max(1, w // 40), max(1, th // 4))), (w, th))
+
+
+def board_strip(w: int, wood) -> tuple:
+    """(strip, its top face's rows, the dark line above it, the light on it) for wall_scene._pieces: the same shelf as a strip whose grain repeats without
+    a seam; the last two apart, as they stand still while the strip slides."""
+    th = P(EDGE) - P(BACK)
+    strip = pygame.Surface((w, P(FRONT) - P(BACK)))
+    _faces(strip, wood, 0, glow=False)
+    conv = (lambda s: s.convert_alpha()) if pygame.display.get_surface() else (lambda s: s)
+    return strip.convert() if pygame.display.get_surface() else strip, th, conv(_seam(w)), conv(_glow(w, th))
+
+
 def _draw_shelf(pic, wood, top: int) -> None:
+    w = pic.get_width()
+    pic.blit(_seam(w), (0, top - P(4)))
+    _faces(pic, wood, top)
+    pic.blit(_under(w), (0, top + P(FRONT) - P(BACK)))
+
+
+def _faces(pic, wood, top: int, glow: bool = True) -> None:
+    """The top face, the lit lip and the front face, from row `top`."""
     w = pic.get_width()
     rng = random.Random(21)
     th, fh = P(EDGE) - P(BACK), P(FRONT) - P(EDGE)
-    seam = _a(w, P(4))                                                    # the wall darkens just above the shelf (it meets the wall)
-    for y in range(P(4)):
-        pygame.draw.line(seam, (0, 0, 0, int(60 * (y + 1) / P(4))), (0, y), (w, y))
-    pic.blit(seam, (0, top - P(4)))
     face = pygame.Surface((w, th))                                        # the top face: darker at the back, lit at the front
     face.blit(_vgrad(w, th, _shade(wood, .46), _shade(wood, .92)), (0, 0))
     lay = _a(w, th)
     _grain_wrap(lay, rng, wood, int(110 * w / P(720)), 80, 420)
     face.blit(lay, (0, 0))
-    glow = _a(max(1, w // 8), max(1, th))                                 # the varnish catching the light, left of the middle
-    pygame.draw.ellipse(glow, (255, 236, 200, 46), (glow.get_width() * .08, th * .35, glow.get_width() * .55, th * .9))
-    face.blit(pygame.transform.smoothscale(pygame.transform.smoothscale(glow, (max(1, w // 40), max(1, th // 4))), (w, th)), (0, 0))
+    if glow:
+        face.blit(_glow(w, th), (0, 0))
     back_dark = _a(w, P(6))                                               # contact darkening where the top meets the wall
     for y in range(P(6)):
         pygame.draw.line(back_dark, (0, 0, 0, int(110 * (1 - y / P(6)) ** 2)), (0, y), (w, y))
@@ -114,13 +181,47 @@ def _draw_shelf(pic, wood, top: int) -> None:
     pic.fill(_shade(wood, 1.35), (0, top + th, w, max(1, P(1))))           # the rounded lip: lit, then turning away
     pic.fill(_shade(wood, 1.0), (0, top + th + max(1, P(1)), w, max(1, P(LIP) - P(1))))
     pic.fill(_shade(wood, .30), (0, top + th + fh - max(1, P(1)), w, max(1, P(1))))   # the underside's edge
-    under = _a(w, P(UNDER))                                               # the shelf's shadow on the wall below
-    for y in range(P(UNDER)):
-        pygame.draw.line(under, (0, 0, 0, int(120 * (1 - y / P(UNDER)) ** 2)), (0, y), (w, y))
-    pic.blit(under, (0, top + th + fh))
 
 
 # -- each game: its shadow and its reflection (made once per outline / picture) -------------------------------------------------
+
+def _middle(h: int) -> int:
+    """The row where the shadow of a game `h` tall is cut into an upper and a lower half: its own middle (it falls DZ lower than the
+    game), where a disc's is widest, so the halves meet without a step (_borrowed)."""
+    return min(h, round(h / 2) + P(DZ))
+
+
+def _reach(w: int) -> int:
+    """How far a shadow's sides go in under a game `w` wide: its soft edge, and the wall a turned one leaves free in its box. (A side
+    game stands turned by tilt3d.SIDE, more while it slides: at most 22 degrees, its far edge then .062 of the width further in. 0.9.19
+    thread, 2026-12-22: a light stripe stood between a side cart and its shadow.)"""
+    return max(P(2), math.ceil(w * TURNED))
+
+
+def _sides(flat, gx: int, gy: int, ww: int) -> list:
+    """The parts of a shadow's picture (`ww` wide) left and right of the game, from the picture's edge to a little under its outline
+    (_reach), as low bands of rows: so a disc's corners and the step in a GBA cart's sides have theirs too. (Without them the shadow
+    ended in a straight line at the box: 0.9.18, phone build thread 2026-12-22.) As few as fit: an eighth of the height each, those
+    alike in one. `flat`: the solid outline; `gx`, `gy`: the game's place on the picture."""
+    w, h = flat.get_size()
+    alike, under, mid = P(2), _reach(w), _middle(h)
+    under_left = min(under, P(DX - SOFT))                           # (the shadow falls to the right: further in is for nothing)
+    edges = sorted({*range(0, h, max(2, -(-h // 8))), mid, h})
+    bands: list = []                                                # [y, rows, left, right], never across the middle (_borrowed)
+    for y, end in zip(edges, edges[1:]):
+        rows = [flat.subsurface((0, q, w, 1)).get_bounding_rect(128) for q in range(y, end)]
+        left = max(r_.left if r_.w else w for r_ in rows) + under_left
+        right = min(r_.right if r_.w else 0 for r_ in rows) - under
+        if left >= right:                                           # nothing solid between them: the whole band, in two halves
+            left = right = w // 2
+        last = bands[-1] if bands else None
+        if last and y != mid and abs(last[2] - left) <= alike and abs(last[3] - right) <= alike:
+            last[1:] = last[1] + len(rows), max(last[2], left), min(last[3], right)
+        else:
+            bands.append([y, len(rows), left, right])
+    out = [pygame.Rect(x, gy + y, end - x, tall_) for y, tall_, left, right in bands for x, end in ((0, gx + left), (gx + right, ww))]
+    return [r_ for r_ in out if r_.w > 0]
+
 
 def _shadow(surf, key, tint):
     def make():
@@ -141,13 +242,14 @@ def _shadow(surf, key, tint):
         foot.fill((255, 255, 255, 120), special_flags=pygame.BLEND_RGBA_MULT)
         if pygame.display.get_surface():
             wall, foot = wall.convert_alpha(), foot.convert_alpha()
-        # only what shows past the game itself is kept (it hides the rest): the soft rows above it, the columns left and right of it
-        # (SP cost: about a fifth of the whole picture's blend)
+        # only what shows past the game itself is kept (it hides the rest): the soft rows above it, and what is left and right of its
+        # outline, a little under it too (SP cost: about a fifth of the whole picture's blend)
         ww, wh = wall.get_size()
         gx, gy = pad - P(DX), pad - P(DZ)                                 # the game's own place on this picture
         pieces = []
-        for r_ in (pygame.Rect(0, 0, ww, max(0, gy)), pygame.Rect(0, max(0, gy), max(0, gx), wh - max(0, gy)),
-                   pygame.Rect(gx + w, max(0, gy), max(0, ww - gx - w), wh - max(0, gy))):
+        up, foot_ = max(0, gy), gy + h                                    # (below its foot: the columns beside it, _emit adds the rest)
+        low = [pygame.Rect(x, foot_, n, wh - foot_) for x, n in ((0, max(0, gx)), (gx + w, max(0, ww - gx - w)))]
+        for r_ in (pygame.Rect(0, 0, ww, up), *_sides(flat, gx, gy, ww), *low):
             r_ = r_.clip(wall.get_rect())
             if r_.w > 0 and r_.h > 0:
                 piece = wall.subsurface(r_)
@@ -232,9 +334,14 @@ def _emit(c, surf, got, x, lift, alpha, dy, mirror, resting, out, size=None) -> 
         ox, oy = x - wall.get_width() / 2 + dx, floor + dy - lift + dz - wall.get_height() + pad
         for pic, (px_, py_) in pieces:
             wall_out.append((pic, (ox + px_, oy + py_), fade))
+        if lift > floor - back:                                     # lifted clear of the shelf (a jump, a launch): under its foot too
+            gx, gy = round(pad - dx), round(pad - dz + h)
+            low = wall.subsurface(pygame.Rect(gx, gy, round(w), wall.get_height() - gy).clip(wall.get_rect()))
+            wall_out.append((low, (ox + gx, oy + gy), fade))
         more = 0
     else:
-        _borrowed(pieces, wall.get_width(), more, x - w / 2 + dx - pad, floor + dy - lift + dz - pad - h, pad - dz, pad - dx, wall_out, fade)
+        _borrowed(pieces, wall.get_height() - 2 * pad, h, more, x - w / 2 + dx - pad, floor + dy - lift + dz - pad - h, pad - dz,
+                  wall_out, fade)
     if k > .02:
         a = alpha * k
         if more:
@@ -247,18 +354,32 @@ def _emit(c, surf, got, x, lift, alpha, dy, mirror, resting, out, size=None) -> 
         _flush(c, wall_out, floor_out, back + dy)
 
 
-def _borrowed(pieces, ww, more, left, top, rows, cols, wall_out, fade) -> None:
-    """A shadow made for a bigger (`more` > 0) or smaller game, laid around this one: its right side against this game's right side,
-    its left against the left, both from this game's top down (the shelf's back edge cuts what is too long), and as much of the soft
-    rows above as this game is wide. Blits of parts only: nothing is stretched. (SP 6 t1: drawn as it was, it stood beside the game.)"""
+def _borrowed(pieces, big, h, more, left, top, rows, wall_out, fade) -> None:
+    """A shadow made for a bigger (`more` > 0) or smaller game (`big`: its height), laid around this one (`h`): its right side against
+    this game's right side, its left against the left; the upper half from this game's top down, the lower half from its foot up, each to
+    this game's middle; and as much of the soft rows above as this game is wide. Blits of parts only: nothing is stretched. (SP 6 t1:
+    drawn as it was, it stood beside the game.)"""
+    half, mid, down = _middle(h), _middle(big), round(big - h)
+    middle = pieces[0][1][0] + pieces[0][0].get_width() / 2 if pieces else 0      # (the soft rows above: the whole shadow's width)
     for pic, (px_, py_) in pieces:
+        pw, ph = pic.get_size()
         if py_ >= rows:                                             # a side
-            wall_out.append((pic, (left + px_ - (more if px_ > cols else 0), top + py_), fade))
+            y = py_ - rows
+            if y >= mid:                                            # the lower half
+                y -= down
+                a, b = max(0, half - y), ph
+            else:
+                a, b = 0, min(ph, half - y)
+            if b <= a:
+                continue
+            if b - a < ph:
+                pic = pic.subsurface((0, a, pw, b - a))
+            wall_out.append((pic, (left + px_ - (more if px_ + pw / 2 > middle else 0), top + rows + y + a), fade))
         elif more <= 0:
             wall_out.append((pic, (left + px_ - more / 2, top + py_), fade))
         else:                                                       # the rows above: their right end
-            cut = min(pic.get_width() - 1, max(0, round(more)))
-            wall_out.append((pic.subsurface((cut, 0, pic.get_width() - cut, pic.get_height())), (left + px_ + cut - more, top + py_), fade))
+            cut = min(pw - 1, max(0, round(more)))
+            wall_out.append((pic.subsurface((cut, 0, pw - cut, ph)), (left + px_ + cut - more, top + py_), fade))
 
 
 def _flush(c, wall_out, floor_out, top) -> None:
@@ -272,6 +393,10 @@ def _flush(c, wall_out, floor_out, top) -> None:
 
 
 def _blits(c, items, mult: bool) -> None:
+    if isinstance(c, gpu_layers.Layers):                            # (each at its own alpha there: no faded copy)
+        for pic, at, a in items:
+            c.blit(pic, at, None, 0, None if a is None else int(255 * a))
+        return
     run = []
     for pic, at, a in items:
         if a is None:
@@ -287,15 +412,36 @@ def _blits(c, items, mult: bool) -> None:
         else:                                                       # a wall piece: the kept piece's own alpha for this blit
             pic.set_alpha(int(255 * a))
             c.blit(pic, at)
-            pic.set_alpha(None)
+            pic.set_alpha(255)                                      # (None would switch its blending off: a black block next time)
     if run:
         c.blits(run, doreturn=False)
+
+
+def _outline_of(theme, g, surf) -> tuple:
+    """(what games with the same shadow share, the colour a clear shell gives it or None)."""
+    from . import shells
+    colour, finish = shells.resolve(theme, g)
+    tint = shells.parse_hex(colour) if finish == "clear" and str(colour).startswith("#") else None
+    return (g.system.media, tint is not None, round(100 * surf.get_width() / max(1, surf.get_height()))), tint
+
+
+def warm_steps(r, shown) -> list:
+    """The games' shadows at rest, made behind the loading screen (preload.py): one job each. `shown`: (game, its picture at rest), nearest
+    first. Each was ~8 ms on the PC in the first frame of a shelf (2026-12-22). At most KEPT // 2: a shelf of pictures of every shape
+    (Ports) then keeps what was made first."""
+    jobs, seen = [], set()
+    for g, surf in shown:
+        key, tint = _outline_of(r.theme, g, surf)
+        at = (key, surf.get_size(), tint)
+        if at not in seen and len(seen) < KEPT // 2:
+            seen.add(at)
+            jobs.append(lambda surf=surf, key=key, tint=tint: _biggest.setdefault((key, tint), {}).setdefault(surf.get_height(), _shadow(surf, key, tint)))
+    return jobs
 
 
 def games(r, c, order, floor) -> None:
     """Each game's shadow, foot line and reflection (shelf_fx.draw_media, before the games). A game between its rest sizes (the
     shelf moving) is looked up at the nearest rest size, a picture art keeps, so nothing is resized here for it."""
-    from . import shells
     rests: dict = {}
     far = _px()[-1]
     kept = getattr(r.art, "scaled", None)
@@ -334,9 +480,7 @@ def games(r, c, order, floor) -> None:
             _emit(c, surf, got, x, lift, st["alpha"], 0, mirror, True, (wall_out, floor_out))
             continue
         w, h_ = surf.get_size()
-        colour, finish = shells.resolve(r.theme, g)
-        tint = shells.parse_hex(colour) if finish == "clear" and str(colour).startswith("#") else None
-        key = (m, tint is not None, round(100 * w / max(1, h_)))
+        key, tint = _outline_of(r.theme, g, surf)
         shadow(c, surf, key, x, lift, tint, st["alpha"], mirror=mirror, rest=() if resting else (-999,), out=(wall_out, floor_out),
                size=None if resting else (w * h / max(1, h_), h))
         if resting and st["alpha"] > .01:

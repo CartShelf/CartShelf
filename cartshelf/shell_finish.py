@@ -18,7 +18,9 @@ NO_BOARD = ("cd", "disc", "dvd", "gcdisc", "floppy", "port", "stream")
 KEEP_PARTS = {"md": ((.1150, .004, .0950, .922, 0),),              # Genesis: the red side strip with the word
               "sms": ((.0220, .010, .9600, .213, 0),),             # Master System / Game Gear cart: the red grid with the word
               "switchcard": ((.0660, .0440, .8690, .2010, .02),),  # Switch: the red top with the word
-              "hucard": ((.0540, .6660, .8900, .2940, .033),)}     # HuCard: the dark panel with the contacts
+              "hucard": ((.0540, .6660, .8900, .2940, .033),),     # HuCard: the dark panel with the contacts
+              "wsc": ((.0436, .7381, .9128, .2191, .004),),     # WonderSwan: the board's end with the contacts
+              "vb": ((.0, .8590, 1.0, .1410, .0),)}             # Virtual Boy: the black foot
 EDGE_ALPHA = 175                        # Clear: how opaque the plastic is where no board lies under it
 MULT, RGBA_MULT = pygame.BLEND_RGB_MULT, pygame.BLEND_RGBA_MULT
 

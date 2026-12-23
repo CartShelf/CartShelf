@@ -83,13 +83,17 @@ def _ping(app, args, reply):
     reply(f"ok {app.cfg.profile} {screen(app)}")
 
 
-@command("frames", "frame times by part (frame_times.py): on | regions (the changed regions too) | off (writes the CSVs) | "
+@command("frames", "frame times by part (frame_times.py): on | deep (and what the time went on: frame_deep.py) | regions (the changed regions too) | off (writes the CSVs) | "
                    "where (screen and choice) | push (the flip's own cost)")
 def _frames(app, args, reply):
     from . import frame_times
     if args == ["on"]:
         frame_times.start(frame_times.DEVICE_CSV)
         return reply(f"ok frames on -> {frame_times.DEVICE_CSV}")
+    if args == ["deep"]:
+        from . import frame_deep
+        frame_times.start(frame_deep.CSV, deep=True)
+        return reply(f"ok frames deep -> {frame_deep.CSV}")
     if args == ["regions"]:
         frame_times.start(frame_times.REGION_PASS_CSV, regions=frame_times.REGIONS_CSV)
         return reply(f"ok frames regions -> {frame_times.REGIONS_CSV} (times: {frame_times.REGION_PASS_CSV})")
@@ -108,7 +112,7 @@ def _frames(app, args, reply):
         got = frame_times.push_times()
         return reply("ok push " + " ".join(f"{k}={m}/{p}" for k, (m, p) in got.items()) + " (median/p95 ms)"
                      if got else "error no screen")
-    reply("error frames takes on, regions, off, where or push")
+    reply("error frames takes on, deep, regions, off, where or push")
 
 
 def where(app) -> str:
@@ -187,6 +191,26 @@ def _gpu(app, args, reply):
           f"band={'on' if gpu_carts.BAND else 'off'}:{st.get('band_rows', 0) / n:.0f}rows "
           f"side={'on' if tilt3d.NEIGHBOURS[0] else 'off'} pygame={pygame.version.ver} "
           f"sdl={'.'.join(map(str, pygame.get_sdl_version()))} video={pygame.display.get_driver()}")
+
+
+@command("layers", "the whole moving shelf put together by the GPU (gpu_layers.py): status | on | off (this run; A/B) | "
+                   "on keep (also after a game, until the handheld restarts) | "
+                   "reset (zero the counters) | check 1|0 (compare every picture with what the GPU was given, slow)")
+def _layers(app, args, reply):
+    from . import gpu_layers
+    from .gpu_carts import GPU
+    if args in (["on"], ["on", "keep"], ["off"]):
+        if args[0] == "on" and not GPU.ren:
+            return reply(f"error layers unavailable: {GPU.why}")
+        gpu_layers.SET[0] = args[0] == "on"
+        gpu_layers.keep(args[1:] == ["keep"])
+    elif args == ["reset"]:
+        gpu_layers.STATS.update(gpu_layers.STATS0)
+    elif args in (["check", "1"], ["check", "0"]):
+        gpu_layers.CHECK[0] = {"frames": 0, "pictures": 0, "wrong": 0} if args[1] == "1" else None
+    elif args not in ([], ["status"]):
+        return reply("error layers takes status, on, on keep, off, reset or check 0|1")
+    reply(f"ok layers {gpu_layers.state(app.cfg)}")
 
 
 @command("art", "game art on the shelf (art.py): status (blank carts drawn since the last reset, labels waiting) | reset | "

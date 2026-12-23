@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import random
+from functools import lru_cache
 
 import pygame
 
@@ -23,12 +24,19 @@ def _shade(c, f):
     return tuple(max(0, min(255, int(v * f))) for v in c[:3])
 
 
-def _vgrad(w, h, top, bottom):
+@lru_cache(maxsize=256)
+def _vstrip(h, top, bottom, _screen):
     strip = pygame.Surface((1, h))
     for y in range(h):
         t = y / max(1, h - 1)
         strip.set_at((0, y), tuple(int(top[k] + (bottom[k] - top[k]) * t) for k in range(3)))
-    return pygame.transform.scale(strip, (w, h))
+    return strip
+
+
+def _vgrad(w, h, top, bottom):
+    """A picture of its own; its one column is kept (the bottom bar's slot asks for the same colours at every width of its slide)."""
+    screen = pygame.display.get_surface() if pygame.display.get_init() else None
+    return pygame.transform.scale(_vstrip(h, tuple(top[:3]), tuple(bottom[:3]), screen.get_masks() if screen else None), (w, h))
 
 
 _backdrops: dict = {}

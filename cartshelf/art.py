@@ -23,6 +23,7 @@ import pygame
 from . import one_pixel  # noqa: F401 - the guard round pygame's smoothscale
 from . import logo_label  # (Logo labels: shape_pick runs for every cart every frame)
 from . import thread_names
+from .background_work import Breather
 from . import shapes  # (here, not in the function: it runs for every cart every frame; SP frame profile 2026-11-28)
 from .config import PROJECT_ROOT
 from .library import PICTURE_KINDS, SHAPE_CART, SHAPE_CART_PREFIX  # (here, not in the function: it runs for every cart every frame; SP frame profile 2026-11-28)
@@ -84,9 +85,9 @@ MEDIA = {
     "s32x":   (1.3625, (0.2106, 0.0125, 0.6690, 0.8139), (30, 31, 35)),   # 32X cart, owner's pick A 2026-12-01 (Shell Studio spec)
     "ngpc":   (0.8148, (0.0955, 0.2167, 0.8091, 0.5741), (42, 42, 48)),   # Neo Geo Pocket Color cart, owner's pick A 2026-12-01 (Shell Studio spec)
     "lynx":   (1.4000, (0.0643, 0.2050, 0.8714, 0.6500), (43, 43, 49)),   # Lynx game card, owner's pick A 2026-12-01 (Shell Studio spec)
-    "wsc":    (0.8000, (0.0900, 0.2520, 0.8200, 0.5760), (44, 44, 51)),   # WonderSwan cart, owner's pick A 2026-12-01 (Shell Studio spec)
-    "vb":     (0.6944, (0.0920, 0.2028, 0.8160, 0.5000), (42, 42, 47)),   # Virtual Boy cart, owner's pick A 2026-12-01 (Shell Studio spec)
-    "neogeo": (1.453, (0.1828, 0.0781, 0.6344, 0.7188), (24, 24, 27)),   # Neo Geo cart, home-style, owner's pick A 2026-11-30 (Shell Studio spec)
+    "wsc":    (1.5833, (0.0391, 0.1155, 0.9218, 0.5881), (157, 160, 159)),   # WonderSwan cart, after photos of real ones 2026-12-22 (Shell Studio spec)
+    "vb":     (1.0388, (0.1609, 0.0986, 0.6781, 0.5740), (119, 121, 130)),   # Virtual Boy cart, after photos of real ones 2026-12-22 (Shell Studio spec)
+    "neogeo": (1.3059, (0.2638, 0.0110, 0.4724, 0.4555), (42, 42, 46)),   # Neo Geo home cart, after photos of real ones 2026-12-22 (Shell Studio spec)
 }
 
 MEDIA["plain"] = (1.0, (0.0, 0.0, 1.0, 1.0), (60, 62, 70))    # no cart: a program's own icon (shapes.PLAIN, the PC's own programs)
@@ -95,6 +96,7 @@ WHITE = (255, 255, 255, 255)
 CLEAR = (0, 0, 0, 0)
 
 _fonts: dict = {}
+_font_open = threading.Lock()    # pygame lets other threads run while it opens a font (measuring and drawing with one don't): one opening at a time
 _FONT_FILE = PROJECT_ROOT / "assets" / "font.ttf"
 
 
@@ -210,7 +212,10 @@ def font(size: int, printed: bool = False) -> pygame.font.Font:
     f = _fonts.get(size)
     if f is None:
         own = _font_path(_FONT_FILE)
-        f = _fonts[size] = pygame.font.Font(own, size) if own is not None else default_font(size)
+        with _font_open:                 # (the label threads print labels too: ArtCache._build_with)
+            f = _fonts.get(size)
+            if f is None:
+                f = _fonts[size] = pygame.font.Font(own, size) if own is not None else default_font(size)
     return f
 
 
@@ -255,9 +260,12 @@ def shade(c, f):
 
 def vgrad(size, top, bottom) -> pygame.Surface:
     w, h = max(1, int(size[0])), max(1, int(size[1]))
+    rows, last = bytearray(b"\xff" * (4 * h)), max(1, h - 1)
+    for i in range(3):                   # (mix for every row, one colour at a time: a pixel at a time was half a printed label's cost)
+        a, d = top[i], bottom[i] - top[i]
+        rows[i::4] = bytes([int(a + d * (y / last)) for y in range(h)])
     strip = pygame.Surface((1, h), pygame.SRCALPHA)
-    for y in range(h):
-        strip.set_at((0, y), (*mix(top, bottom, y / max(1, h - 1)), 255))
+    strip.blit(_frombytes(bytes(rows), (1, h), "RGBA"), (0, 0), special_flags=pygame.BLEND_RGBA_MAX)
     return pygame.transform.scale(strip, (w, h))
 
 
@@ -289,12 +297,15 @@ class _Scaled:
     """One open font's measurements scaled to another size: fit_text's guess, so it opens few sizes (each new size opens the font
     file: SP 4 2026-12-19, the first label tried up to ~20 sizes, 200-540 ms)."""
 
-    def __init__(self, f, k):
+    def __init__(self, f, k, seen=None):
         self.f, self.k = f, k
+        self.seen = {} if seen is None else seen         # words -> the open font's size of them: each size guessed asks for the same ones
 
     def size(self, t):
-        w, h = self.f.size(t)
-        return w * self.k, h * self.k
+        got = self.seen.get(t)
+        if got is None:
+            got = self.seen[t] = self.f.size(t)
+        return got[0] * self.k, got[1] * self.k
 
     def get_linesize(self):
         return self.f.get_linesize() * self.k
@@ -306,9 +317,10 @@ def fit_text(text: str, max_w: float, max_h: float, max_lines: int = 3):
     sizes = list(range(int(max_h / 1.6), 8, -2))
     if sizes:
         top = sizes[0]
-        near = min((s for s in _fonts if 8 < s <= top), key=lambda s: top - s, default=top)   # (one already open, if any)
+        near = min((s for s in list(_fonts) if 8 < s <= top), key=lambda s: top - s, default=top)   # (one already open, if any)
         ref = font(near, True)
-        i = next((n for n, s in enumerate(sizes) if _fits(text, _Scaled(ref, s / near), max_w, max_h, max_lines)[0]),
+        seen: dict = {}
+        i = next((n for n, s in enumerate(sizes) if _fits(text, _Scaled(ref, s / near, seen), max_w, max_h, max_lines)[0]),
                  len(sizes) - 1)
         ok, lines = _fits(text, font(sizes[i], True), max_w, max_h, max_lines)
         if ok:
@@ -907,9 +919,9 @@ REAL_MM = {
     "s32x": (109, 80),         # UNSURE_MM: as drawn (assets/shells/s32x.json)
     "ngpc": (44, 54),           # UNSURE_MM: as drawn (assets/shells/ngpc.json)
     "lynx": (56, 40),           # UNSURE_MM: as drawn (assets/shells/lynx.json)
-    "wsc": (40, 50),            # UNSURE_MM: as drawn (assets/shells/wsc.json)
-    "vb": (50, 72),             # UNSURE_MM: as drawn (assets/shells/vb.json)
-    "neogeo": (172, 118),    # OWN_MM: the arcade board's area, as on the owner's sheet (2026-11-30); a real one is a little bigger
+    "wsc": (66.5, 42),          # UNSURE_MM: as drawn (assets/shells/wsc.json)
+    "vb": (75.8, 73),           # UNSURE_MM: as drawn (assets/shells/vb.json)
+    "neogeo": (164, 126),    # OWN_MM: the arcade board's area, as on the owner's sheet (2026-11-30); a real one is a little bigger
 }
 UNSURE_MM = frozenset({"md", "sms", "hucard", "umd", "atari", "s32x", "ngpc", "lynx", "wsc", "vb"})        # no page we could read states the outer size
 OWN_MM = frozenset({"pico8", "port", "stream", "plain", "pcb", "neogeo"})       # our own shapes: a chosen size
@@ -1129,6 +1141,7 @@ def render_from_template(media, label, title, short, height, shell=None, label_h
 
 PHOTO = "photo"   # cart_label value meaning "the whole cart, from a photo" (ArtCache._label)
 PLAIN = "plain"   # the picture alone, without a cart
+PRINTED = "printed"   # no picture: the title printed on the cart (ArtCache._job_args; only the label threads' jobs carry it)
 
 
 def plain_source(game, path):
@@ -1509,6 +1522,7 @@ def label_size(media: str, height: int | None = None) -> tuple:
 
 
 COLD = "art-cold"    # beside the label folder: the empty folders of a cold test (ArtCache.cold)
+SCROLL_S = 0.15   # the shelf counts as scrolling this long after its last moving frame
 TAKE_MAX = 3      # carts finished by the label threads taken over per frame (a texture upload each on the GPU path)
 AHEAD_MAX = 24    # finished carts waiting to be taken, at most (~0.7 MB each on the handheld)
 AHEAD = [os.environ.get("CARTSHELF_ART_AHEAD") != "0"]    # art made ahead while the shelf scrolls (2026-12-22). False = about as before it,
@@ -1541,6 +1555,7 @@ class LabelLoader:
         self.after: dict = {}            # args -> what to do with the label before it is handed over (sticker_place.ahead)
         self.running = 0                 # jobs being done right now (stop waits for them)
         self.closed = False              # stopped: no new jobs
+        self.most = 2                    # threads (workers)
 
     def request(self, args, urgent: bool = False) -> None:
         """Queue a label. `urgent` (the selected cart) goes to the front."""
@@ -1559,10 +1574,21 @@ class LabelLoader:
                 self.jobs.append(args)
             self.wake.notify()
         if self.thread is None:   # two workers: the RG SP has four cores (2026-11-20)
-            self.thread = [threading.Thread(target=self._run, name=f"labels-{n}", daemon=True)
-                           for n in range(2)]
-            for t in self.thread:
-                t.start()
+            self.thread = []
+            self.workers(self.most)
+
+    def workers(self, n: int) -> None:
+        """How many threads: a third one behind the loading screen (preload.py), where nothing else needs the core. It ends afterwards."""
+        with self.lock:
+            self.most = n
+            if self.thread is None or self.closed:
+                return                       # (they start with the first label)
+            del self.thread[n:]
+            new = [threading.Thread(target=self._run, args=(i,), name=f"labels-{i}", daemon=True) for i in range(len(self.thread), n)]
+            self.thread += new
+            self.wake.notify_all()
+        for t in new:
+            t.start()
 
     def only(self, wanted: list) -> None:
         """While the shelf scrolls: the waiting labels in this order, and those not in `wanted` dropped (their carts have scrolled
@@ -1606,12 +1632,15 @@ class LabelLoader:
                 self.wake.wait(end - time.monotonic())
             return not self.running
 
-    def _run(self):
+    def _run(self, n: int = 0):
         thread_names.tag()
         while True:
             with self.lock:
-                while not self.jobs:
+                while not self.jobs and n < self.most:
                     self.wake.wait()
+                if n >= self.most:
+                    self.wake.notify_all()   # (this wake-up may have been meant for a job)
+                    return
                 args = self.jobs.popleft()
                 self.running += 1
             try:
@@ -1624,7 +1653,8 @@ class LabelLoader:
                 try:
                     after(label)
                 except Exception:          # the cart's first frame does it then
-                    log.exception("label %s: not prepared", args[0])
+                    if pygame.display.get_init():        # (closed in the middle of it: nobody misses this one)
+                        log.exception("label %s: not prepared", args[0] or args[1])
             with self.lock:
                 self.busy.discard(args)
                 self.done[args] = label
@@ -1645,10 +1675,12 @@ class ArtCache:
         self.base: OrderedDict = OrderedDict()
         self.scaled: OrderedDict = OrderedDict()
         self.base_limit, self.scaled_limit = base_limit, scaled_limit
+        self.lean = False
         # (media, dim, real) -> the height a cart rests at: selected, or a dimmed neighbour; `real`: on a shelf
         # drawn at real-life sizes (Shelf.real). Set by the Renderer. Moving carts are drawn from these (see get), 2026-11-21.
         self.rest_size = None
         self.loader = LabelLoader(self._label)
+        self.finished = None             # handhelds: the carts kept finished on the card and loaded ahead (preload.Preloader)
         self.stickers = None             # game -> the stickers its cart wears (sticker_place.sides; the app sets it)
         self._paused = False      # True while a game runs: the background work waits (paused)
         self.keeper = None        # PC: how big the kept pictures may grow (pc/label_store.py)
@@ -1671,6 +1703,7 @@ class ArtCache:
         self.standins = 0      # plain stand-in carts handed out, ever (handoff.Hold: a frame without one has all its art)
         self.focus = None      # the selected game's key: the one cart that may wait for its art
         self.placeholders: dict = {}
+        self.scrolled = 0.0     # when the shelf last moved (Renderer.look_ahead)
         self._kept_dir = None   # the real label folder while a test runs with an empty one (cold)
         self._ahead: dict = {}  # game key -> (generation, label args, cart) built on the label's thread (_build_with)
         self._stop = threading.Event()  # stop(): the background work ends
@@ -1712,16 +1745,21 @@ class ArtCache:
         if game.key in self.base:
             return True
         focus = game.key == self.focus
-        args = self._label_args(game)
+        args = self._job_args(game)
         if args is not None and not self.loader.has(args):
+            if args[4] == PRINTED and not self._scrolling():      # at rest it is drawn in the frame, as ever: never a stand-in first
+                return focus or self.built_last + (self.made_last if self.mixed else 0) < 1
             self._ask(game, args, urgent=focus)
             return False
         if self._built_ahead(game, args):
             return focus or self.taken_last < (TAKE_MAX if AHEAD[0] else 1)
         return focus or self.built_last + (self.made_last if self.mixed else 0) < 1
 
-    def _ask(self, game, args, urgent: bool = False) -> None:
-        """Ask the label threads for this game's label, with everything that can be made around it there."""
+    def _ask(self, game, args, urgent: bool = False, store: bool = True) -> None:
+        """Ask the label threads for this game's label, with everything that can be made around it there. `store`: not when the
+        finished cart is on the card (preload.py), that one is read instead."""
+        if store and self.finished is not None and self.finished.ask(game, self.real, urgent):
+            return
         if args[4] == PHOTO and self.stickers is not None and args not in self.loader.after:
             sides = self.stickers(game)
             if sides:
@@ -1745,11 +1783,12 @@ class ArtCache:
         if shell is None or (resolve(self.theme, game)[0] != "label" and (media, h, to_hex(shell[0]), shell[1]) in SHELLS.items):
             return
         blank = blank_cart(media, h)             # (resized here: a picture being resized on a thread can't be drawn meanwhile)
+        printed = args[4] == PRINTED
 
         def ahead(label):
             if self.paused:                      # a game runs (or starts): the cart's frame does it then
                 return
-            shell = self._shell(game, label)
+            shell = self._shell(game, None if printed else label)
             if shell is not None:
                 tinted_cart(media, h, *shell, blank=blank)
         self.loader.after[args] = ahead
@@ -1762,30 +1801,46 @@ class ArtCache:
     def _build_with(self, game, args) -> None:
         """The label's thread also builds the cart around the label, with the same render_media call _base makes, so the main
         thread only takes the finished picture (SP perf.log 2026-11-27: still frames' "prefetch in", median 50 ms, one cart
-        build each). Only carts with a picture: a printed label needs a font, and fonts stay on the main thread. What the
-        thread shares (the cart template, its blank at this size) is made here first, on the main thread.
+        build each). What the thread shares (the cart template, its blank at this size) is made here first, on the main thread.
+        A printed label too, and a photo that turns out not to be a whole cart (2026-12-22, SP 6: the same carts were built in the frame
+        on every first scroll after a start, 20 to 50 ms each; after a game that is every time).
         Its two resting sizes too (2026-12-22, owner: art slow to appear while scrolling): those smooth resizes were one a frame on
         the main thread, so a cart that was ready still waited its turn behind the others coming in. A whole-cart photo likewise."""
         media = game.system.media
         if args in self.loader.busy or self.loader.has(args) or game.key in self.base:
             return
         whole = args[4] in (PHOTO, PLAIN)        # the picture is the cart
-        if not whole and template(media):
+        printed = args[4] == PRINTED
+        if args[4] != PLAIN and template(media):
             blank_cart(media, int(base_h(media)))
         rests = [(q, dim) for dim in (False, True) if AHEAD[0] and (q := self._rest_q(game, dim, self.real)) is not None]
+        from . import tilt3d
+        turns = tilt3d.wanted(media)
         before, gen, key = self.loader.after.get(args), self._gen, game.key
         title, short, hue = game.title, game.system.short, label_hue(self.theme, game)
 
         def ahead(label):
             if before is not None:
                 before(label)
-            if self.paused or label is None or label.get_width() <= 1 or gen != self._gen:
+            if self.paused or label is None or gen != self._gen:
                 return                           # (the cart's frame builds it then, as before)
-            surf = fast(label) if whole else \
+            cart = whole
+            if printed:
+                if not pygame.font.get_init():       # CartShelf is closing (for a game, too): nothing to print with
+                    return
+                label = None
+            elif label.get_width() <= 1:         # not usable as a whole cart: its label cut out onto ours, as _base does
+                if args[4] != PHOTO:
+                    return
+                label, cart = self._cut_label(game, args), False
+            surf = fast(label) if cart else \
                 render_media(media, label, title, short, shell=self._shell(game, label), label_hue_=hue)
             sizes = {(key, q, dim): _at_rest(surf, q, dim) for q, dim in rests}
+            outline = None
+            if turns and rests:                  # the turned cart's edge: its outline, else worked out in the frame it first turns
+                outline = tilt3d.outline_of(sizes[(key, *rests[0])])
             with self.loader.lock:
-                self._ahead[key] = (gen, args, surf, sizes)
+                self._ahead[key] = (gen, args, surf, sizes, outline)
                 while len(self._ahead) > AHEAD_MAX:     # never picked up (the user went elsewhere)
                     self._ahead.pop(next(iter(self._ahead)))
         self.loader.after[args] = ahead
@@ -1903,7 +1958,7 @@ class ArtCache:
             return surf
         media = game.system.media
         label = None
-        args = self._label_args(game)
+        args = self._job_args(game)
         with self.loader.lock:
             ahead = self._ahead.pop(game.key, None)
         if ahead is not None and ahead[0] == self._gen and ahead[1] == args and self.loader.has(args):
@@ -1911,8 +1966,16 @@ class ArtCache:
             self.taken_last += 1
             surf = self.base[game.key] = ahead[2]
             self.scaled.update(ahead[3])
+            if ahead[4] is not None:
+                from . import tilt3d
+                tilt3d.keep_outline((game.key, False), ahead[4])
+            if self.finished is not None and ahead[3]:
+                self.finished.built(game, ahead[3], ahead[4])
             self._fit_memory()
             return surf
+        if args and args[4] == PRINTED:
+            self.loader.take(args)
+            args = None
         if args:
             ready, label = self.loader.take(args)
             if not ready:
@@ -1933,21 +1996,30 @@ class ArtCache:
             if args[4] == PLAIN:         # the file is gone or unreadable: its name on the Deck
                 media = "port"
             # not usable as a whole cart: cut its label out onto our cart instead
-            t = template(media)
-            lw, lh = label_size(media)
-            label = None if args[4] == PLAIN else self._label(args[0], lw, lh, game.system.id,
-                                                              t[1] if t else MEDIA.get(media, MEDIA["port"])[1])
+            label = None if args[4] == PLAIN else self._cut_label(game, args)
         surf = render_media(media, label, game.title, game.system.short, shell=self._shell(game, label),
                             label_hue_=label_hue(self.theme, game))
         self.base[game.key] = surf
         self._fit_memory()
         return surf
 
+    def _cut_label(self, game, args):
+        """The label cut out of a photo that can't be the whole cart, for our own cart."""
+        media = game.system.media
+        t = template(media)
+        return self._label(args[0], *label_size(media), game.system.id, t[1] if t else MEDIA.get(media, MEDIA["port"])[1])
+
+    def set_lean(self, on: bool) -> None:
+        """Keep half as many drawn carts, or all again. The oldest go at once."""
+        self.lean = on
+        self._fit_memory()
+
     def _fit_memory(self) -> None:
         """The oldest go: by number as ever, taller pictures (scale.ART) by size instead."""
         from . import scale
-        mb = scale.ART.mb
-        for cache, limit, budget in ((self.base, self.base_limit, mb), (self.scaled, self.scaled_limit, mb / 2)):
+        part = 0.5 if self.lean else 1               # (little memory left: memory_keeper.py)
+        mb = scale.ART.mb * part
+        for cache, limit, budget in ((self.base, int(self.base_limit * part), mb), (self.scaled, int(self.scaled_limit * part), mb / 2)):
             if mb:
                 scale.trim(cache, len(cache), budget, always=True)
             else:
@@ -1972,6 +2044,11 @@ class ArtCache:
             t = template(media)
             cart_label = t[1] if t else MEDIA.get(media, MEDIA["port"])[1]
         return (path, lw, lh, game.system.id, cart_label)
+
+    def _job_args(self, game):
+        """_label_args, and for a printed label (no picture) a job of its own: the label threads draw that cart too (_build_with)."""
+        args = self._label_args(game)
+        return args if args is not None or not AHEAD[0] else (None, game.key, None, game.system.id, PRINTED)
 
     def forget(self, key: str) -> None:
         """Drop one game's drawn cart (the studio changed it)."""
@@ -2043,6 +2120,8 @@ class ArtCache:
         """A fitted label (or whole-cart photo), from the on-disk cache when possible.
         Decoding the full-size art is the slowest part of drawing a cart on the RG SP; the
         cached copy is already the right size and needs no decoding."""
+        if cart_label == PRINTED:
+            return pygame.Surface((1, 1), pygame.SRCALPHA)       # no picture: the cart around it is the job (_build_with)
         from . import safe_fs
         path = present(path)
         cached = self.cache_path(path, w, h, system_id, cart_label)
@@ -2066,6 +2145,11 @@ class ArtCache:
             except (pygame.error, OSError) as exc:
                 log.warning("label cache not written: %s", exc)
         return label
+
+    def _scrolling(self) -> bool:
+        """The shelf moves: the preparation thread waits (_prep_run). Full-size pictures being copied and resized keep Python's lock, and with
+        three threads at it the frame being shown waited for one after the other (2026-12-22); the label threads' two look ahead anyway."""
+        return AHEAD[0] and time.monotonic() - self.scrolled < SCROLL_S
 
     def used_files(self) -> set:
         """The kept files of the library's pictures as they are now (pc/label_store.py; on the prep thread)."""
@@ -2156,10 +2240,12 @@ class ArtCache:
         """(the label files today's games may show in any of their shapes, how many games have a picture, how many of those
         pictures couldn't be read), or None when stopped."""
         keep, pictured, unreadable = set(), 0, 0
+        breathe = getattr(self, "_breathe", None) or Breather()
         for game in games:
             if self._stop.is_set():
                 return None
             for i, g in enumerate(self._shaped(game)):
+                breathe()
                 args = self._label_args(g)
                 path = self.cache_path(*args) if args else None
                 if i == 0 and args:
@@ -2232,6 +2318,9 @@ class ArtCache:
         shapes.save_now()                        # (the shape pictures' sizes: their timer writes into the data folder too)
         from . import shell_store
         shell_store.flush(min(shell_store.FLUSH_S, max(0.0, end - time.monotonic())))   # the kept shells' last-used days (owner's pick B)
+        if self.finished is not None:
+            self.finished.stop()
+            self.finished.store.stop(max(0.0, end - time.monotonic()))
         ok = self.loader.stop(max(0.0, end - time.monotonic()))   # (all within `timeout`: Power off waits 2 s in all, power_safe.py)
         prep = getattr(self, "_prep_thread", None)
         if prep is not None and prep is not threading.current_thread():
@@ -2245,6 +2334,9 @@ class ArtCache:
         """After stop(), when CartShelf goes on after all (a Power off / Restart that didn't happen, power_safe.reopen): the labels
         load again and the start-up preparation goes on where it was."""
         self._stop.clear()
+        if self.finished is not None:
+            self.finished.store.reopen()
+            self.finished.begin()
         with self.loader.lock:
             self.loader.closed = False
         prep = getattr(self, "_prep_thread", None)
@@ -2257,15 +2349,18 @@ class ArtCache:
         thread_names.tag()
         while self.paused and not self._stop.is_set():   # (games first: a game that runs keeps the card)
             _time.sleep(0.5)
+        breathe = self._breathe = Breather(self._scrolling, self._stop.is_set)     # (gives way to the screen between games)
         if self.cache_dir is not None and not self._stop.is_set():
             self._tidy_old_files()
+        games, done, at = None, None, 0
         while not self._stop.is_set():
-            games, done = self._prep_games, self._prep_done
-            todo = None
-            for g in [*self._prep_near, *games]:
-                if g.key not in done:
-                    todo = g
-                    break
+            if games is not self._prep_games or done is not self._prep_done:
+                games, done, at = self._prep_games, self._prep_done, 0
+            todo = next((g for g in self._prep_near if g.key not in done), None)
+            while todo is None and at < len(games):      # (on from where it was: from the first each time was the square of the library)
+                if games[at].key not in done:
+                    todo = games[at]
+                at += 1
             if todo is None:
                 if not self._labels_tidied and games and not self.paused:     # P4: once a start, after a full pass
                     self._labels_tidied = True
@@ -2285,6 +2380,9 @@ class ArtCache:
                 continue
             while self.paused and not self._stop.is_set():
                 _time.sleep(0.5)
+            if self._stop.is_set():
+                return
+            breathe()
             if self._stop.is_set():
                 return
             done.add(todo.key)
@@ -2332,10 +2430,19 @@ class ArtCache:
                     return True
         return False
 
+    def _rested(self, game) -> bool:
+        """Both sizes this cart rests at are drawn: nothing is needed of its label or its full-size picture."""
+        rests = [(game.key, self._rest_q(game, dim, self.real), dim) for dim in (False, True)]
+        return all(k[1] is not None and k in self.scaled for k in rests)
+
+    def picture(self, game):
+        """This game's drawn cart, full size or as it rests picked, or None."""
+        return self.base.get(game.key) or self.scaled.get((game.key, self._rest_q(game, False, self.real), False))
+
     def _prefetch_build(self, games: list) -> bool:
-        missing = [g for g in games if g.key not in self.base][:ASK_MAX if AHEAD[0] else 1]     # (both label threads kept busy, not one label at a time)
+        missing = [g for g in games if g.key not in self.base and not self._rested(g)][:ASK_MAX if AHEAD[0] else 1]     # (both label threads kept busy, not one label at a time)
         for game in missing:
-            args = self._label_args(game)
+            args = self._job_args(game)
             if args is None or self.loader.has(args):
                 self._base(game)                 # a drawn cart, no picture: cheap; or its label is there
                 return True
@@ -2350,9 +2457,9 @@ class ArtCache:
         self._prep_near = list(later)
         wanted = []
         for game in coming:
-            if game.key in self.base:
+            if game.key in self.base or self._rested(game):
                 continue
-            args = self._label_args(game)
+            args = self._job_args(game)
             if args is None:
                 continue
             wanted.append(args)
@@ -2378,7 +2485,7 @@ class ArtCache:
             if rest is not None:
                 built = game.key in self.base
                 if not built and game.key in self._ahead and self.taken_last < (TAKE_MAX if AHEAD[0] else 1) \
-                        and self._built_ahead(game, self._label_args(game)):
+                        and self._built_ahead(game, self._job_args(game)):
                     self._base(game)                            # finished by the label's thread: just taken over
                     built = True
                 if (game.key, rest, dim) in self.scaled or not self._ready(game):

@@ -4,6 +4,8 @@ RetroShelf reads from assets/carts/ (<media>.png and its carts.json entry).
 Pure pygame, no display needed. Drawn at SS x the final size, then smoothed down. Nothing here can
 draw pictures or logos: reference photos (measure, compare, preview.overlay) are never passed in here,
 so they can never end up in the output.
+Carts and discs (owner, 2026-12-22): a shape carries words only where the real one has them on the plastic, the
+real words, in <media>.logo.json (lit.logo_wording); cart specs carry no wording. What follows is for console icons.
 Wording (owner, 2026-11-22): a spec may carry "wording" set in OUR OWN type (the pixel font in
 tools/shellstudio/pixelfont.py or pygame's plain default font), never a logo's artwork, shape or typeface.
 EVERY build shows "RetroShelf" only (owner, 2026-11-22: the real console / brand names are removed from all
@@ -492,10 +494,12 @@ def _arrow(big, pen, mk, line, lip):
 # -- export ------------------------------------------------------------------------------------
 
 def carts_entry(spec, spec_name: str | None = None) -> dict:
+    from .lit import logo_wording
     name = spec_name or f"{spec['media']}.json"
+    has_words = bool(logo_wording(spec) or wording_lines(spec))
     return {"label": label_fractions(spec), "mode": spec.get("mode", "rect"),
             "source": f"drawn in code by Shell Studio from assets/shells/{name}; no logos"
-                      + ("; RetroShelf wording in our own type" if wording_lines(spec) else ""),
+                      + ("; the real cart's words in our own type" if has_words else ""),
             "slot": spec.get("slot", "label recess")}
 
 

@@ -131,6 +131,21 @@ class Boot(unittest.TestCase):
             time.sleep(0.1)
         self.assertEqual(self.starts(), 2)
 
+    def test_a_kill_in_the_menu_starts_it_again_at_once(self):
+        # out of memory in the menu (137), or stopped by hand (143): nothing to wait for
+        self.game(301, "python3", "-I", "/userdata/system/cartshelf/app/main.py")
+        self.game(302, "ffmpeg", "-i", "/userdata/roms/ports/videos/Game.mp4")
+        for code in ("137", "143"):
+            with self.subTest(code):
+                (self.fake / "starts").write_text("")
+                (self.fake / "es").unlink(missing_ok=True)
+                self.plan("ok " + code, "ok 0")
+                t = time.monotonic()
+                self.boot(CARTSHELF_FREE_POLL="30")                # (one round of waiting would show)
+                self.assertEqual(self.starts(), 2)
+                self.assertLess(time.monotonic() - t, 15)
+                self.assertIn(f"stopped (exit {code})", self.log())
+
     def test_the_hold_file(self):
         hold = self.tmp / "t" / "cartshelf.hold"
         hold.write_text("")

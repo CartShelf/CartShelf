@@ -82,8 +82,7 @@ class Drawn(Base):
         self.assertEqual(max(s.get_size()), desk_look.art_side() + b)              # the longest side as a built-in's art
         self.assertEqual(s.get_size()[0] - b, desk_look.art_side())
         self.assertIs(desk_look.sticker("own:a.png"), s)                           # made once
-        self.assertIsNotNone(desk_look.sticker("own:a.png", peel=True))
-        self.assertIsNotNone(desk_look.placed("own:a.png", 30, False, 1.5))
+        self.assertIsNotNone(desk_look.placed("own:a.png", 30, 1.5))
 
     def test_a_gone_file_is_skipped_quietly(self):
         c = pygame.Surface((720, 480))
@@ -176,18 +175,6 @@ class OwnEdge(Base):
         half.fill((33, 33, 33), (0, 0, 40, 20))                                   # half the rim light: not enough
         self.assertFalse(desk_look.own_edge(half))
         self.assertFalse(desk_look.own_edge(pygame.Surface((5, 5), pygame.SRCALPHA)))   # nothing shows
-
-    def test_peel_still_folds_a_borderless_one(self):
-        pixel_sticker(self.folder / "cat.png", ["WWWWWWWW"] + ["WDDDDDDW"] * 6 + ["WWWWWWWW"])
-        flat = desk_look.sticker("own:cat.png")
-        peeled = desk_look.sticker("own:cat.png", peel=True)
-        self.assertEqual(peeled.get_size(), flat.get_size())
-        w = flat.get_width()
-        self.assertEqual(flat.get_at((w - 3, 2)).a, 255)
-        self.assertEqual(peeled.get_at((w - 3, 2)).a, 0)                           # the corner folded back
-        back = [tuple(peeled.get_at((x, y)))[:3] for x in range(w) for y in range(flat.get_height())]
-        self.assertTrue(any(abs(c[0] - desk_look.BACK[0]) < 40 and abs(c[2] - desk_look.BACK[2]) < 40 and c[0] > c[2] for c in back))
-        self.assertIsNotNone(desk_look.placed("own:cat.png", 30, True, 1.5))
 
     def test_built_ins_never_asked(self):
         with mock.patch.object(desk_look, "own_edge", side_effect=AssertionError("built-ins keep their border")):

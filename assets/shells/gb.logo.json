@@ -1,5 +1,5 @@
 {
- "_note": "Optional embossed wording for the Game Boy cart's top panel (owner OK'd system logos 2026-12-19). Drawn in our own type, not a copy of any logo artwork. Delete this file to go back to the spec's own wording (CartShelf).",
+ "_note": "Embossed wording for the Game Boy cart's top panel (owner OK'd system logos 2026-12-19). Drawn in our own type, not a copy of any logo artwork. Delete this file and re-export for blank plastic.",
  "wording": [
   {"text": "GAME BOY", "x": 28.5, "y": 9.75, "size": 3.2, "font": "plain", "bold": true, "italic": true, "spacing": 0.25}
  ]

@@ -52,6 +52,11 @@ class Gates(unittest.TestCase):
                            ({"job": SimpleNamespace(is_alive=lambda: True)}, "art download")):
             with self.subTest(why=why):
                 self.assertEqual(handoff.busy(SimpleNamespace(**{**vars(app), **attrs})), why)
+        for auto, stopping, why in ((True, True, None), (True, False, "art download"), (False, True, "art download")):
+            with self.subTest(auto=auto, stopping=stopping):        # its own look-up, stopped by the launch: goes on after the game
+                app.job = SimpleNamespace(is_alive=lambda: True, auto=auto, stopping=lambda s=stopping: s)
+                self.assertEqual(handoff.busy(app), why)
+        app.job = None
         stop = threading.Event()
         t = threading.Thread(target=stop.wait, name="device-job", daemon=True)
         t.start()
@@ -211,8 +216,7 @@ class Launches(unittest.TestCase):
         self.assertEqual((place["game"], place["mode"], place["shelf"], place["home"]), (game.key, "shelf", "gba", home))
         self.assertIn("-p1index", (h / "run.sh").read_text())
         self.assertNotIn("-p1index", (h / "plain.sh").read_text())
-        magic, w, ht, stamp = handoff.FRAME_HEAD.unpack_from((h / handoff.FRAME).read_bytes())
-        self.assertEqual((magic, (w, ht), stamp), (handoff.FRAME_MAGIC, app.canvas.get_size(), place["wall"]))
+        self.assertFalse((h / handoff.FRAME).exists())                         # no picture is kept: the loading screen comes first
         self.assertIn("mem", place)                                            # MemAvailable as CartShelf closed (None off Linux)
         self.assertFalse((h / "remote").exists())
         self.assertIn(game.key, app.state.recents)                             # what a launch saves, saved
@@ -263,7 +267,7 @@ class Launches(unittest.TestCase):
         self.assertTrue((self.base / "data" / "handoff" / "remote").exists())
 
     def back(self, code=0, end=5000.0, extra=""):
-        """Hand a game over, then start CartShelf again as the loop does after it. self.frame / self.place: what the handoff left."""
+        """Hand a game over, then start CartShelf again as the loop does after it. self.place: what the handoff left."""
         first = self.make(ON)
         self.at(first, "gba", 2)
         key = first.game.key
@@ -273,7 +277,7 @@ class Launches(unittest.TestCase):
         (h / "result").write_text(f"code={code} start={end - 300} end={end}{extra}\n")
         (h / "run.sh").unlink()
         place = json.loads((h / "place.json").read_text())
-        self.frame, self.place = (h / handoff.FRAME).read_bytes(), place
+        self.place = place
         with mock.patch.object(handoff, "uptime", return_value=end + 2.0), mock.patch.object(handoff, "boot_id", return_value=place["boot"]), \
                 mock.patch("cartshelf.awake.now", return_value=place["awake"] + 302.0):
             app = self.make({**ON, "CARTSHELF_AFTER_GAME": "1"})
@@ -373,83 +377,11 @@ class Launches(unittest.TestCase):
         self.assertEqual(handoff.loop_waits({"CARTSHELF_AFTER_GAME": "1"}), "")    # an older loop: the card file only
         self.assertEqual(handoff.loop_waits({"CARTSHELF_AFTER_GAME": "1", "CARTSHELF_FIRST_FRAME": "/tmp/x"}), "/tmp/x")
 
-    def test_the_picture_it_left_comes_first(self):
-        app = self.make(ON)
-        self.at(app)
-        shot = pygame.image.tobytes(app.canvas, "RGB")                         # the screen the player left
-        self.launch(app)
-        path = self.base / "data" / "handoff" / handoff.FRAME
-        frame = path.read_bytes()
-        place = json.loads((path.parent / "place.json").read_text())
-        magic, w, ht, stamp = handoff.FRAME_HEAD.unpack_from(frame)
-        self.assertEqual((magic, (w, ht), stamp), (handoff.FRAME_MAGIC, app.canvas.get_size(), place["wall"]))
-        self.assertEqual(frame[handoff.FRAME_HEAD.size:], shot)                # the library, not the loading picture drawn after it
-        record = {"place": place, "result": {}}
-        app.canvas.fill((0, 0, 0))
-        self.assertTrue(handoff.show_frame(app, record))
-        self.assertEqual(pygame.image.tobytes(app.canvas, "RGB"), shot)
-        self.assertIsInstance(app._held, handoff.Hold)                         # it stays up until the live shelf is drawn
-        self.assertFalse(path.exists())                                        # used once: gone
-        self.assertFalse(handoff.show_frame(app, record))                      # missing: the usual start-up screen
-
-    def test_a_bad_old_or_wrong_size_picture_is_never_shown(self):
-        app = self.make(ON)
-        self.at(app)
-        self.launch(app)
-        path = self.base / "data" / "handoff" / handoff.FRAME
-        good = path.read_bytes()
-        place = json.loads((path.parent / "place.json").read_text())
-        other = pygame.Surface((852, 480))                                     # the PC build's canvas: another size than the SP's
-        bad = {"damaged": b"short", "empty": b"",
-               "old format": struct.pack("<II", *app.canvas.get_size()) + good[handoff.FRAME_HEAD.size:],
-               "another handoff": handoff._frame_bytes(app.canvas, place["wall"] - 60.0),
-               "wrong size": handoff._frame_bytes(other, place["wall"]),
-               "cut short": good[:-1]}
-        for why, data in bad.items():
-            with self.subTest(why=why):
-                path.write_bytes(data)
-                app._held = None
-                self.assertFalse(handoff.show_frame(app, {"place": place, "result": {}}))
-                self.assertIsNone(app._held)
-                self.assertFalse(path.exists())                                # a bad one goes too
-        path.write_bytes(good)
-        self.assertFalse(handoff.show_frame(app, {"place": {}, "result": {}}))     # no stamp to check it against
-        self.assertFalse(handoff.show_frame(app, None))                        # never raises
-
-    def test_any_canvas_size_round_trips(self):
-        for size in ((720, 480), (852, 480), (1280, 720)):                    # SP, PC, PC at 1.5x
-            with self.subTest(size=size):
-                d = Path(tempfile.mkdtemp())
-                self.addCleanup(__import__("shutil").rmtree, d, True)
-                surf = pygame.Surface(size)
-                surf.fill((40, 90, 160))
-                (d / handoff.FRAME).write_bytes(handoff._frame_bytes(surf, 123.5))
-                pic = handoff._read_frame(d / handoff.FRAME, size, 123.5)
-                self.assertEqual(pygame.image.tobytes(pic, "RGB"), pygame.image.tobytes(surf, "RGB"))
-                self.assertIsNone(handoff._read_frame(d / handoff.FRAME, (720, 480) if size != (720, 480) else (852, 480), 123.5))
-
-    def test_a_dimmed_screen_is_drawn_again_for_the_picture(self):
-        from cartshelf import screensaver
-        app = self.make(ON)
-        self.at(app)
-        lit = pygame.image.tobytes(app.canvas, "RGB")
-        app.canvas.fill((0, 0, 0))                                             # the idle dim over it (a remote launch, nobody there)
-        app.saver.state = screensaver.DIM
-        self.launch(app)
-        body = (self.base / "data" / "handoff" / handoff.FRAME).read_bytes()[handoff.FRAME_HEAD.size:]
-        self.assertNotEqual(body, bytes(len(body)))                            # not the dark screen
-        mean = lambda b: sum(b[::97]) / len(b[::97])                          # noqa: E731
-        self.assertAlmostEqual(mean(body), mean(lit), delta=max(4.0, mean(lit) * 0.1))
-
     def held_back(self):
-        """Back after a game, with the picture it left up (as App.__init__ shows it on the handheld)."""
+        """Back after a game, with the loading screen up (as App.__init__ holds it on the handheld)."""
         app, key = self.back()
-        h = self.base / "data" / "handoff"
-        (h / handoff.FRAME).write_bytes(self.frame)
-        with mock.patch.object(handoff, "uptime", return_value=5001.5), self.assertLogs("cartshelf.handoff", "INFO") as logs:
-            self.assertTrue(handoff.show_frame(app, {"place": self.place, "result": {"code": 0, "end": 5000.0}}))
-        self.assertIn("the last picture shown 1500 ms after the game ended", "\n".join(logs.output))
-        self.assertEqual(pygame.image.tobytes(app.canvas, "RGB"), self.frame[handoff.FRAME_HEAD.size:])
+        handoff.hold(app, {"place": self.place, "result": {"code": 0, "end": 5000.0}})
+        self.assertIsInstance(app._held, handoff.Hold)
         mark = pygame.Surface(app.canvas.get_size())
         mark.fill((255, 0, 255))
         app._held.pic = mark                                                   # (told apart from the live shelf in the checks)
@@ -480,7 +412,7 @@ class Launches(unittest.TestCase):
                 if app._held.fade_at is not None:
                     break
         self.assertGreaterEqual(n + 1, handoff.READY_FRAMES)
-        self.assertIn("the live shelf replaced the last picture", "\n".join(logs.output))
+        self.assertIn("the live shelf replaced the loading screen", "\n".join(logs.output))
         self.assertIn("ready)", "\n".join(logs.output))
         self.assertIsNotNone(app._held.fade_at)
         self.assertTrue(app._small_motion)                                      # the fade at full speed
@@ -530,7 +462,7 @@ class Launches(unittest.TestCase):
         self.assertIn("a press", "\n".join(logs.output))
         self.assertIsNone(app._held)
 
-    def test_no_picture_is_today_s_start(self):
+    def test_an_old_kept_picture_is_removed(self):
         app, key = self.back()
         self.assertIsNone(app._held)                                            # (headless: never shown)
         live = self.draw_once(app)

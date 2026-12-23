@@ -7,7 +7,7 @@ Writes what installer/CartShelf-PC.iss uses when present:
   small-55.bmp, small-110.bmp      the small top-right picture of the other pages
   cartshelf.ico                    the logo icon (setup, uninstaller, shortcuts)
 Made from: the flat dark background of the Scrape Helper's look, the shelf logo (logo.py), two of our drawn carts
-(assets/carts, "CartShelf" wording) and the name. Inno Setup wants 24-bit BMPs, so the pictures are flat 24-bit.
+(assets/carts) and the name. Inno Setup wants 24-bit BMPs, so the pictures are flat 24-bit.
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def _fit(pygame, img, w, h):
 
 
 def _cart(pygame, media: str):
-    """One of our drawn carts (assets/carts): since 2026-11-22 every build shows "CartShelf" wording only, so
+    """One of our drawn carts (assets/carts): words only where the real cart has them, so
     these are the same carts the app uses. None if the picture is missing."""
     from cartshelf import art
     t = art.template(media)

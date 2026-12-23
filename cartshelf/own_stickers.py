@@ -2,7 +2,7 @@
 
 A PNG put in <data_dir>/stickers/ (the PC: %APPDATA%\\CartShelf\\stickers; the handheld: /userdata/system/cartshelf/stickers) is a sticker
 on the Desk Editor's sheet, after the built-in ones, the next time the editor opens: no build, no restart. Its placement name is
-"own:<file name>" (desk.json), and it moves, turns, sizes, peels and comes off like the others. A file that is gone or can't be read is
+"own:<file name>" (desk.json), and it moves, turns, sizes and comes off like the others. A file that is gone or can't be read is
 skipped quietly: nothing drawn, never an error. The pictures live only in the data folder; the one that comes
 with CartShelf (Gumbo, assets/stickers) is copied there on a new install (first_run.py).
 """

@@ -165,7 +165,7 @@ class Shelf(unittest.TestCase):
 
     def test_the_carts_do_not_stand_in_front_of_what_covers_the_shelf(self):
         app = self.app
-        for name, value in (("switcher", object()), ("_held", object()), ("filter_pick", {"sel": 0}), ("code_entry", object())):
+        for name, value in (("switcher", object()), ("_held", object()), ("opening", object()), ("filter_pick", {"sel": 0}), ("code_entry", object())):
             with self.subTest(name), mock.patch.object(app, name, value, create=True):
                 self.assertTrue(app.renderer._shade_over(app))
         self.assertFalse(app.renderer._shade_over(app))

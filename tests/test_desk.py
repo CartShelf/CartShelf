@@ -45,6 +45,51 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(e.chosen.sticker, "rocket")
         self.assertEqual((e.chosen.x % desk.GRID, e.chosen.y % desk.GRID), (0, 0))
 
+    def wall(self):
+        return desk.Editor([P("rocket", 600, 120, 30, True), P("poster:gba/a", 200, 120, 5, size=1.2),
+                            P("poster:gba/b", 400, 200, shape="record", art="b.png")], posters=["gba/a", "gba/b"], styles=True)
+
+    def test_x_never_takes_anything_off_the_wall(self):
+        for name in ("poster:gba/a", "poster:gba/b", "rocket"):
+            for held in (False, True):
+                e = self.wall()
+                before = {p.sticker: desk.asdict(p) for p in e.placements}
+                e.selected = next(i for i, p in enumerate(e.placements) if p.sticker == name)
+                if held:
+                    e.action("a")
+                for _ in range(3):
+                    e.action("x")
+                after = {p.sticker: desk.asdict(p) for p in e.placements}
+                self.assertEqual(set(after), set(before), (name, held))
+                if name == "rocket":
+                    self.assertEqual(after, before)
+                else:                                          # only its style is another one
+                    self.assertNotEqual(after[name]["shape"], before[name]["shape"])
+                    for d in (after[name], before[name]):
+                        d.pop("shape")
+                    self.assertEqual(after, before)
+
+    def test_x_right_after_remove_puts_it_back(self):
+        e = self.wall()
+        before = [desk.asdict(p) for p in e.placements]
+        for n in (1, 2, 3):                                    # also the last ones, when the sheet has opened
+            for _ in range(n):
+                e.action("y")
+            self.assertEqual(len(e.placements), 3 - n)
+            for _ in range(n):
+                e.action("x")
+            self.assertEqual([desk.asdict(p) for p in e.placements], before)
+            self.assertFalse(e.sheet or e.held)
+
+    def test_after_going_on_x_is_the_next_style_again(self):
+        e = self.wall()
+        e.selected = 0
+        e.action("y")
+        e.action("l")
+        left = [p.sticker for p in e.placements]
+        e.action("x")
+        self.assertEqual([p.sticker for p in e.placements], left)
+
     def test_held_moves_on_the_grid_and_glides(self):
         t = [0.0]
         e = desk.Editor([], clock=lambda: t[0])
@@ -74,20 +119,27 @@ class EditorTests(unittest.TestCase):
             e.action("right")
         self.assertEqual(p.x, x0 + 6 * desk.GRID)
 
-    def test_turn_peel_set_down_remove(self):
+    def test_turn_set_down_remove(self):
         e = desk.Editor([])
         e.action("a")
         p = e.chosen
         e.action("r"); e.action("r"); e.action("l")
         self.assertEqual(p.angle, desk.TURN)
-        e.action("x")
-        self.assertTrue(p.peel)
         e.action("a")
         self.assertFalse(e.held)
         e.action("y")
         self.assertEqual(e.placements, [])
         self.assertTrue(e.sheet)                       # nothing left: back to the sheet
         self.assertTrue(e.changed)
+
+    def test_x_does_nothing_to_a_sticker(self):
+        # the peel was removed (owner, 2026-12-22); one saved peeled keeps its value for the file
+        for peel in (False, True):
+            e = desk.Editor([P("heart", 80, 80, 0, peel)])
+            e.action("x")                              # chosen
+            e.action("a")
+            e.action("x")                              # held
+            self.assertEqual((e.chosen.peel, e.changed, e.message), (peel, False, ""))
 
     def test_each_sticker_once(self):
         e = desk.Editor([P("heart", 80, 80)])

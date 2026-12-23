@@ -120,14 +120,14 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(bright(without, 30, 50) + bright(without, 90, 110), 0)
         self.assertNotIn("wording", render.carts_entry(render.normalise(small()))["source"])
 
-    def test_no_brand_wording_anywhere_every_build_shows_cartshelf_only(self):
-        # owner, 2026-11-22: the real console / brand names are gone from every build, with no option
+    def test_no_brand_wording_in_any_spec(self):
+        # owner, 2026-11-22, console icons: no real console / brand names. Carts: CartWordsTests (2026-12-22)
         self.assertEqual(render.brand_words("RetroShelf"), [])
         for text in ("Nintendo", "GAME BOY", "PlayStation 2", "Nintendo Switch", "commodore 64", "Xbox"):
             self.assertNotEqual(render.brand_words(text), [], text)       # the blocklist still knows them
         specs = sorted((ROOT / "assets" / "shells").glob("*.json")) +             sorted((ROOT / "assets" / "console_shells").glob("*.json"))
         self.assertGreater(len(specs), 35)                       # carts + discs + console icons (no cases)
-        specs = [p for p in specs if not p.name.endswith(".logo.json")]   # the opt-in logo file (owner 2026-12-19)
+        specs = [p for p in specs if not p.name.endswith(".logo.json")]   # the real carts' words: CartWordsTests
         for path in specs:
             spec = json.loads(path.read_text(encoding="utf-8"))
             self.assertNotIn("wording_public", spec, path.name)          # one layer only
@@ -181,6 +181,33 @@ class RenderTests(unittest.TestCase):
         for mk in marks:
             img = render.render(small(marks=[mk]))
             self.assertNotEqual(pygame.image.tobytes(img, "RGBA"), plain, mk["type"] + mk.get("dir", ""))
+
+
+class CartWordsTests(unittest.TestCase):
+    """Owner, 2026-12-22: no "CartShelf" on any cart; words only where the real one has them (checked on photos), the
+    real words, in our own type. Everything else is blank plastic."""
+    REAL = {"gb": ["GAME BOY"], "gbc": ["GAME BOY COLOR"], "gba": ["GAME BOY ADVANCE"], "md": ["GENESIS"],
+            "s32x": ["32X"], "sms": ["SEGA"], "ngpc": ["SNK", "NEOGEO POCKET"], "wsc": ["WonderSwan"],
+            "switchcard": ["NINTENDO", "SWITCH"], "pico8": ["PICO-8", "PICO-8 CARTRIDGE"]}
+    SHELLS = ROOT / "assets" / "shells"
+
+    def test_only_these_carts_carry_words(self):
+        files = {p.name[:-len(".logo.json")]: json.loads(p.read_text(encoding="utf-8"))
+                 for p in self.SHELLS.glob("*.logo.json")}
+        self.assertEqual({m: [w["text"] for w in d["wording"]] for m, d in files.items()}, self.REAL)
+        for media, d in files.items():
+            self.assertTrue((self.SHELLS / f"{media}.json").is_file(), media)
+            self.assertIn("own type", d["_note"], media)
+
+    def test_no_cart_spec_carries_wording(self):
+        for path in self.SHELLS.glob("*.json"):
+            if not path.name.endswith(".logo.json"):
+                self.assertFalse(json.loads(path.read_text(encoding="utf-8")).get("wording"), path.name)
+
+    def test_carts_json_says_which_carts_have_words(self):
+        carts = json.loads((ROOT / "assets" / "carts" / "carts.json").read_text(encoding="utf-8"))
+        self.assertEqual({m for m, e in carts.items() if "the real cart's words" in e["source"]}, set(self.REAL))
+        self.assertFalse([m for m, e in carts.items() if "wording" in e["source"]])
 
 
 class ExportTests(unittest.TestCase):

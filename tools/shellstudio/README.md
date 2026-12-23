@@ -23,7 +23,10 @@ numbers are right, one `shelf` picture for the owner -> `export`.
   no final newline), so every other entry stays byte-identical; it refuses a file in any other format.
 - Reference photos are only ever measured or shown in guide pictures; `render` / `export` take no
   picture, so a photo can never end up in assets/carts. No logo drawing exists (wording: see below).
-- Wording (owner, 2026-11-22): every build shows "RetroShelf" only; the real console / brand names were
+- Words on carts (owner, 2026-12-22): only where the real cart has them (moulded, or printed on a band outside the
+  label), the real words, checked on photos, in `assets/shells/<media>.logo.json`. Cart specs carry no `"wording"`; no
+  logo file = blank plastic. Delete a logo file and re-export to pull a name.
+- Wording on console icons (owner, 2026-11-22): every build shows "RetroShelf" only; the real console / brand names were
   removed from all builds (no option). A spec's `"wording"` is drawn in our own type only (pixelfont.py or
   pygame's plain default font), never a logo's artwork, shape or typeface; any line holding a brand word
   (render.BRANDS) is refused, and tests check every spec. `--no-wording` (env `RETROSHELF_NO_WORDING=1`) leaves it out.

@@ -38,6 +38,7 @@ TMP=${CARTSHELF_TMP:-/tmp}
 COME_BACK_S=${CARTSHELF_COME_BACK_S:-20}
 FIRST_FRAME_S=${CARTSHELF_FIRST_FRAME_S:-60}
 WATCH=${CARTSHELF_WATCH:-}          # tests: a fake watcher; else "$PY -m cartshelf.ingame.watcher"
+CPU=${CARTSHELF_CPU:-/sys/devices/system/cpu/cpufreq/policy0}
 DMESG=${CARTSHELF_DMESG:-dmesg}     # tests: a fake kernel log
 LAYER_OFF=${CARTSHELF_LAYER_OFF:-}  # tests: a fake "layer --off"; else "$PY -S -m cartshelf.ingame.layer --off"
 LEFTOVERS=${CARTSHELF_LEFTOVERS:-}  # tests: a fake; else "$PY -S -m cartshelf.ingame.leftovers TOKEN"
@@ -115,6 +116,27 @@ orphans() {   # $1 = CartShelf's exit code. After it ended with an error, a game
 	return 0
 }
 
+clocks_back() {   # CartShelf ended without putting its CPU values back (killed, a segfault: its notes are still in TMP): done here, so
+	# EmulationStation and its games don't run on under the rest cap (cartshelf/cpu_boost.py; a new CartShelf does the same itself).
+	# Only while the value still looks like ours: a maximum at or under the rest cap's ceiling, a minimum above the noted one.
+	local old now
+	if [ -f "$TMP/cartshelf_cpu_top" ]; then
+		old=$(cat "$TMP/cartshelf_cpu_top" 2>/dev/null); now=$(cat "$CPU/scaling_max_freq" 2>/dev/null)
+		if [ "$now" -le 816000 ] 2>/dev/null && [ "$old" -gt "$now" ] 2>/dev/null; then
+			echo "$old" > "$CPU/scaling_max_freq" && log "CPU top clock put back to $old kHz (CartShelf ended while resting)"
+		fi
+		rm -f "$TMP/cartshelf_cpu_top"
+	fi
+	if [ -f "$TMP/cartshelf_cpu_floor" ]; then
+		old=$(cat "$TMP/cartshelf_cpu_floor" 2>/dev/null); now=$(cat "$CPU/scaling_min_freq" 2>/dev/null)
+		if [ "$old" -lt "$now" ] 2>/dev/null; then
+			echo "$old" > "$CPU/scaling_min_freq" && log "CPU minimum put back to $old kHz (CartShelf ended during a press)"
+		fi
+		rm -f "$TMP/cartshelf_cpu_floor"
+	fi
+	return 0
+}
+
 up() {
 	cut -d' ' -f1 "$PROC/uptime" 2>/dev/null || echo 0
 }
@@ -188,6 +210,7 @@ while :; do
 	began=$(up)
 	start_cartshelf "$handoff" "$after"
 	code=$?
+	clocks_back
 	[ "$hung" = 1 ] || orphans "$code"
 	if [ "$hung" = 1 ]; then              # the old way once (no record: it may be what it hung on); later games as ever
 		mkdir -p "$H" && mv -f "$H/place.json" "$H/place.failed.json" 2>/dev/null
@@ -249,7 +272,9 @@ while :; do
 		mkdir -p "$H" && mv -f "$H/place.json" "$H/place.failed.json" 2>/dev/null
 		after=0
 		CARTSHELF_HANDOFF=0 CARTSHELF_AFTER_GAME=0 "$PY" main.py
-		exit $?
+		code=$?
+		clocks_back
+		exit "$code"
 	fi
 	exit "$code"
 done

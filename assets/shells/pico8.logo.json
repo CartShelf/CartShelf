@@ -1,0 +1,7 @@
+{
+ "_note": "Printed PICO-8 words of a PICO-8 cart picture's own shell, where every .p8.png has them, in our pixel font (checked on photos 2026-12-22; owner: real words only where the real one has them). Our own type, not a copy of any logo artwork. Delete this file and re-export for blank plastic.",
+ "wording": [
+  {"text": "PICO-8", "x": 3.75, "y": 2.95, "size": 2.0, "colour": "#f2f0ea", "font": "pixel", "align": "left", "print": true},
+  {"text": "PICO-8 CARTRIDGE", "x": 5.0, "y": 47.0, "size": 1.25, "colour": "#a8a8a4", "font": "pixel", "align": "left", "print": true}
+ ]
+}

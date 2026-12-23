@@ -102,6 +102,23 @@ class StillTests(Base):
         self.rest()
         self.assertEqual(self.counted(10)[:2], (0, 0))
 
+    def test_the_heat_guard_the_cpu_clocks_and_the_input_wait_keep_no_still_screen_awake(self):
+        """Their clocks and samples change while a handheld rests (on the device only); each change drew the still picture again
+        and started the safety probe over at its shortest gap: about half of a resting menu's wakes were drawn (2026-12-22)."""
+        from cartshelf import cpu_boost, heat_guard, rest
+        app, folder = self.app, Path(self.tmp.name) / "input"
+        folder.mkdir()
+        app.heat = heat_guard.Guard(True, read_soc=lambda: 60.0, read_battery=lambda: 35.0, sleep=lambda: None, suspending=lambda: False)
+        app.cpu_boost = cpu_boost.Boost(False)
+        app._input_wait = rest.InputWait(folder=str(folder))
+        self.rest()
+        for n in range(1, 6):
+            app.heat.next_look, app.heat.last = n, (60.0 + n, 35.0)
+            app.cpu_boost._sampled, app.cpu_boost.others = n, 0.1 * n
+            app.cpu_boost.samples.append((n, n, n))
+            app._input_wait.last = n
+            self.assertEqual(self.counted(3)[:2], (0, 0))
+
     def test_a_change_during_the_settle_frames_is_drawn_too(self):
         self.rest()
         self.app.home_i = (self.app.home_i + 1) % len(self.app.shelves)
@@ -480,8 +497,17 @@ class ProbeLogTests(Base):
         p.start()
         self.addCleanup(p.stop)
 
+    def settle_art(self):
+        """The carts made ready ahead are all there: none arrives while the screen is watched."""
+        art, still, end = self.app.renderer.art, 0, time.monotonic() + 5.0
+        while still < 30 and time.monotonic() < end:
+            self.step()
+            still = 0 if art.loader.pending() or art.loader.done or art.taken_last or art.drawn_last else still + 1
+            time.sleep(0.002)
+
     def find(self, change=None):
         """Rest, make a change nothing watches (and `change()`), step until the probe pushes it; the lines logged meanwhile."""
+        self.settle_art()
         self.rest()
         n = len(self.lines)
         self.colour[0] = (self.colour[0][0] + 37) % 256, 10, 10

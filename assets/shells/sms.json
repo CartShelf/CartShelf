@@ -6,6 +6,7 @@
   78.71
  ],
  "px_per_mm": 4,
+ "edge_mm": 1.8,
  "colour": "#15181d",
  "style": "moulded",
  "shading": {
@@ -172,18 +173,5 @@
   }
  ],
  "slot": "the plain lower face",
- "mode": "rect",
- "wording": [
-  {
-   "text": "CartShelf",
-   "x": 61.6,
-   "y": 9.2,
-   "size": 5.0,
-   "colour": "#e8e6e2",
-   "font": "plain",
-   "bold": true,
-   "italic": true,
-   "print": true
-  }
- ]
+ "mode": "rect"
 }

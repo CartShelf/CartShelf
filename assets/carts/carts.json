@@ -7,7 +7,7 @@
    0.5596
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/gb.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/gb.json; no logos; the real cart's words in our own type",
   "slot": "the sunken label recess"
  },
  "gba": {
@@ -18,7 +18,7 @@
    0.6654
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/gba.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/gba.json; no logos; the real cart's words in our own type",
   "slot": "label recess"
  },
  "gbc": {
@@ -29,7 +29,7 @@
    0.5596
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/gbc.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/gbc.json; no logos; the real cart's words in our own type",
   "slot": "the sunken label recess"
  },
  "md": {
@@ -40,7 +40,7 @@
    0.9023
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/md.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/md.json; no logos; the real cart's words in our own type",
   "slot": "the sunken label recess beside the red stripe"
  },
  "n64": {
@@ -51,7 +51,7 @@
    0.8299
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/n64.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/n64.json; no logos",
   "slot": "the sunken label recess"
  },
  "nds": {
@@ -62,7 +62,7 @@
    0.8133
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/nds.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/nds.json; no logos",
   "slot": "the sunken label recess"
  },
  "nes": {
@@ -73,7 +73,7 @@
    0.5909
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/nes.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/nes.json; no logos",
   "slot": "the sunken label recess"
  },
  "pico8": {
@@ -84,7 +84,7 @@
    0.6244
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/pico8.json; lit in 3D by lit.py; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/pico8.json; lit in 3D by lit.py; no logos; the real cart's words in our own type",
   "slot": "the black-framed square screen"
  },
  "port": {
@@ -117,7 +117,7 @@
    0.6225
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/sms.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/sms.json; no logos; the real cart's words in our own type",
   "slot": "the plain lower face"
  },
  "snes": {
@@ -128,7 +128,7 @@
    0.4229
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/snes.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/snes.json; no logos",
   "slot": "the sunken label recess"
  },
  "hucard": {
@@ -204,7 +204,7 @@
    0.577
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/switchcard.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/switchcard.json; no logos; the real cart's words in our own type",
   "slot": "the label under the red band"
  },
  "stream": {
@@ -226,7 +226,7 @@
    0.7864
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/n3dscard.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/n3dscard.json; no logos",
   "slot": "the sunken label recess"
  },
  "pcb": {
@@ -248,18 +248,18 @@
    0.5385
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/atari.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/atari.json; no logos",
   "slot": "label recess"
  },
  "neogeo": {
   "label": [
-   0.1828,
-   0.0781,
-   0.6344,
-   0.7188
+   0.2638,
+   0.011,
+   0.4724,
+   0.4555
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/neogeo.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/neogeo.json; lit in 3D by lit.py; no logos",
   "slot": "label recess"
  },
  "s32x": {
@@ -270,7 +270,7 @@
    0.8139
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/s32x.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/s32x.json; no logos; the real cart's words in our own type",
   "slot": "label recess"
  },
  "ngpc": {
@@ -281,7 +281,7 @@
    0.5741
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/ngpc.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/ngpc.json; no logos; the real cart's words in our own type",
   "slot": "label recess"
  },
  "lynx": {
@@ -292,29 +292,29 @@
    0.65
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/lynx.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/lynx.json; no logos",
   "slot": "label recess"
  },
  "wsc": {
   "label": [
-   0.09,
-   0.252,
-   0.82,
-   0.576
+   0.0391,
+   0.1155,
+   0.9218,
+   0.5881
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/wsc.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/wsc.json; lit in 3D by lit.py; no logos; the real cart's words in our own type",
   "slot": "label recess"
  },
  "vb": {
   "label": [
-   0.092,
-   0.2028,
-   0.816,
-   0.5
+   0.1609,
+   0.0986,
+   0.6781,
+   0.574
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/vb.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/vb.json; lit in 3D by lit.py; no logos",
   "slot": "label recess"
  },
  "sfc": {
@@ -325,7 +325,7 @@
    0.4163
   ],
   "mode": "rect",
-  "source": "drawn in code by Shell Studio from assets/shells/sfc.json; no logos; RetroShelf wording in our own type",
+  "source": "drawn in code by Shell Studio from assets/shells/sfc.json; no logos",
   "slot": "the wide label recess across the top"
  }
 }

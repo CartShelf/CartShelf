@@ -48,7 +48,7 @@ GAMES = {                                  # system -> (the label's shape, its t
     "segacd": ("disc", NEW3),
     "fbneo": ("squat", NEW3),       # the board's label is a little wider than tall
     "mame": ("squat", NEW3),
-    "neogeo": ("board", NEW3),         # its own cart (2026-11-30): a label wider than squat, narrower than the HuCard's
+    "neogeo": ("board", NEW3),         # its own cart (2026-12-22): a wide label at the top
     "atari2600": ("squat", NEW3),      # the Atari cart (2026-11-30): its label is nearly square
     "atari7800": ("squat", NEW3),
     "saturn": ("disc", NEW3),
@@ -57,7 +57,7 @@ GAMES = {                                  # system -> (the label's shape, its t
     "scummvm": ("strip", NEW3),
     "dos": ("strip", NEW3),
     "lynx": ("wide", NEW3),            # its own card (2026-12-01): a wide label
-    "wswanc": ("squat", NEW3),
+    "wswanc": ("strip", NEW3),
     "virtualboy": ("squat", NEW3),
     "ps2": ("disc", NEW3),
     "gc": ("disc", NEW3),

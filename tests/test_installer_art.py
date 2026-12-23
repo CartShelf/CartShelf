@@ -46,7 +46,7 @@ class InstallerArtTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<HHH", data, 0)[:2], (0, 1))
 
     def test_carts_are_our_drawn_carts(self):
-        # every build shows "CartShelf" wording (2026-11-22): the installer uses the app's own assets/carts
+        # the installer uses the app's own assets/carts
         from cartshelf import art
         for media in ("gb", "snes"):
             img = mia._cart(pygame, media)

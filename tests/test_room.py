@@ -82,9 +82,73 @@ class Shadows(unittest.TestCase):
             wall = []
             room._emit(self.canvas(), cart(), got, 300, 0.0, 1.0, 0, False, False, (wall, []), size=(120, 80))
             sides = [x + p.get_width() for p, (x, y), _ in wall]
-            starts = [x for p, (x, y), _ in wall if x > 300]
-            self.assertAlmostEqual(min(starts), 360, delta=1.5)
+            starts = [x for p, (x, y), _ in wall if x > 340]
+            self.assertAlmostEqual(min(starts), 360, delta=20)          # (20: round corners, and under the game's edge)
             self.assertLess(max(sides), 360 + room.P(room.DX) + room.P(room.SOFT * 3) + 2)
+
+    def disc(self, d=160):
+        s = pygame.Surface((d, d), pygame.SRCALPHA)
+        pygame.draw.circle(s, (200, 60, 60, 255), (d / 2, d / 2), d / 2)
+        return s
+
+    def dark_beside(self, c, right, foot, d, start=-30):
+        """Where the wall is darkened just outside a disc's lower right edge, going round it."""
+        import math
+        cx, cy, out = right - d / 2, foot - d / 2, []
+        for deg in range(start, 46, 5):
+            a = math.radians(deg)
+            x, y = round(cx + (d / 2 + 4) * math.cos(a)), round(cy + (d / 2 + 4) * math.sin(a))
+            if y < room.P(room.BACK) - 1:
+                out.append(sum(c.get_at((x, y))[:3]) < 150 + 170 + 190 - 20)
+        return out
+
+    def test_a_round_shadow_has_no_straight_edge(self):
+        """0.9.18 kept only the shadow outside the game's box: a disc's ended in a straight line (phone build thread, 2026-12-22)."""
+        c, disc = self.canvas(), self.disc()
+        room.shadow(c, disc, ("disc", False, 100), 300, 0.0, mirror=False)
+        dark = self.dark_beside(c, 380, room.P(room.FLOOR), 160)
+        self.assertGreater(len(dark), 8)
+        self.assertTrue(all(dark), dark)
+
+    def test_a_round_borrowed_shadow_too(self):
+        got, small = room._shadow(self.disc(240), "d", None), self.disc(160)
+        c, wall, floor = self.canvas(), [], []
+        room._emit(c, small, got, 300, 0.0, 1.0, 0, False, False, (wall, floor), size=(160, 160))
+        room._flush(c, wall, [], room._px()[2])
+        dark = self.dark_beside(c, 380, room.P(room.FLOOR), 160, -20)      # (a bigger disc's edge is flatter: thin right at the top)
+        self.assertTrue(all(dark), dark)
+
+    def test_a_turned_game_has_no_light_stripe_beside_it(self):
+        """A side cart stands turned, so narrower than its box: the wall there is in its shadow too (0.9.19 thread, 2026-12-22)."""
+        for w, h in ((130, 160), (240, 200), (90, 60)):
+            c = self.canvas()
+            room.shadow(c, cart(w, h), ("turned", w), 300, 0.0, mirror=False)
+            y = room.P(room.FLOOR) - h // 3
+            row = [sum(c.get_at((x, y))[:3]) for x in range(300 + w // 2 - int(w * .062), 300 + w // 2 + 4)]
+            self.assertLess(max(row), 150 + 170 + 190 - 40, (w, h, row))
+
+    def test_a_shadow_is_drawn_once_everywhere(self):
+        """The kept parts never lie over each other (a see-through part twice is a darker patch), and none is missing beside
+        the game. (Under its foot none is kept: the shelf hides that.)"""
+        for surf in (cart(), self.disc(), cart(150, 220)):
+            whole, pad, _, pieces = room._shadow(surf, surf.get_size(), None)
+            seen = pygame.Surface(whole.get_size(), pygame.SRCALPHA)
+            for p, at in pieces:
+                self.assertEqual(pygame.mask.from_surface(seen, 0).overlap_area(pygame.mask.Mask(p.get_size(), fill=True), at), 0)
+                seen.fill((255, 255, 255, 255), (at, p.get_size()))
+            hidden = pygame.mask.from_surface(surf, 127)
+            left = pygame.mask.from_surface(whole, 1)
+            left.erase(hidden, (pad - room.P(room.DX), pad - room.P(room.DZ)))
+            left.erase(pygame.mask.from_surface(seen, 0), (0, 0))
+            foot = pad - room.P(room.DZ) + surf.get_height()
+            left.erase(pygame.mask.Mask((whole.get_width(), whole.get_height()), fill=True), (0, foot))
+            self.assertEqual(left.count(), 0)
+
+    def test_a_lifted_game_has_its_shadow_under_it(self):
+        c, surf = self.canvas(), cart()
+        room.shadow(c, surf, "up", 300, room.P(30), mirror=False)
+        x, y = 300, room.P(room.FLOOR - 30) + room.P(4)
+        self.assertLess(sum(c.get_at((x, y))[:3]), 150 + 170 + 190 - 40)
 
 
 class Consoles(unittest.TestCase):

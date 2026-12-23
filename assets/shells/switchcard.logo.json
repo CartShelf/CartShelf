@@ -1,0 +1,7 @@
+{
+ "_note": "Printed NINTENDO SWITCH on the Switch card's red band, white (checked on photos 2026-12-22; owner: real words only where the real one has them). Our own type, not a copy of any logo artwork. Delete this file and re-export for blank plastic.",
+ "wording": [
+  {"text": "NINTENDO", "x": 10.5, "y": 3.05, "size": 1.15, "colour": "#ffffff", "font": "plain", "spacing": 0.35, "print": true},
+  {"text": "SWITCH", "x": 10.5, "y": 5.45, "size": 1.9, "colour": "#ffffff", "font": "plain", "bold": true, "spacing": 0.2, "print": true}
+ ]
+}

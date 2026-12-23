@@ -84,7 +84,12 @@ def logo_labels_row(app):
 def account_rows(app) -> list:
     """The picture sites' rows on Accounts, above Moonlight."""
     from .menus import submenu
-    return [submenu("ScreenScraper", lambda: screenscraper(app), "Your sign-in and the keys for cart labels and art.")]
+    rows = [submenu("ScreenScraper", lambda: screenscraper(app), "Your sign-in and the keys for cart labels and art.")]
+    try:
+        from .sgdb_art import account_row
+    except ImportError:                     # (taken out: sgdb_art.py)
+        return rows
+    return rows + [account_row(app)]
 
 
 def sign_out_row(app):

@@ -290,15 +290,14 @@ def _going(r, app, fx, surf, x, lift, lay, bar_h, w) -> tuple:
 
 
 def _real_shelf(r, c, app, drawn, n, cam, sel, big_h, w, back, dy, home) -> list:
-    """The real shelf (owner 2026-11-26: "real sliding shelf isn't working vertical"): the board under the carts, then their soft
-    shadows. Sliding: its ends sit past the first / last cart where those are on the screen, its grain moves with the carts.
+    """The real shelf (owner 2026-11-26: "real sliding shelf isn't working vertical"): the board under the carts.
+    Sliding: its ends sit past the first / last cart where those are on the screen, its grain moves with the carts.
     Stationary: both ends in view, only whole carts between them (the chosen one always). Returns the carts to draw."""
-    from . import shells, wall_scene
+    from . import wall_scene
     wood = r.theme.wood()
     if wall_scene.motion_of(r) == "stationary":
         lo, hi = P(wall_scene.END) + P(6), w - P(wall_scene.END) - P(6)
         drawn = [t for t in drawn if t[4] == sel or (t[1] - t[2].get_width() / 2 >= lo and t[1] + t[2].get_width() / 2 <= hi)]
-        wall_scene.board(c, back, wood, P(wall_scene.END), w - P(wall_scene.END), 0, dy=dy)
     else:
         at = {t[4]: t for t in drawn}
         big = next((t for t in drawn if t[4] == sel), None)
@@ -313,8 +312,14 @@ def _real_shelf(r, c, app, drawn, n, cam, sel, big_h, w, back, dy, home) -> list
             right = x1 + s1 / 2 + wall_scene.margin(w, s1)
         wall_scene.board(c, back, wood, left if left is not None and left > -P(300) else None,
                          right if right is not None and right < w + P(300) else None, w / 2 - cam * step, dy=dy)
+    return drawn
+
+
+def _shadows(r, c, app, drawn, big_h, dy, home) -> None:
+    """The carts' soft shadows on the wall and their reflections in the shelf (room.py)."""
+    from . import room, shells
     rest = (big_h, big_h * NEIGHBOUR)
-    for _, x, surf, lift, i in drawn:
+    for ad, x, surf, lift, i in drawn:
         if home:
             key, tint = ("console", app.shelves[i].id), None
         else:
@@ -322,8 +327,7 @@ def _real_shelf(r, c, app, drawn, n, cam, sel, big_h, w, back, dy, home) -> list
             colour, finish = shells.resolve(r.theme, g)
             tint = shells.parse_hex(colour) if finish == "clear" and str(colour).startswith("#") else None
             key = (g.system.media, tint is not None, round(100 * surf.get_width() / max(1, surf.get_height())))
-        wall_scene.shadow(c, surf, key, x, lift, tint, rest=rest, dy=dy)
-    return drawn
+        room.shadow(c, surf, key, x, lift, tint, dy=dy, mirror=(key if home else app.shelf.games[i].key, ad > 0.5), rest=rest)
 
 
 def draw(r, c: pygame.Surface, app) -> None:
@@ -350,22 +354,16 @@ def draw(r, c: pygame.Surface, app) -> None:
         sid, cart_w, slot_w, fade_from = r.bar_system(app), r.bar_cart_w(app), r.slot_width(app), r._fade_from(app)
         bar_h = bars.bar_height(r.theme, sid)
         stage = c.subsurface((0, 0, w, lay["bottom"]))
-        bars.draw_bar_back(stage, r.theme, slide or 0, sid, cart_w, slot_w, fade_from=fade_from, door=slot_door.state(app, r.theme, sid))
+        bars.draw_bar_back(stage, r.theme, slide or 0, sid, cart_w, slot_w, fade_from=fade_from, door=slot_door.state(app, r.theme, sid), renderer=r)
     else:
         r.slot_moving = False
-    if not real and r.theme.scene in ("wall", "desk"):  # Stationary edgeless (stored "off"): the still shelf past both edges (wall_scene.still_band)
-        from . import wall_scene
-        if r.theme.room():
-            from . import room
-            band, y = room.band(back, r.theme.wood(), r.wall_dy)
-        else:
-            band, y = wall_scene.still_band(back, r.theme.wood(), r.wall_dy)
+    from . import room, wall_scene
+    motion = wall_scene.motion_of(r)
+    if r.theme.scene not in ("wall", "desk"):
+        room.plank(c, r.theme.wood(), r.wall_dy)
+    elif motion != "sliding" or not n:                   # a still shelf; an empty sliding one: both ends in view
+        band, y = room.band(back, r.theme.wood(), r.wall_dy, ends=motion != "off")
         c.blit(band, (0, y))
-    elif not real:
-        c.blit(r.plank(), (0, floor))
-    elif not n:                                          # an empty shelf: the board alone, both ends in view
-        from . import wall_scene
-        wall_scene.board(c, back, r.theme.wood(), P(wall_scene.END), w - P(wall_scene.END), 0, dy=r.wall_dy)
     info = {}
     if n:
         from .anim import ease_in_cubic, ease_out_cubic, span
@@ -400,6 +398,8 @@ def draw(r, c: pygame.Surface, app) -> None:
             drawn.sort(key=lambda t: t[4] == sel)
         if real:
             drawn = _real_shelf(r, c, app, drawn, n, cam, sel, big_h, w, back, r.wall_dy, home)
+        if fx is None:                                           # (not the one going into the bar, nor those stepping aside for it)
+            _shadows(r, c, app, drawn, big_h, r.wall_dy, home)
         for _, x, surf, lift, i in drawn:
             if fx is not None and i == sel:
                 pic, at, info = _going(r, app, fx, surf, x, lift, lay, bar_h, w)

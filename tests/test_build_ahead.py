@@ -66,6 +66,55 @@ class BuildAhead(unittest.TestCase):
         used = g.key in c._ahead
         return c._base(g), used, c
 
+    def printed(self, sid="gba"):
+        self.n += 1
+        return SimpleNamespace(key=f"{sid}:plain{self.n}.rom", title=f"A Longer Title {self.n}", system=systems.BY_ID[sid], choices=[],
+                               label=None, label_kind=None)
+
+    def test_a_printed_cart_comes_from_the_thread_while_the_shelf_scrolls(self):
+        for sid, colour in (("gba", None), ("ports", None), ("psx", None), ("snes", "#4060a0")):
+            with self.subTest(sid):
+                g, theme = self.printed(sid), Theme()
+                if colour:
+                    theme.cart_games = {g.key: {"colour": colour, "finish": "solid"}}
+                want = self.main_built(g, theme)
+                c = art.ArtCache(theme=theme)
+                self.assertTrue(c._ready(g))                      # at rest: drawn in the frame, never a stand-in first
+                c.scrolled = time.monotonic() + 60
+                self.assertFalse(c._ready(g))
+                self.wait(c, c._job_args(g))
+                self.assertIn(g.key, c._ahead)
+                c.begin_frame()
+                self.same(c._base(g), want)
+                self.assertEqual((c.built_last, c.taken_last), (0, 1))
+
+    def test_a_photo_that_is_no_whole_cart_is_cut_on_the_thread(self):
+        g, theme = self.game("snes")
+        g.choices, g.label_kind = [("cart", g.label)], "cart"
+        real = art.ArtCache._fit
+
+        def fit(path, w, h, sid, cart_label):                  # (a backdrop: whole_photo refuses it)
+            return pygame.Surface((1, 1), pygame.SRCALPHA) if cart_label == art.PHOTO else real(path, w, h, sid, cart_label)
+        with mock.patch.object(art.ArtCache, "_fit", staticmethod(fit)), mock.patch.object(art, "label_choice", lambda t, x: ("cart", g.label)):
+            want = self.main_built(g, theme)
+            got, used, c = self.ahead(g, theme)
+        self.assertTrue(used)
+        self.same(got, want)
+
+    def test_a_scroll_builds_no_cart_in_the_frame(self):
+        """Every cart of a first pass asked for ahead (look_ahead): none is drawn on the main thread."""
+        games = [self.printed("ports") if n % 3 else self.game("ports")[0] for n in range(18)]
+        c = art.ArtCache(theme=Theme())
+        c.scrolled = time.monotonic() + 60
+        for at in range(len(games)):
+            c.begin_frame()
+            c.look_ahead(games[at:at + 6])
+            for g in games[at:at + 1]:
+                self.wait(c, c._job_args(g))
+                self.assertTrue(c._ready(g))
+                c._base(g)
+            self.assertEqual(c.built_last, 0, games[at].key)
+
     def main_built(self, g, theme):
         return art.ArtCache(theme=theme)._base(g)    # label read and cart built on the main thread, as before
 
@@ -154,6 +203,35 @@ class BuildAhead(unittest.TestCase):
             got = [c.get_exact(g, q, dim) for q, dim in ((172, False), (108, True))]
         for surf, (q, dim) in zip(got, ((172, False), (108, True))):
             self.same(surf, plain.get_exact(g, q, dim))
+
+    def test_the_turned_carts_outline_comes_with_it(self):
+        from cartshelf import tilt3d
+        tilt3d._outlines.clear()
+        self.addCleanup(tilt3d._outlines.clear)
+        g, theme = self.game("gba")
+        c = self.sized(g, theme)
+        c._ready(g)
+        self.wait(c, c._label_args(g))
+        c._base(g)
+        ref = c.get_exact(g, 172, False)
+        with mock.patch.object(tilt3d, "outline_of", side_effect=AssertionError("worked out on the main thread")):
+            got = tilt3d._outline(ref, (g.key, False))
+        self.assertEqual(got, tilt3d.outline_of(ref))
+
+    def test_the_preparation_waits_while_the_shelf_scrolls(self):
+        g, theme = self.game("gba")
+        c = art.ArtCache(theme=theme, cache_dir=Path(self.tmp.name, "labels"))
+        self.addCleanup(c.stop)
+        with mock.patch.object(art, "SCROLL_S", 0.4):
+            c.scrolled = time.monotonic()
+            c.start_prep([g])
+            time.sleep(0.2)
+            self.assertEqual(c.prepped, 0)
+            for _ in range(300):
+                if c.prepped:
+                    break
+                time.sleep(0.01)
+        self.assertEqual(c.prepped, 1)                # the shelf rests: it goes on
 
     def test_a_whole_cart_photo_comes_ready_too(self):
         g, theme = self.game("gba")

@@ -143,6 +143,55 @@ class RestCapTests(unittest.TestCase):
         b.rest(False)
         self.assertEqual(self.top(), 1200000)
 
+    def left_over(self, b):
+        """A port started outside CartShelf while it rests: its clock script notes our cap as the normal maximum, CartShelf lets go,
+        the port ends and puts the cap back."""
+        b.rest(True)
+        noted = self.top()
+        b.rest(True, game=True)
+        self.assertEqual(self.top(), 1512000)
+        (self.policy / "scaling_max_freq").write_text(f"{noted}\n")
+        b.rest(True)
+        b.on_input(100.0)
+        self.assertEqual(self.top(), 816000)                 # nobody's any more: a press doesn't lift it
+
+    def test_a_cap_a_port_put_back_is_lifted_before_the_next_game(self):
+        b = self.boost()
+        self.left_over(b)
+        with self.assertLogs("cartshelf.cpu_boost", "WARNING"):
+            b.for_game()
+        self.assertEqual(self.top(), 1512000)
+
+    def test_the_same_after_a_restart_goes_by_the_cpus_own_maximum(self):
+        for own, want in ((1704000, 1512000), (1416000, 1416000)):       # RG SP (never over stock), RG35XX SP
+            (self.policy / "scaling_max_freq").write_text("816000\n")
+            (self.policy / "cpuinfo_max_freq").write_text(f"{own}\n")
+            b = self.boost()
+            with self.assertLogs("cartshelf.cpu_boost", "WARNING"):
+                b.for_game()
+            self.assertEqual(self.top(), want)
+
+    def test_before_a_game_only_our_own_step_counts_as_left_over(self):
+        (self.policy / "cpuinfo_max_freq").write_text("1704000\n")
+        for top in (1200000, 720000, 1512000):
+            (self.policy / "scaling_max_freq").write_text(f"{top}\n")
+            self.boost().for_game()
+            self.assertEqual(self.top(), top)
+        (self.policy / "scaling_max_freq").write_text("816000\n")
+        b = self.boost()
+        b.rest(False, game=True)                             # a game runs beside CartShelf: its clocks
+        b.for_game()
+        self.assertEqual(self.top(), 816000)
+        cpu_boost.Boost(False, policy=self.policy, mark=self.dir / "mark", top_mark=self.dir / "top").for_game()
+        self.assertEqual(self.top(), 816000)                 # not this handheld
+
+    def test_a_resting_menus_own_cap_is_off_before_a_game(self):
+        b = self.boost()
+        b.rest(True)
+        b.for_game()
+        self.assertEqual(self.top(), 1512000)
+        self.assertFalse((self.dir / "top").exists())
+
     def test_already_low_is_left_alone_and_a_crash_is_put_back(self):
         (self.policy / "scaling_max_freq").write_text("720000\n")
         b = self.boost()

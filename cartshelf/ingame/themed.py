@@ -2,7 +2,7 @@
 
 CartShelf draws it with pygame before a game, from the user's own theme: the home screen's background (wall / desk / wallpaper) and
 only the stickers on the left part of the layout (owner: "only ones that are on the left side of my layout"), exactly where they are
-on the home screen. Over that: a frosted strip behind the rows (blurred, darkened only as much as the wall needs: "adaptive frost"),
+on the home screen (posters are left out). Over that: a frosted strip behind the rows (blurred, darkened only as much as the wall needs: "adaptive frost"),
 a band behind the header and one behind the hints, and the desk's lit lip on its right edge. The words are pasted over it by the
 watcher (kit.compose, blend.py). R1 reveals it with an edge sweeping right; SHADOW is what that edge throws on the game.
 """
@@ -29,7 +29,10 @@ def lip_alphas() -> tuple:
 
 
 def stickers_left(placements) -> list:
-    return [p for p in placements or () if getattr(p, "x", PW) < PW]
+    """The stickers on the panel's part of the wall. Not the posters (0.9.18): as big and as bright as a cart, they showed through the
+    strip and the rows on it were hard to read (SP 4, 2026-12-22)."""
+    from .. import poster
+    return [p for p in placements or () if getattr(p, "x", PW) < PW and not poster.is_poster(getattr(p, "sticker", None))]
 
 
 def panel(scene, placements=()):

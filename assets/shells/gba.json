@@ -64,17 +64,5 @@
    43.0,
    22.0
   ]
- },
- "wording": [
-  {
-   "text": "CartShelf",
-   "x": 28.75,
-   "y": 3.1,
-   "size": 2.3,
-   "colour": "#555555",
-   "font": "plain",
-   "bold": true,
-   "italic": true
-  }
- ]
+ }
 }

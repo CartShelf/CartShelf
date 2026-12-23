@@ -239,17 +239,19 @@ class TextSizeTests(unittest.TestCase):
         art.set_text_scale(120)
         menu_look.clear()
         W, H, S = tw.W, tw.H, tw.STRIDE
-        kit.prepare(self.data, "Pikmin", "", {"key": "ports:Pikmin.sh"})
+        kit.prepare(self.data, "Crowd Game", "", {"key": "ports:c", "controls": tc.port_menu().ctl})
+        hold_x = json.loads((kit.folder(self.data) / kit.GAME).read_text())["controls"]["hold_x"]
         ctl = kit.load_kit(kit.folder(self.data) / kit.CTL_KIT)
         pieces, meta = kit.load_kit(kit.folder(self.data) / kit.BASE)
         gkit = kit.load(kit.folder(self.data) / kit.GAME_KIT)
-        self.assertIn("pikmin", ctl[1].get("hold_x", {}))
+        ctl = ({**ctl[0], **{k: v for k, v in gkit.items() if k.startswith("ctl_")}}, ctl[1])      # (as watcher.ctl_pieces)
+        self.assertIn("galaxy", ctl[1].get("hold_x", {}))
         page = bytes([200, 150, 100, 0]) * (W * H)
         info = {"stride": S, "xres": W, "yres": H}
-        for game, menu in (("pikmin", tc.pikmin_menu), ("galaxy", tc.galaxy_menu)):
+        for game, menu in (("port", lambda: tc.port_menu(hold_x=hold_x)), ("galaxy", tc.galaxy_menu)):
             m = menu()
-            m.csel = "hold:" + tc.controls.HOLD_ROWS[game][-1][0]
-            view = {**m.view(), "title": "Pikmin"}
+            m.csel = "hold:" + m.ctl["hold_rows"][-1][0]
+            view = {**m.view(), "title": "Crowd Game"}
             ours = kit.compose(kit.frame_base(page, info, pieces, gkit.get("header")), S, view, "retroarch", pieces, meta, ctl=ctl)
             theirs = draw.bgrx(draw.compose(draw._surface_from(page, W, H, S), view))
             diff = sum(1 for i in range(0, len(ours), 4) if abs(ours[i] - theirs[i]) + abs(ours[i + 1] - theirs[i + 1])
