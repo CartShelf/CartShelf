@@ -3,7 +3,7 @@ make all get their cart color from their label, or randomize all colors"; pictur
 
 A row under the colour chips, always there, reached with Down from the last chip row:
     Whole shelf (8 carts):   [● Sapphire]   [Match labels]   [Shuffle]
-  - the colour the chips are on now, for all of them: the system's colour (cart_systems[id], as Theme > Cart & console colours sets it)
+  - the colour picked with A on the chips (owner 2026-12-24; it was the one the cursor passed last), for all of them: the system's colour (cart_systems[id], as Theme > Cart & console colours sets it)
   - Match labels: each cart's colour from its own label (the system's colour "label")
   - Shuffle: each cart a shell colour of the chips', neighbours (A-Z) never the same; kept per game, marked "shuffled_colour"
 Carts with a colour picked for them are asked about once, only when there are some: "N have their own colour. Them too?"
@@ -39,9 +39,9 @@ def here(st) -> bool:
 
 
 def choices(st) -> list:
-    """[(what, words, rgb or None)]: the chips' colour now, Match labels, Shuffle (where offered)."""
+    """[(what, words, rgb or None)]: the picked colour, Match labels, Shuffle (where offered)."""
     from .shells import parse_hex
-    name, value, *_ = st.shell_items()[min(st.grid, len(st.shell_items()) - 1)]
+    name, value, _ = st.pick
     rgb = parse_hex(value) if isinstance(value, str) and value.startswith("#") else None
     out = [("one", name, rgb), ("labels", "Match labels", None)]
     if shuffle_offered(st.app.cfg):
@@ -84,7 +84,7 @@ def choose(st) -> None:
 
 def apply(st, what: str, change_own: bool) -> int:
     """Every cart of the shelf (`change_own`: those with their own colour too). Returns how many follow it now.
-    `st`: the Cart Editor open on a game of that shelf (app.open_studio()); `what`: "one" (the chips' colour now), "labels",
+    `st`: the Cart Editor open on a game of that shelf (app.open_studio()); `what`: "one" (the picked colour), "labels",
     "shuffle". The SP bench deals with apply(app.studio, "shuffle", change_own=True), then app.close_studio()."""
     from . import cart_shuffle, sorting
     th = st.theme
@@ -108,14 +108,14 @@ def apply(st, what: str, change_own: bool) -> int:
             before = pick
             cart_games[g.key] = {**cart_games.get(g.key, {}), "colour": pick, "finish": "solid", SHUFFLED: True}
     else:
-        name, value, *finish = st.shell_items()[min(st.grid, len(st.shell_items()) - 1)]
+        name, value, finish = st.pick
         value = "label" if what == "labels" else value
         systems = dict(th.cart_systems or {})
         for sid in sorted({g.system.id for g in change} | {st.game.system.id}):
             entry = {k: v for k, v in systems.pop(sid, {}).items() if k not in ("colour", "finish", "hsv")}
             if value != "original":                      # Auto: as drawn
                 entry["colour"] = value
-                entry["finish"] = (finish[0] if finish and finish[0] else None) or st.finish() or "solid"
+                entry["finish"] = finish or st.finish() or "solid"
                 if entry["finish"] == "default":
                     entry["finish"] = "solid"
             if entry:
@@ -158,14 +158,19 @@ def action(st, a: str) -> bool:
         st.row = (st.row + (1 if a == "right" else -1)) % n
         snd("move")
     elif a == "up":
-        st.row = None
+        _to_chips(st)
         snd("move")
     elif a == "a":
         choose(st)
     elif a == "b":
-        st.row = None
+        _to_chips(st)
         snd("back")
     return True
+
+
+def _to_chips(st) -> None:
+    st.row = None
+    st.try_colour(st.shell_items()[min(st.grid, len(st.shell_items()) - 1)])       # (where the ring is, that shows)
 
 
 def hints(st) -> list:
@@ -249,5 +254,5 @@ def _pressed(st, i: int) -> None:
         st.ask_sel = i
         apply(st, st.row_ask, change_own=i == 1)
         return
-    st.row = i
+    st.to_row(i)
     choose(st)

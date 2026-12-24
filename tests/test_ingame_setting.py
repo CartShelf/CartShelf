@@ -180,7 +180,7 @@ class Launch(unittest.TestCase):
         calls = []
         with mock.patch.object(setting, "here", return_value=True), \
                 mock.patch("cartshelf.ingame.setting.subprocess.Popen", side_effect=lambda *a, **k: calls.append(a[0]) or SimpleNamespace(
-                    terminate=lambda: calls.append("terminate"), wait=lambda timeout=None: 0, kill=lambda: None)), \
+                    poll=lambda: 0, terminate=lambda: calls.append("terminate"), wait=lambda timeout=None: 0, kill=lambda: None)), \
                 mock.patch.object(launcher, "plan", return_value=["emulatorlauncher", "-system", "gba"]), \
                 mock.patch.object(launcher, "run", lambda c: (calls.append("game"), (code == 0, "" if code == 0 else "Emulator exited with code 143"))[1]):
             app.launch(app.game)
@@ -204,7 +204,7 @@ class Launch(unittest.TestCase):
                 return False, "Emulator exited with code 143"
             with mock.patch.object(setting, "here", return_value=True), \
                     mock.patch("cartshelf.ingame.setting.subprocess.Popen", return_value=SimpleNamespace(
-                        terminate=lambda: None, wait=lambda timeout=None: 0, kill=lambda: None)), \
+                        poll=lambda: 0, terminate=lambda: None, wait=lambda timeout=None: 0, kill=lambda: None)), \
                     mock.patch.object(launcher, "plan", return_value=["emulatorlauncher"]), mock.patch.object(launcher, "run", game):
                 app.launch(app.game)
         ok, message = ended.call_args[0][1:3]

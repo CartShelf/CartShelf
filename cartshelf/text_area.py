@@ -10,6 +10,7 @@ from __future__ import annotations
 import pygame
 
 UNSURE = "unsure"
+VERSION = 2              # what fit.json keeps was found by this finder (2: a logo's flourishes count as the logo)
 SIDE = 72                # the grey copy's width (its height follows, at most 2.2x)
 STRONG = 34              # a step of this much brightness (0..255) between neighbours is a sharp edge
 WINDOW = (5, 3)          # the edge-density window (across, down), in small pixels
@@ -107,17 +108,94 @@ LOOKS = ((STRONG, DENSE), (STRONGER, DENSE), (STRONGER, 0.6))   # first look, th
 NEARLY_ALL = 0.7         # a box this big tells nothing: look again more strictly for the title inside it
 
 
-def _box(sw, sh, d):
+def _box(sw, sh, d, pix=None):
     keep = [p for p in _patches(sw, sh, d) if p[0] >= MIN_AREA * sw * sh and (p[3] - p[1]) >= MIN_WIDE * sw]
     if not keep:
         return None
     big = max(p[0] for p in keep)
     keep = [p for p in keep if p[0] >= MAIN * big]   # the title / logo, not every rating box and copyright line
-    x0 = min(p[1] for p in keep) / sw - PAD
-    y0 = min(p[2] for p in keep) / sh - PAD
-    x1 = max(p[3] for p in keep) / sw + PAD
-    y1 = max(p[4] for p in keep) / sh + PAD
+    box = (min(p[1] for p in keep), min(p[2] for p in keep), max(p[3] for p in keep), max(p[4] for p in keep))
+    if pix is not None and (box[2] - box[0]) * (box[3] - box[1]) <= GROW_BAND * sw * sh:
+        box = _grow(sw, sh, pix, box)
+    x0, y0, x1, y1 = box[0] / sw - PAD, box[1] / sh - PAD, box[2] / sw + PAD, box[3] / sh + PAD
     return (max(0.0, x0), max(0.0, y0), min(1.0, x1), min(1.0, y1))
+
+
+INK_FAR = 48             # a small pixel this much brighter / darker than the title box's middle brightness is ink
+INK_NEAR = 60            # ...and the logo's when its tint (red, green, blue less brightness) is within this of the lettering's
+INK_GAP = 1              # small pixels a flourish may skip (thin swirls come and go at 72 px)
+GROW_MOST = 0.5          # a logo grows by at most this share of the title box's height (up / down) or width (each side)
+GROW_BAND = 0.3          # only a title-sized box grows (a bigger one is already most of the art)
+INK_THIN = 5             # a flourish is thin: an ink pixel with more than this many ink neighbours (of 9) is a solid shape
+INK_MOST = 0.45          # grown ink filling more than this share of the area it adds is the background or art: no growth
+
+
+def _grow(sw, sh, pix, box):
+    """The title box grown over the logo's flourishes: swirls, rules and crests touching or just beside the lettering, in the
+    lettering's own colour (they have too few sharp edges to look like text themselves). The lettering's colour is that of the
+    box's pixels furthest from its middle brightness; from those, ink of that colour is followed outward (skipping at most
+    INK_GAP pixels), never past GROW_MOST. If it floods too much of what it adds, it is the background, not a flourish."""
+    lum, raw = pix
+    x0, y0, x1, y1 = box
+    cells = [y * sw + x for y in range(y0, y1) for x in range(x0, x1)]
+    if len(cells) < 8:
+        return box
+    mid = sorted(lum[i] for i in cells)[len(cells) // 2]
+    far = sorted(((abs(lum[i] - mid), i) for i in cells), reverse=True)
+    far = [i for d, i in far[:max(4, len(far) // 7)] if d >= INK_FAR]
+    if len(far) < 4:
+        return box
+    bright = sum(lum[i] for i in far) / len(far) > mid
+    ink = [sum(raw[3 * i + c] - lum[i] for i in far) / len(far) for c in range(3)]   # its tint (colour less brightness):
+                                                                                       # a thin stroke blurs paler, not other
+
+    def is_ink(i):
+        v = lum[i]
+        if (v - mid if bright else mid - v) < INK_FAR:
+            return False
+        return (abs(raw[3 * i] - v - ink[0]) + abs(raw[3 * i + 1] - v - ink[1]) + abs(raw[3 * i + 2] - v - ink[2])
+                <= INK_NEAR)
+
+    def solid(x, y):
+        n = 0
+        for yy in range(max(0, y - 1), min(sh, y + 2)):
+            for xx in range(max(0, x - 1), min(sw, x + 2)):
+                n += is_ink(yy * sw + xx)
+        return n > INK_THIN
+
+    gy = max(1, round((y1 - y0) * GROW_MOST))
+    gx = max(1, round((x1 - x0) * GROW_MOST * 0.5))
+    lx, ly, hx, hy = max(0, x0 - gx), max(0, y0 - gy), min(sw, x1 + gx), min(sh, y1 + gy)
+    seen = set(i for i in cells if is_ink(i))
+    stack = list(seen)
+    out = []                                       # ink reached outside the title box
+    r = INK_GAP + 1
+    while stack:
+        i = stack.pop()
+        x, y = i % sw, i // sw
+        for ny in range(max(ly, y - r), min(hy, y + r + 1)):
+            for nx in range(max(lx, x - r), min(hx, x + r + 1)):
+                j = ny * sw + nx
+                if j in seen or not is_ink(j):
+                    continue
+                outside = not (x0 <= nx < x1 and y0 <= ny < y1)
+                if outside and solid(nx, ny):           # a solid shape of that colour (a white mask, a moon): art, not a flourish
+                    seen.add(j)
+                    continue
+                seen.add(j)
+                stack.append(j)
+                if outside:
+                    out.append(j)
+    if not out:
+        return box
+    nx0 = min(x0, min(j % sw for j in out))
+    ny0 = min(y0, min(j // sw for j in out))
+    nx1 = max(x1, max(j % sw for j in out) + 1)
+    ny1 = max(y1, max(j // sw for j in out) + 1)
+    added = (nx1 - nx0) * (ny1 - ny0) - (x1 - x0) * (y1 - y0)
+    if added > 0 and len(out) > INK_MOST * added:
+        return box
+    return (nx0, ny0, nx1, ny1)
 
 
 def find(img: pygame.Surface):
@@ -130,7 +208,7 @@ def find(img: pygame.Surface):
         e = _edges(sw, sh, pix, strong)
         if sum(e) > BUSY * sw * sh:                # detail everywhere
             continue
-        box = _box(sw, sh, _dense(sw, sh, e, dense))
+        box = _box(sw, sh, _dense(sw, sh, e, dense), pix)
         if box is None:
             return None if strong == STRONG else found
         found = box

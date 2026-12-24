@@ -665,7 +665,7 @@ class Watcher:
                  layer_fails: str = LAYER_FAILS, bar_layer_open=None, bar_kw=None, bar_mark: str | None = None,
                  swaps: str = SWAPS, self_status: str = SELF_STATUS, clear_refs: str = CLEAR_REFS, layer=None, conf_path=None):
         self.data = data_dir
-        self.layer = layer                     # the button layer (remap.Runner) when this game has a mapping, else None                   # (a str from main: pathlib isn't imported while waiting)
+        self.layer = layer                     # the button layer (remap.Runner) of this game, else None   # (a str from main: pathlib isn't imported while waiting)
         self.ctl_live = None                   # the Controls tab as last changed in this game (owner 12-18/12-19, Hollow Knight: reopening
                                                # the menu showed the start-of-game mapping again and closing it put that back on the layer)
         self.conf_path = conf_path             # knulli.conf (tests: a temporary one); None = device.DEVICE_CONFS
@@ -957,6 +957,7 @@ class Watcher:
         ctl = info.get("controls")
         if isinstance(ctl, dict):
             m.ctl = self.ctl_for_menu(ctl)
+            m.ctl["live"] = self.layer is not None or kind == "retroarch"     # (else a changed button waits for the next start)
             m.csel = m.ctl_first()
             m.ctl_own_rows = {k: v for k, v in gkit.items() if k.startswith("ctl_")}    # (kit.draw_port_pieces)
         self.more_tabs(m, info, kind, args)
@@ -1589,7 +1590,7 @@ class Watcher:
         """The Controls tab for this opening: the game's start-up mapping, or what the tab last changed in this game."""
         live = self.ctl_live
         if isinstance(live, dict) and live.get("key", "") == ctl.get("key", ""):
-            ctl = {**ctl, **{k: live[k] for k in ("map", "scope", "holds", "toggles", "speed") if k in live}}
+            ctl = {**ctl, **{k: live[k] for k in ("map", "scope", "holds", "toggles", "speed", "pending") if k in live}}
         return {**ctl, "map": dict(ctl.get("map") or {}),
                 **{k: dict(ctl[k]) for k in ("holds", "toggles") if isinstance(ctl.get(k), dict)}}
 
@@ -1605,8 +1606,9 @@ class Watcher:
             log.warning("controls: not kept: %s", exc)
 
     def layer_after(self, m) -> None:
-        """The menu closes: the tab's mapping goes to the layer. A first mapping during the game starts the layer now (the game
-        finds the copy as a plugged-in pad: RetroArch and SDL games do; a game that only looks at its start takes it next time)."""
+        """The menu closes: the tab's mapping goes to the layer, which every game starts with. Where it couldn't start then, RetroArch
+        gets one now (it takes the copy as a plugged-in pad); any other game keeps its pad and takes the change at its next start: a
+        pad swapped under a running port left it without any input (SP 6 2026-12-24)."""
         ctl = getattr(m, "ctl", None) or {}
         if ctl.get("own"):
             return
@@ -1618,6 +1620,9 @@ class Watcher:
             self.layer.set_mapping(mapping)
             return
         if not mapping:
+            return
+        if not ctl.get("live", True):
+            log.info("controls: changed, from the game's next start (no button layer under it)")
             return
         if self.pad.grabbed:
             self.pad.release()                 # (the layer grabs the real pad itself)
@@ -1894,7 +1899,7 @@ class Watcher:
             # signal waits until the sweep is done (bounded: procs.close's wait_s, then the kill -9).
             HOLD["on"] = True
             try:
-                procs.close(t, tree, kill=self.kill, alive=lambda p: os.path.exists(os.path.join(self.proc, str(p))))
+                procs.close(t, tree, kill=self.kill, alive=lambda p: procs.runs(p, self.proc))
             finally:
                 HOLD["on"] = False
                 if HOLD["pending"]:
@@ -1944,6 +1949,7 @@ def parent_death_signal() -> bool:
         return False
 
 
+LAYER_NONE = "layer-none"        # no layer for this game (own controls, or it couldn't start): the start loop needn't wait
 LAYER_READY = "layer-ready"      # (remap.READY) CartShelf waits a moment for it before the game starts (the game then finds only the copy)
 LAYER_WAIT_S = 1.5
 
@@ -1965,21 +1971,24 @@ class LayerProc:
 
 
 def start_layer(data, info=None, ready: bool = True, wait_s: float = LAYER_WAIT_S, spawn=None):
-    """The button layer for this game, or None: the game has no mapping, keeps its own controls (Melee), or the copy can't be made
+    """The button layer for this game (every game, an empty mapping too), or None: it keeps its own controls (Melee), or the copy can't be made
     in time (the game then gets the real pad, as before). `ready` is kept for the callers (the layer writes its own mark)."""
     _lazy()
     ctl = (info if info is not None else kit.game_info(data)).get("controls") or {}
-    if not isinstance(ctl, dict) or ctl.get("own") or not ctl.get("map"):
+    if not isinstance(ctl, dict) or not ctl or ctl.get("own"):   # (an empty map too: a pass-through copy, so a change mid-game works at once, owner 12-18)
         return None
     import json
     from . import remap
     folder = str(kit.folder(data))
+    if remap.layer_pid(data) is not None:      # one left over from an earlier game: ended first, or this game finds no pad to copy
+        note("a button layer was left over from an earlier game")
+        remap.end(data, log=note)
     for name in (remap.READY, remap.PID):
         try:
             os.unlink(os.path.join(folder, name))
         except OSError:
             pass
-    remap._write(os.path.join(folder, remap.MAP), json.dumps(dict(ctl["map"])))
+    remap._write(os.path.join(folder, remap.MAP), json.dumps(dict(ctl.get("map") or {})))
     import subprocess
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     proc = (spawn or subprocess.Popen)([sys.executable, "-S", "-m", "cartshelf.ingame.remap", "--data", str(data)], cwd=root,
@@ -2030,6 +2039,12 @@ def main(argv=None) -> int:
         runner = start_layer(data)
     except Exception as exc:          # noqa: BLE001 - the game gets the real pad, as before
         note(f"button layer not started: {exc}")
+    if runner is None:                # the start loop waits for the layer's mark or this one before it runs the game
+        try:
+            with open(os.path.join(str(kit.folder(data)), LAYER_NONE), "w"):
+                pass
+        except OSError:
+            pass
     try:
         pad = pad_mod.Pad(runner.copy_path if runner is not None else a.device)
     except OSError as exc:

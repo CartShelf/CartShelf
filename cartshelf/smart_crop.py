@@ -49,7 +49,8 @@ def set_data(data_dir) -> None:
         got = {}
     with _lock:
         for k, v in got.items():
-            if not _passing(k) and os.path.exists(k.rsplit("|", 2)[0]):   # (pictures gone since: not carried on)
+            if (not _passing(k) and os.path.exists(k.rsplit("|", 2)[0])      # (pictures gone since: not carried on)
+                    and isinstance(v, dict) and v.get("v") == text_area.VERSION):   # (found by an older finder: looked at again)
                 _known.setdefault(k, v)
 
 
@@ -114,7 +115,7 @@ def learn(path, img: pygame.Surface) -> dict:
     w, h = img.get_size()
     body = img.subsurface((round(w * b), 0, w - round(w * b), h)) if b else img
     t = text_area.find(body)
-    got = {"b": b, "t": list(t) if isinstance(t, tuple) else t}
+    got = {"b": b, "t": list(t) if isinstance(t, tuple) else t, "v": text_area.VERSION}
     kind = KIND_OF.get(str(path), "")
     if kind:
         got["k"] = kind
@@ -127,6 +128,13 @@ def learn(path, img: pygame.Surface) -> dict:
 def known(path):
     with _lock:
         return _known.get(_key(path))
+
+
+def put(path, info: dict) -> None:
+    """What a picture holds, known from another file of the same picture (its small preview, or before it was moved): shares fit both."""
+    with _lock:
+        _known[_key(path)] = info
+        _dirty[0] = True
 
 
 def _window(aw, ah, t, box, limit):
@@ -167,9 +175,8 @@ def plan(size, info: dict, t: float, round_: bool = False, hole: float = 0.0):
 
 def _round(size, info: dict, hole: float):
     """A square for a record or picture disc: a console banner always cut off, the square on the main art; of the squares that
-    fit, the one nearest the middle that has the title inside the circle and clear of the centre label `hole`, else the middle
-    one: a title that can't sit in the circle doesn't hide the picture (coordinator 12-22, from the Kirby disc / EarthBound
-    record the owner liked)."""
+    fit, the one nearest the middle that has the whole title / logo inside the circle and clear of the centre label `hole`. A
+    picture whose logo can't sit whole in the circle isn't offered for it; one with no title found takes the middle square."""
     aw, ah = size
     b = round(aw * (info.get("b", 0) or 0))
     bw = aw - b
@@ -204,7 +211,7 @@ def _round(size, info: dict, hole: float):
             if nx * nx + ny * ny < hole * hole:
                 continue
         return (x, y, side, side)
-    if strict and box is not None:
+    if box is not None:                           # a title / logo that can't sit whole in the circle: not offered for it
         return None
     return (best[0], best[1], side, side)
 

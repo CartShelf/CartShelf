@@ -430,8 +430,11 @@ on one page. Each line opens an on-screen keyboard (A type, B delete, Y shift,
 X space, START done, SELECT cancel). Then use **Test sign-in** (it lights up
 once the developer ID and password are in), and **Download art**. You can keep
 browsing while it downloads; a counter shows at the top right.
-**SteamGridDB key**, the line under ScreenScraper, is for more posters only: a free
+**SteamGridDB key**, the line under ScreenScraper, is for more posters and cart pictures: a free
 key of your own from your SteamGridDB profile's Preferences. Clear the line to stop using it.
+With it, Download art also gives a picture to games that have none (one each, mostly made by
+fans), and to one game or port without a real cart or disc scan. The Cart Editor's Label page
+looks for more labels while it is open and keeps only the one you print.
 Too long to type? Turn on File sharing and copy a text file holding only the key, named
 `steamgriddb-key.txt`, into **Drop games here**: CartShelf saves the key and deletes the file.
 

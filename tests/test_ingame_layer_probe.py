@@ -62,13 +62,32 @@ class Probe(unittest.TestCase):
         k = self.device("Anbernic RG35XX-SP", (640, 480))
         k.on = True                                          # someone else has ch0 lyr0
         self.assertFalse(self.ask(k)["ok"])
-        os.remove(self.saved)
+        self.assertFalse(os.path.exists(self.saved))         # (not kept: only this once)
         k = self.device("Anbernic RG35XX-SP", (640, 480))
         k.fail = {"set_on"}
         got = self.ask(k)
         self.assertFalse(got["ok"])
         self.assertFalse(k.on)
         self.assertTrue(k.all_back())
+
+    def test_a_no_for_want_of_memory_is_never_kept(self):
+        """SP 4: one failed memory request on 2026-12-19 kept the menu on fb0 until 12-24."""
+        k = self.device("Anbernic RG34XX-SP", (720, 480))
+        key = layer.fingerprint(self.fb, (self.model,))
+        Path(self.saved).write_text(json.dumps({"ok": False, "why": "ION alloc of 1384448 bytes failed", "key": key}))
+        k.fail = {"alloc"}
+        got = self.ask(k)                                    # the old answer isn't believed: asked, and no memory again
+        self.assertFalse(got["ok"])
+        self.assertIn("ION alloc", got["why"])
+        self.assertFalse(os.path.exists(self.saved))
+        self.assertTrue(self.ask(self.device("Anbernic RG34XX-SP", (720, 480)))["ok"])        # memory is there: yes, and kept
+        self.assertTrue(json.loads(Path(self.saved).read_text())["ok"])
+
+    def test_a_no_about_the_screen_is_kept(self):
+        self.ask(self.device("Anbernic RG28XX", (640, 480), panel=(480, 640)))
+        k = self.device("Anbernic RG28XX", (640, 480), panel=(480, 640))
+        self.assertFalse(self.ask(k)["ok"])
+        self.assertEqual(k.log, [])                          # the saved answer
 
     def test_no_display_engine(self):
         got = layer.probe(fb_sys=self.fb, saved=self.saved, disp=os.path.join(self.d.name, "none"), models=(self.model,))

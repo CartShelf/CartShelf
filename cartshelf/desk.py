@@ -70,6 +70,16 @@ def a_size(v) -> float:
     return round(max(SMALLEST, min(LARGEST, round(max(0, min(9, v)) / SIZE_STEP) * SIZE_STEP)), 1)
 
 
+_BOUNDS: dict = {}    # id(mask) -> (mask, its solid part's rect): Editor._box
+
+
+def poster_size(v) -> float:
+    """A poster's size: any value from SMALLEST to LARGEST (to the hundredth), so it can match another poster's height."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+        return 1.0
+    return round(max(SMALLEST, min(LARGEST, v)), 2)
+
+
 @record
 class Placement:
     sticker: str
@@ -83,15 +93,18 @@ class Placement:
 
     def clamp(self) -> "Placement":
         from .poster import is_poster
-        self.size = a_size(self.size)
         if is_poster(self.sticker):                            # its centre stays on the desk; it turns all the way round
-            self.x, self.y = snap(self.x, LEFT, RIGHT), snap(self.y, TOP, BOTTOM)
+            # (not on the 8 px grid, and any size: a poster can catch exactly on another's line or height, see Editor._catch)
+            self.size = poster_size(self.size)
+            self.x = int(max(LEFT, min(RIGHT, round(self.x if isinstance(self.x, (int, float)) and self.x == self.x else START[0]))))
+            self.y = int(max(TOP, min(BOTTOM, round(self.y if isinstance(self.y, (int, float)) and self.y == self.y else START[1]))))
             self.angle = int(round(int(self.angle) / POSTER_TURN) * POSTER_TURN) % 360
             self.peel = False
             from .poster_look import SHAPES
             self.shape = self.shape if self.shape in SHAPES else ""
             self.art = self.art if isinstance(self.art, str) else ""
             return self
+        self.size = a_size(self.size)
         more = round(HALF * max(0.0, self.size - 1))
         self.x = snap(self.x, LEFT + more, RIGHT - more)
         self.y = snap(self.y, TOP + more, BOTTOM - more)
@@ -204,7 +217,11 @@ def load(path: Path) -> list:
     for p in out if isinstance(sizes, dict) else ():
         p.size = sizes.get(p.sticker, 1.0)
         p.clamp()
-    return out + _list(more.get("posters"), Placement, posters=True)
+    posters = _list(more.get("posters"), Placement, posters=True)
+    if any(p.art.startswith("posters/") and not (path.parent / p.art).exists() for p in posters):
+        from . import poster_pick
+        poster_pick.bring_back(path.parent, posters)          # (set aside while another wall was up)
+    return out + posters
 
 
 def stickers_only(placements) -> list:
@@ -295,6 +312,9 @@ class Editor:
         self.changed = False
         self._run = (None, 0, 0.0)                # (direction, presses in a row, when) for gliding
         self._gone: list = []                     # [(place in the list, placement)] removed just now: X puts the last one back
+        self.guides: list = []                    # [("h" | "v", at, from, to)]: thin lines where a moved poster caught (desk units)
+        self.carry = field is None                # D-pad: a held one moves over the others, put down only where it's free
+        self.refused = None                       # when A was refused (a little nudge on the screen)
 
     @property
     def chosen(self) -> Placement | None:
@@ -351,6 +371,7 @@ class Editor:
 
     def action(self, a: str):
         self.message = ""
+        self.guides = []
         if a not in ("up", "down", "left", "right"):
             self._run = (None, 0, 0.0)
         if a == "x" and self._gone:
@@ -358,6 +379,7 @@ class Editor:
         if a != "y":                              # anything else goes on from here: X is the next style again
             self._gone.clear()
         if a == "start":
+            self.settle()                         # carried over another one: back where it was lifted, as B does
             self.held, self.sheet = False, False
             return "close"
         if self.picking:
@@ -438,8 +460,10 @@ class Editor:
             if self.field is not None:
                 dx, dy = self.field.way(p, dx, dy)
             while True:                  # up to the next one's edge: a shorter step when the whole one would overlap
+                was = self._box(self.selected)
                 if self._apart(lambda: (setattr(p, "x", p.x + dx), setattr(p, "y", p.y + dy), p.clamp())):
                     self.changed = True
+                    self._catch(was)
                     break
                 if max(abs(dx), abs(dy)) <= GRID:
                     break
@@ -455,11 +479,15 @@ class Editor:
         elif a == "x":
             self.next_style()
         elif a == "a":
-            self.held = False
+            if self.blocked():            # carried over the others freely, but never put down on one (owner 12-24)
+                self.message = "No room here"
+                self.refused = self.clock()
+            else:
+                self.held = False
         elif a == "y":
             self._remove()
-        elif a == "b":                    # done: the held sticker stays where it is
-            self.held = False
+        elif a == "b":                    # done: the held sticker stays where it is (or goes back, if it's over another one)
+            self.settle()
             return "close"
         return None
 
@@ -519,9 +547,11 @@ class Editor:
         p = self.chosen
         if p is not None:
             was = p.size
+            before = self._box(self.selected)
             if self._apart(lambda: (setattr(p, "size", p.size + steps * SIZE_STEP), p.clamp())):
                 self.changed = self.changed or p.size != was
                 self.message = f"Size {round(p.size * 100)} %"
+                self._catch_size(before, was)
 
     def next_style(self):
         """X: a poster (in the style editor) takes the next style; nothing on a sticker."""
@@ -581,10 +611,14 @@ class Editor:
 
     def _apart(self, change) -> bool:
         """Make `change` to the chosen one if it overlaps nothing after it, or less than before (a wall saved with overlaps: they
-        can be pulled apart, never pushed further in). False = undone, with a message."""
+        can be pulled apart, never pushed further in). False = undone, with a message. A carried one (held, D-pad editor) goes
+        anywhere, over the others too: only putting it down there is refused (blocked, owner 12-24)."""
         p = self.chosen
         if p is None:
             return False
+        if self.held and self.carry:
+            change()
+            return True
         before = asdict(p)
         was = self._overlap(self.selected)
         change()
@@ -595,6 +629,98 @@ class Editor:
             self.message = "Stickers and posters can't overlap"
             return False
         return True
+
+    # -- posters catch on each other's lines (owner 12-24) ----------------
+
+    def _box(self, i):
+        """The solid part of placement i on the wall (a pygame.Rect in desk units), or None."""
+        if self.outline is None or i is None or i >= len(self.placements):
+            return None
+        try:
+            got = self.outline(self.placements[i])
+        except Exception:  # noqa: BLE001 - a shape that can't be told never catches
+            return None
+        if got is None:
+            return None
+        kept = _BOUNDS.get(id(got[0]))
+        if kept is None or kept[0] is not got[0]:             # (a mask's solid part, worked out once: a press asks for every poster)
+            rects = got[0].get_bounding_rects()
+            if len(_BOUNDS) > 64:
+                _BOUNDS.clear()
+            kept = _BOUNDS[id(got[0])] = (got[0], rects[0].unionall(rects[1:]) if rects else None)
+        return None if kept[1] is None else kept[1].move(got[1])
+
+    def _others(self):
+        from .poster import is_poster
+        for k, q in enumerate(self.placements):
+            if k != self.selected and q.sticker not in BEHIND and is_poster(q.sticker):
+                b = self._box(k)
+                if b is not None:
+                    yield b
+
+    def _catch(self, was) -> None:
+        """A moved poster stops on the first top, middle or bottom (left, middle or right) of another poster that it reached or
+        passed on this press, with a thin guide line; the next press goes on past it."""
+        from .poster import is_poster
+        p = self.chosen
+        now = self._box(self.selected)
+        if p is None or was is None or now is None or not is_poster(p.sticker):
+            return
+        dx, dy = now.x - was.x, now.y - was.y
+        best = None
+        for b in self._others():
+            for axis, d, mine, theirs in (("h", dy, (now.top, now.centery, now.bottom), (b.top, b.centery, b.bottom)),
+                                          ("v", dx, (now.left, now.centerx, now.right), (b.left, b.centerx, b.right))):
+                if not d:
+                    continue
+                for m, t in zip(mine, theirs):
+                    back = t - m                         # how far back the line is from where this press ended
+                    if back == 0 or (d > 0 and -d < back < 0) or (d < 0 and 0 < back < -d):
+                        if best is None or abs(back) > abs(best[1]):     # the first line this press reached
+                            best = (axis, back, t, b)
+        if best is None:
+            return
+        axis, back, line, b = best
+        if not self._apart(lambda: (setattr(p, "x", p.x + (back if axis == "v" else 0)),
+                                    setattr(p, "y", p.y + (back if axis == "h" else 0)), p.clamp())):
+            self.message = ""
+            return
+        now = self._box(self.selected) or now
+        self.guides = [(axis, line, min(now.left, b.left), max(now.right, b.right)) if axis == "h"
+                       else (axis, line, min(now.top, b.top), max(now.bottom, b.bottom))]
+        self.message = "In line"
+
+    def _catch_size(self, before, was) -> None:
+        """A poster being resized stops at the height (or width) of another poster that it reached or passed on this press."""
+        from .poster import is_poster
+        p = self.chosen
+        now = self._box(self.selected)
+        if p is None or before is None or now is None or not is_poster(p.sticker) or now.h == before.h:
+            return
+        size = p.size
+        best = None
+        for b in self._others():
+            for attr in ("h", "w"):
+                mine0, mine1, theirs = getattr(before, attr), getattr(now, attr), getattr(b, attr)
+                if mine1 != mine0 and min(mine0, mine1) < theirs <= max(mine0, mine1) or theirs == mine1:
+                    f = (theirs - mine0) / (mine1 - mine0) if mine1 != mine0 else 1.0
+                    at = was + (size - was) * f
+                    if best is None or abs(at - was) < abs(best[0] - was):
+                        best = (at, attr, b)
+        if best is None:
+            return
+        at, attr, b = best
+        for tweak in (0, 0.01, -0.01, 0.02, -0.02):          # (the picture is drawn to whole pixels: the nearest that matches)
+            if not self._apart(lambda: (setattr(p, "size", at + tweak), p.clamp())):
+                continue
+            got = self._box(self.selected)
+            if got is not None and getattr(got, attr) == getattr(b, attr):
+                self.message = f"Size {round(p.size * 100)} %  -  same {'height' if attr == 'h' else 'width'}"
+                self.guides = [("h", b.top, min(got.left, b.left), max(got.right, b.right)),
+                               ("h", b.bottom, min(got.left, b.left), max(got.right, b.right))] if attr == "h" and got.top == b.top \
+                    else []
+                return
+        self._apart(lambda: (setattr(p, "size", size), p.clamp()))   # (no exact match: where the press put it)
 
     def _free_spot(self) -> None:
         """A new one: where it appears, else the nearest free place round it (left to right, then further out)."""
@@ -624,6 +750,22 @@ class Editor:
         self.placements.append(self.placements.pop(self.selected))
         self.selected = len(self.placements) - 1
         self.held = True
+        self._lifted = (asdict(self.chosen), self._overlap(self.selected))   # where it goes back to, and how much it overlapped there
+
+    def blocked(self) -> bool:
+        """The carried one is over another one (more than where it was lifted: a wall saved with overlaps stays as it was)."""
+        if not self.held or self.chosen is None or not self.carry:
+            return False
+        lifted = getattr(self, "_lifted", None)
+        return self._overlap(self.selected) > (lifted[1] if lifted else 0)
+
+    def settle(self) -> None:
+        """The editor closes or the carried one is let go: over another one, it goes back to where it was lifted, never lost."""
+        if self.blocked() and getattr(self, "_lifted", None):
+            for k, v in self._lifted[0].items():
+                setattr(self.chosen, k, v)
+            self.message = "Put back where it was"
+        self.held = False
 
     def _remove(self):
         self._gone.append((self.selected, self.placements.pop(self.selected)))
@@ -648,20 +790,51 @@ class Editor:
                    key=lambda i: (self.placements[i].x - x) ** 2 + (self.placements[i].y - y) ** 2)
 
     def _nearest_towards(self, a: str):
-        """The closest sticker in direction `a` from the selected one (a 90 deg cone, nearest by
-        distance with sideways offset counting double); None if there's none that way."""
-        here = self.chosen
-        if here is None:
+        """The sticker or poster the D-pad goes to from the selected one in direction `a`; None if there's none that way.
+        The nearest on that side, sideways distance counting double. In the rare layout where that leaves one out (SP 6 12-24:
+        one sticker only L / R reached), left and right go along the wall's order instead, which passes every one."""
+        if self.chosen is None:
             return 0 if self.placements else None
-        best, best_score = None, None
-        for i, p in enumerate(self.placements):
-            if i == self.selected:
+        if a in ("left", "right") and not self._all_reached():
+            order = self.wall_order()
+            at = order.index(self.selected) + (1 if a == "right" else -1)
+            return order[at] if 0 <= at < len(order) else None
+        return self._spatial(self.selected, a)
+
+    def _spatial(self, i: int, a: str):
+        here = self.placements[i]
+        best = None
+        for k, p in enumerate(self.placements):
+            if k == i:
                 continue
             dx, dy = p.x - here.x, p.y - here.y
+            if dx == 0 and dy == 0:                       # on the same spot: the later one is to the right and below
+                dx = dy = 0.5 if k > i else -0.5
             along, side = {"left": (-dx, dy), "right": (dx, dy), "up": (-dy, dx), "down": (dy, dx)}[a]
-            if along <= 0 or abs(side) > along:
+            if along <= 0:
                 continue
-            score = along + 2 * abs(side)
-            if best_score is None or score < best_score:
-                best, best_score = i, score
-        return best
+            score = (along + 2 * abs(side), abs(side), k)
+            if best is None or score < best[0]:
+                best = (score, k)
+        return None if best is None else best[1]
+
+    def _all_reached(self) -> bool:
+        """Whether the D-pad's nearest-that-way steps lead from every item to every other one (kept per layout)."""
+        key = tuple((p.x, p.y) for p in self.placements)
+        if getattr(self, "_reach", (None,))[0] == key:
+            return self._reach[1]
+        n = len(key)
+        step = {i: [j for j in (self._spatial(i, a) for a in ("up", "down", "left", "right")) if j is not None] for i in range(n)}
+        ok = True
+        for start in range(n):
+            seen, todo = {start}, [start]
+            while todo:
+                for j in step[todo.pop()]:
+                    if j not in seen:
+                        seen.add(j)
+                        todo.append(j)
+            if len(seen) != n:
+                ok = False
+                break
+        self._reach = (key, ok)
+        return ok

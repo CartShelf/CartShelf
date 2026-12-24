@@ -64,7 +64,7 @@ class StatusLookTests(unittest.TestCase):
         bg = app.canvas.get_at((chip_left + 17, 16 + 2 + 11))[:3]    # the chip still shows, not covered by the card
         self.assertNotEqual(bg, (18, 19, 26))
 
-    def test_bottom_right_on_the_cart_editor(self):
+    def test_beside_the_panel_on_the_cart_editor(self):
         app, r = self.app, self.app.renderer
         app.mode = "home"
         app.enter_shelf(0)
@@ -73,8 +73,23 @@ class StatusLookTests(unittest.TestCase):
         self.assertIsNotNone(app.studio)
         app.remote = SimpleNamespace(latest={"ssh": 0, "busy": True, "why": "writing"})
         r.draw(app.canvas, app)
-        pill = r._status_pill(True)                          # bottom right: the short pill (2026-12-18, beside the hints)
-        self.assertTrue(self.amber_at(720 - 16 - pill.get_width() + 6, 480 - 18 - 13))
+        pill = r._status_pill(True)                          # the short pill, at the top of the bench: bottom right it covered the
+        from cartshelf import studio                         # Whole shelf row's buttons (owner 2026-12-24)
+        self.assertTrue(self.amber_at(studio.PANEL_X - 12 - pill.get_width() + 6, 14 + 13))
+        self.assertFalse(any(self.amber_at(x, 480 - 18 - 13) for x in range(studio.PANEL_X, 716, 4)))
+        self.assertEqual(r._status_reserve(app), 0)          # the hints have their whole row
+        app.remote = None
+        r.draw(app.canvas, app)
+        without = app.canvas.copy()
+        app.job = SimpleNamespace(progress=SimpleNamespace(done=87, total=167))      # the art counter: never over the game's name
+        self.addCleanup(setattr, app, "job", None)
+        r.draw(app.canvas, app)
+        name = (studio.PANEL_X, 0, 720 - studio.PANEL_X, 100)
+        import pygame
+        pixels = lambda s, area: pygame.image.tostring(s.subsurface(area), "RGB")    # noqa: E731
+        self.assertEqual(pixels(app.canvas, name), pixels(without, name))
+        bench = (0, 40, studio.PANEL_X, 50)
+        self.assertNotEqual(pixels(app.canvas, bench), pixels(without, bench))
 
     def test_left_of_a_systems_picture(self):
         """SP 4 2026-12-19: on This system / Shelves the long pill covered the system's picture card; now the short pill sits

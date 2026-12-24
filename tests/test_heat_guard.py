@@ -151,9 +151,19 @@ class RestCapTests(unittest.TestCase):
         b.rest(True, game=True)
         self.assertEqual(self.top(), 1512000)
         (self.policy / "scaling_max_freq").write_text(f"{noted}\n")
-        b.rest(True)
+        b.rest(False)
         b.on_input(100.0)
         self.assertEqual(self.top(), 816000)                 # nobody's any more: a press doesn't lift it
+
+    def test_a_cap_a_port_put_back_is_cleared_when_the_menu_rests(self):
+        b = self.boost()
+        self.left_over(b)
+        b.drop()                                             # (the press is over)
+        with self.assertLogs("cartshelf.cpu_boost", "WARNING"):
+            b.rest(True)
+        self.assertEqual(self.top(), 816000)                 # the menu's own cap now ...
+        b.on_input(200.0)
+        self.assertEqual(self.top(), 1512000)                # ... so a press lifts it
 
     def test_a_cap_a_port_put_back_is_lifted_before_the_next_game(self):
         b = self.boost()

@@ -35,6 +35,15 @@ whatever started it, a program working the CPU beside CartShelf keeps every cloc
   its lowest clock; a busy CPU is already clocked up by schedutil, so nothing is lost.
 - someone else's maximum: scaling_max_freq under cpuinfo_max_freq that isn't our rest cap (a port's heat step) = no floor.
 - the floor goes back only if the minimum is still ours (as the rest cap always did): a port's own minimum stays.
+
+Put back after every game (2026-12-23, SP 6: a port's launcher raised the minimum to 1008 MHz for its menus and was ended before the
+line that puts it back; it stayed for hours, and no rest cap could go under it). A port may set the clocks as it likes while it runs:
+- for_game() notes the minimum and maximum in GAME_NOTE just before the game; after it they go back, however it ended: by the start
+  loop (cartshelf-loop.sh, game_clocks_back) for a game handed over, by game_over() for one CartShelf stayed open for;
+- a note still there (CartShelf or the loop killed during the game) is never written over: it holds the last values known to be
+  right. The resting menu puts them back (_settle: 30 s without a press, no game, nothing else working);
+- NORMAL holds the values of the first start since power-on. A minimum above that one, found by the resting menu or before a game, was
+  left by something that ended (a game started outside CartShelf): it goes back too. /tmp: all of this is gone at a reboot.
 """
 from __future__ import annotations
 
@@ -48,6 +57,8 @@ log = logging.getLogger(__name__)
 POLICY = "/sys/devices/system/cpu/cpufreq/policy0"
 MARK = "/tmp/cartshelf_cpu_floor"        # the min it had, while ours is set
 TOP_MARK = "/tmp/cartshelf_cpu_top"      # the max it had, while the rest cap is set
+GAME_NOTE = "/tmp/cartshelf_game_clocks" # "min max" before the game that runs (or ran and hasn't been cleaned up after)
+NORMAL = "/tmp/cartshelf_cpu_normal"     # "min max" at the first start since power-on
 REST_TOP_KHZ = 816000                    # the rest cap's ceiling: the highest listed step at or under it (792000 on the RG SP)
 STOCK_TOP_KHZ = 1512000                  # the RG SP's normal maximum (its table also lists 1600 / 1704, over stock); less where the CPU's own is
 FLOOR_KHZ = 1008000
@@ -63,7 +74,9 @@ ENV = "CARTSHELF_CPU_BOOST"
 
 class Boost:
     def __init__(self, enabled: bool, policy=POLICY, mark=MARK, floor: int = FLOOR_KHZ, top_mark=TOP_MARK,
-                 rest_top: int = REST_TOP_KHZ, stat=STAT, self_stat=SELF_STAT):
+                 rest_top: int = REST_TOP_KHZ, stat=STAT, self_stat=SELF_STAT, game_note=None, normal=None):
+        self.game_note = Path(game_note or (GAME_NOTE if str(mark) == MARK else f"{mark}-game"))     # (tests: beside their mark)
+        self.normal = Path(normal or (NORMAL if str(mark) == MARK else f"{mark}-normal"))
         self.enabled = bool(enabled) and os.environ.get(ENV, "").strip().lower() != "off"
         self.min_path = Path(policy) / "scaling_min_freq"
         self.max_path = Path(policy) / "scaling_max_freq"
@@ -93,6 +106,7 @@ class Boost:
                 self.top_seen = int(self.max_path.read_text().strip())
             except (OSError, ValueError):
                 pass
+            self._note_normal()
 
     @property
     def raised(self) -> bool:
@@ -137,6 +151,7 @@ class Boost:
         if not on:
             self.lift()
         elif self.top_saved is None and self.cap_on and self.saved is None and not self.others_busy():
+            self._settle()
             self._cap()
 
     def lift(self) -> None:
@@ -174,6 +189,10 @@ class Boost:
         self.drop()
         if self.in_game or not (self.enabled or self.cap_on):
             return
+        self._lift_leftover_cap()
+        self._note_game()
+
+    def _lift_leftover_cap(self) -> None:
         try:
             top = int(self.max_path.read_text().strip())
             if top != self._rest_step():
@@ -186,6 +205,10 @@ class Boost:
                 log.warning("CPU top clock was still at the rest cap (%s kHz) before a game: now %s kHz", top, stock)
         except (OSError, ValueError) as exc:         # never in a game's way
             log.warning("CPU top clock not checked before the game: %s", exc)
+
+    def game_over(self) -> None:
+        """A game CartShelf stayed open for has ended, however: the minimum and maximum from before it. (Handed over: the start loop.)"""
+        self._put_back(self._pair(self.game_note), "after the game")
 
     def others_busy(self, now: float | None = None) -> bool:
         """True when programs other than CartShelf used over BUSY_CORES of a core over about the last LOAD_WINDOW s. Samples at
@@ -280,6 +303,74 @@ class Boost:
         if not self._exit_hooked:
             atexit.register(self.drop)
             self._exit_hooked = True
+
+    @staticmethod
+    def _pair(path) -> tuple | None:
+        """(minimum, maximum) from a note, or None (no such note, or not a readable one)."""
+        try:
+            low, top = (int(x) for x in path.read_text().split())
+            return (low, top) if 0 < low <= top else None
+        except (OSError, ValueError):
+            return None
+
+    def _now(self) -> tuple:
+        return int(self.min_path.read_text().strip()), int(self.max_path.read_text().strip())
+
+    def _note_normal(self) -> None:
+        """Once since power-on: the values before anything of ours or any game (a game still to be cleaned up after: its note's)."""
+        try:
+            if not self.normal.exists():
+                low, top = self._pair(self.game_note) or self._now()
+                self.normal.write_text(f"{low} {top}")
+        except (OSError, ValueError) as exc:
+            log.warning("CPU clocks: the normal ones not noted: %s", exc)
+
+    def _note_game(self) -> None:
+        """Just before a game. An older note stays: its game was never cleaned up after, so today's values may be that game's."""
+        try:
+            if self._pair(self.game_note) is not None:
+                return
+            low, top = self._now()
+            normal = self._pair(self.normal)
+            if normal and low > normal[0]:
+                log.warning("CPU minimum was left at %s kHz before a game: %s kHz comes back after it", low, normal[0])
+                low = normal[0]
+            self.game_note.write_text(f"{low} {top}")
+        except (OSError, ValueError) as exc:         # never in a game's way
+            log.warning("CPU clocks not noted before the game: %s", exc)
+
+    def _put_back(self, want: tuple | None, when: str) -> None:
+        """`want` = (minimum, maximum) written where they differ, then the game's note is gone. The kernel refuses a maximum under the
+        minimum, so whichever makes room goes first."""
+        if want is None:
+            return
+        try:
+            low, top = self._now()
+            if (low, top) != want:
+                first, then = (self.min_path, want[0]), (self.max_path, want[1])
+                if want[0] > top:
+                    first, then = then, first
+                for path, value in (first, then):
+                    path.write_text(str(value))
+                log.warning("CPU clocks put back %s: %s-%s kHz (were left at %s-%s)", when, *want, low, top)
+            self.game_note.unlink(missing_ok=True)
+        except (OSError, ValueError) as exc:         # (the note stays: tried again at the next rest)
+            log.warning("CPU clocks not put back %s: %s", when, exc)
+
+    def _settle(self) -> None:
+        """The menu begins to rest, no game, nothing working: what an earlier game left behind goes back, so the rest cap fits."""
+        self._put_back(self._pair(self.game_note), "at rest, after a game that wasn't cleaned up after")
+        normal = self._pair(self.normal)
+        try:
+            low, top = self._now()
+            if normal and low > normal[0]:
+                self.min_path.write_text(str(normal[0]))
+                log.warning("CPU minimum put back to %s kHz at rest (something had left it at %s)", normal[0], low)
+            if normal and normal[1] > top == self._rest_step():      # a rest cap whose owner is gone: no press would ever lift it
+                self.max_path.write_text(str(normal[1]))
+                log.warning("CPU top clock put back to %s kHz at rest (a rest cap was left at %s)", normal[1], top)
+        except (OSError, ValueError) as exc:
+            log.warning("CPU minimum not checked at rest: %s", exc)
 
     def _rest_step(self) -> int | None:
         """The rest cap's value on this device: the highest listed step at or under rest_top (None: every step is higher)."""

@@ -211,6 +211,8 @@ class Player:
                 if self.want is not None and self._raw is not None and buf == self._raw:
                     continue                  # a clip of fewer frames: the same one again needs no work
                 with self._lock:
+                    if self._stopped:
+                        return
                     self._raw = bytes(buf)
                     self._seq += 1
         except (OSError, ValueError, AttributeError):
@@ -243,8 +245,13 @@ class Player:
         return int(255 * min(1.0, max(0.0, (now - self.started) / FADE)))
 
     def stop(self):
-        """Kill ffmpeg (a signal: instant) and reap it on a thread (waiting can take a while)."""
+        """Kill ffmpeg (a signal: instant) and reap it on a thread (waiting can take a while). The picture goes here, on the drawing
+        thread: the reading thread holds this object last, and freeing its surface there while the drawing thread draws
+        can end CartShelf with a segfault (SP 4 2026-12-24, 10:47:12: the thread's own end, right after stop_video)."""
         self._stopped = True
+        self._surf = None
+        with self._lock:
+            self._raw = None
         proc, self.proc = self.proc, None
         if proc is None:
             return                     # (still starting: _run kills it the moment it exists, and leaves _LIVE then)

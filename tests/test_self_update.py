@@ -397,7 +397,8 @@ class Knulli(Tmp):
         fake = SimpleNamespace(notify=mock.Mock(), cpu_boost=mock.Mock(), job=None)   # launch() drops the CPU floor first (cpu_boost.py)
         knulli_check._running.set()
         try:
-            app_mod.App.launch(fake, SimpleNamespace(demo=False))
+            with mock.patch("cartshelf.gone.at_start", return_value=False):     # (its file is there)
+                app_mod.App.launch(fake, SimpleNamespace(demo=False))
         finally:
             knulli_check._running.clear()
         fake.notify.assert_called_once()

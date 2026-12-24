@@ -1256,6 +1256,11 @@ def label_choice(theme, game):
     real = real_choice(game) if CART_PHOTOS["on"] else None
     if real is not None:                # shown as the shape of its real cart / disc picture (shapes.real_shape): that picture
         return real
+    if any(k == "alt" for k, _ in game.choices) and (game.label_kind not in ("label", "cart") or game.label_kind == "cart" and other_shape(game)):
+        from . import label_fill
+        best = label_fill.label(game)   # Download art's own find for this shape, where there is no real scan
+        if best is not None:
+            return ("alt", best)
     for kind, path in game.choices:     # a picture of the whole cart wins (owner's wish)
         if kind == "cart" and other_shape(game):
             # ... of its own shape only: in another shape it would still be that cart. No other art: the cover of the
@@ -2382,7 +2387,8 @@ class ArtCache:
                     self._labels_tidied = True
                     try:
                         self._tidy_labels(list(games))
-                    except Exception:      # noqa: BLE001 - tidying is never worth the thread
+                    except Exception as exc:      # noqa: BLE001 - tidying is never worth the thread
+                        log.warning("label cache: tidying ended by %s", type(exc).__name__)    # (its kind first, whatever its text does)
                         log.exception("label cache: not tidied")
                 if self.keeper is not None and not self.paused:
                     try:

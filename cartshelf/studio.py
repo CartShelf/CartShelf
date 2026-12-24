@@ -57,7 +57,7 @@ LABEL_HUES = [("Auto", None)] + [(name, h) for name, h in (
     ("Sky", 0.55), ("Blue", 0.62), ("Indigo", 0.70), ("Purple", 0.78), ("Pink", 0.88))]
 FINISH_ORDER = ["solid", "glossy", "clear", "glitter", "metal"]
 KIND_NAMES = {"label": "Label scan", "cart": "Cart photo", "cover": "Cover", "art": "Box art", "alt": "Alt art", "shape": "Shape art", "square": "Square art", "icon": "Its icon", "compose": "Logo on art",
-              "text": "Printed label"}
+              "text": "Printed label", "more": "Load more"}
 
 
 
@@ -120,6 +120,7 @@ def label_rect(media: str, w: int, h: int) -> pygame.Rect:
     return label_box(fx, fy, fw, fh, w, h)
 
 
+THUMBS = 24                         # label pictures held at the cart's size
 UP_AGAIN = 0.4                      # s between two presses of Up on the Shell colour page's top row; less = it is held down
 SOURCE_PIXELS = 4_000_000           # decoded covers held for the shape grid: so many pixels in all, at least one picture
 
@@ -135,6 +136,7 @@ class Studio:
         self.ask_sel = 0          # the row chosen on the "Every Steam game as ...?" / "Shuffle ...?" page
         self.row = None           # the Shell colour page's Whole shelf row: the button chosen there, None = on the chips (shelf_colours.py)
         self.row_ask = None       # ... its "Them too?" question: what it asks about
+        self.pick = None          # the shell colour picked with A, (name, value, finish or None): what the Whole shelf row offers
         self.rng = random.Random()
         self.theme = app.theme
         self.kind = anim.kind_of(game.system.media)
@@ -150,6 +152,8 @@ class Studio:
         self.undo = None          # this game's entry before Reset (its tile is Undo then), until something else of its style changes
         self._find_style()
         self._sources: dict = {}                                      # (file, its time, its size) -> the decoded picture (source)
+        self.small = None                                             # the Label page's small pictures, made on a thread (label_thumbs.py)
+        self.search = None                                            # more labels being looked for (label_search.py), while the Label page is open
         self.lite = motion.build(app.cfg) == "lite"                   # the handheld: its own shape grid (_draw_shapes)
         self._kept = {game.system.media}                              # a shape picked before is offered as long as the editor is open
         self._find_shape()
@@ -158,17 +162,35 @@ class Studio:
         """Every page stands on what the game has now."""
         game = self.game
         self._find_label()
-        from . import cart_console, cart_shuffle
-        colour = self._own().get("colour", "default")
-        if colour == "default" and cart_console.dealt(self._own()):       # Shuffle's: opens on it
-            colour = cart_console.dealt(self._own())[0]
-        elif colour == "default" and cart_shuffle.of(self.theme, game) is not None:          # all systems shuffled: the same
-            colour = shells.resolve(self.theme, game)[0]
+        self.untry()
+        colour = self.kept_colour()
         self.grid = next((i for i, (_, v) in enumerate(SHELL_COLOURS) if v == colour), 0)
         self.group = 0            # the Shell colour page's: 0 = any colour, 1 = its console's (cart_console.py)
         self._find_group(colour)
+        on = self.shell_items()[self.grid]
+        self.pick = on if self.is_kept(on) else ("Its colour", colour, self.finish())      # (one from the menu's sliders has no chip)
         hue = label_hue(self.theme, game)
         self.hue_sel = next((i for i, (_, h) in enumerate(LABEL_HUES) if h == hue), 0)
+
+    def kept_colour(self) -> str:
+        """The shell colour this cart has now (saved, not one only tried), as the chips name it: its own, the shuffle's, else its
+        shelf's."""
+        from . import cart_console, cart_shuffle
+        own = self._own()
+        colour = own.get("colour", "default")
+        if colour != "default":
+            return colour
+        if cart_console.dealt(own):                                      # Shuffle's: opens on it
+            return cart_console.dealt(own)[0]
+        if cart_shuffle.of(self.theme, self.game) is not None:           # all systems shuffled: the same
+            return shells.resolve(self.theme, self.game, saved=True)[0]
+        got = (self.theme.cart_systems or {}).get(self.game.system.id, {}).get("colour", "original")
+        return "original" if got == "default" else got
+
+    def is_kept(self, item) -> bool:
+        """This chip (name, value, finish or None) is the colour the cart has now."""
+        return item[1] == self.kept_colour() and (item[2] is None or item[1] == "console"
+                                                       or item[2] == shells.resolve(self.theme, self.game, saved=True)[1])
 
     def _find_label(self) -> None:
         """The Label page's pictures and the one in use, for the shape the game has now."""
@@ -243,9 +265,9 @@ class Studio:
     def switch_group(self) -> None:
         if not self.console_items():
             return
+        self.try_colour(None)
         self.group = 1 - self.group
-        colour, finish = self._own().get("colour", "original"), self.finish()
-        self.grid = next((i for i, (_, v, f) in enumerate(self.shell_items()) if v == colour and (f is None or f == finish)), 0)
+        self.grid = next((i for i, item in enumerate(self.shell_items()) if self.is_kept(item)), 0)
         self.app.sounds.play("change")
 
     # -- what's stored --------------------------------------------------------
@@ -255,6 +277,7 @@ class Studio:
 
     def _set(self, **values) -> None:
         th = self.theme
+        self.untry()
         if not values or any(k in STYLE for k in values):                 # (no values: the shelf's shape or a shuffle)
             self.undo = None
         if "colour" in values or "finish" in values:
@@ -629,7 +652,9 @@ class Studio:
             elif a == "a":
                 old = label_choice(self.theme, self.game)
                 new = self.choices[self.printer]
-                if new != old:
+                if self.search is not None and self.search.press(new, old):
+                    snd("select")
+                elif new != old:
                     # a picture pick belongs to this shape (art.pick_applies); printed / "Logo on art" fit any shape
                     shaped = new[0] not in ("text", "compose")
                     self._set(label="text" if new[0] == "text" else str(new[1]),
@@ -725,7 +750,7 @@ class Studio:
                 return
             if (a == "down" and self.page == "shell" and cur + COLS >= len(self.shell_items()) and shelf_colours.here(self)
                     and not getattr(self.app.pointer, "wheeling", False)):
-                self.row = min(cur % COLS, len(shelf_colours.choices(self)) - 1)     # Down from the last chip row: the row
+                self.to_row(min(cur % COLS, len(shelf_colours.choices(self)) - 1))   # Down from the last chip row: the row
                 snd("move")
                 return
             if a in ("l", "r") and self.page == "shell":
@@ -733,6 +758,7 @@ class Studio:
                 return
             if a == "x" and self.page == "shell":
                 from . import cart_shuffle
+                self.try_colour(None)
                 cart_shuffle.from_editor(self)
                 return
             step = {"left": -1, "right": 1, "up": -COLS, "down": COLS}.get(a)
@@ -742,30 +768,77 @@ class Studio:
                 if now - self._up_at > UP_AGAIN:                                                # (Up held down: once)
                     self.switch_group()
                 self._up_at = now
+            elif step and self.page == "shell":
+                self.move_colour(cur + step)
             elif step:
                 self.pick_colour(cur + step)
+            elif a == "a" and self.page == "shell" and not self.is_kept(self.shell_items()[self.grid]):
+                self.pick_colour(self.grid)
+            elif a == "a" and self.page == "shell" and shelf_colours.here(self):      # picked already: on to the whole shelf
+                self.pick = self.shell_items()[self.grid]
+                self.to_row(0)
+                snd("move")
             elif a in ("b", "a"):
+                self.try_colour(None)                          # (one only looked at is not kept)
                 self.page = "list"
                 snd("back")
 
+    def to_row(self, button: int) -> None:
+        """Onto the Whole shelf row, which offers the picked colour: the cart shows that one again."""
+        self.try_colour(None)
+        self.row = button
+
+    def move_colour(self, nxt: int) -> None:
+        """The pad on another shell colour: the cart shows it, nothing is saved until A (owner 2026-12-24: the way down to the Whole
+        shelf row picked every colour it passed)."""
+        items = self.shell_items()
+        if self.busy or not 0 <= nxt < len(items):
+            return
+        self.grid, self.row, self.row_ask = nxt, None, None
+        self.try_colour(items[nxt])
+        self.app.sounds.play("move")
+
+    def _colour_values(self, item) -> dict:
+        """What picking this chip stores: a preset in its own plastic; Match my console and Auto without a finish."""
+        _, value, finish = item
+        return {"colour": value, "finish": finish} if finish is not None or self.group else {"colour": value}
+
+    def try_colour(self, item) -> None:
+        """The cart shows this chip's colour without keeping it; None (or the one it has): its own again."""
+        if item is not None and self.is_kept(item):
+            item = None
+        if item is None and self.game.key not in shells.TRIED:
+            return
+
+        def change() -> None:
+            self.untry()
+            if item is not None:
+                own = {k: v for k, v in self._own().items() if k not in (*COLOURS, "dealt", "shuffled_colour")}
+                if "finish" in self._own():
+                    own["finish"] = self._own()["finish"]
+                own.update(self._colour_values(item))
+                shells.TRIED[self.game.key] = {k: v for k, v in own.items() if v is not None}
+            self.app.renderer.art.forget(self.game.key)
+            self.version += 1
+        self._painted(change)
+
+    def untry(self) -> None:
+        shells.TRIED.clear()
+
     def pick_colour(self, nxt: int) -> None:
-        """The shell / label colour at this place of the page's grid (a pad's step, a finger's tap)."""
+        """The shell / label colour at this place of the page's grid is picked and saved (A on it, a finger's tap; on the Label
+        colour page each step)."""
         items = self.shell_items() if self.page == "shell" else LABEL_HUES
         if self.busy or not 0 <= nxt < len(items):
             return
         if self.page == "shell":
             self.grid, self.row, self.row_ask = nxt, None, None
-            value, finish = items[nxt][1:]
-            if finish is not None:                  # a preset: in its own plastic
-                self._repaint(colour=value, finish=finish)
-            elif self.group:                        # Match my console (with its finish), Auto
-                self._repaint(colour=value, finish=None)
-            else:
-                self._repaint(colour=value)
+            self.pick = items[nxt]
+            self._repaint(**self._colour_values(items[nxt]))
         else:
             self.hue_sel = nxt
             self._set(label_hue=items[nxt][1])
-        self.app.sounds.play("move")
+        self.app.sounds.play("select" if self.page == "shell" else "move")
 
     def _cycle_finish(self, d: int) -> None:
         cur = self.finish()
@@ -773,13 +846,17 @@ class Studio:
         self._repaint(finish=FINISH_ORDER[(i + d) % len(FINISH_ORDER)])
 
     def _repaint(self, **values) -> None:
-        """A new shell colour or finish: saved at once, its paint rises over the cart as it shows now (motion.py, #13)."""
+        """A new shell colour or finish: saved at once."""
+        self._painted(lambda: self._set(**values))
+
+    def _painted(self, change) -> None:
+        """The cart's new paint rises over it as it shows now (motion.py, #13)."""
         old = None
         if motion.on(self.app.cfg, "paint"):
             p = self.paint
             shown = p.shown if p is not None and p.running(motion.now()) else None
             old = shown or self.app.renderer.art._base(self.game)
-        self._set(**values)
+        change()
         self.paint = motion.Paint(motion.PAINT, motion.now(), old=old) if old is not None else None
 
     # -- pictures ----------------------------------------------------------------
@@ -788,27 +865,33 @@ class Studio:
         """A choice's label at the cart's label size (cached)."""
         surf = self.thumbs.get((choice, self.hue_sel))
         if surf is None:
-            kind, path = choice
-            media = self.game.system.media
-            lw, lh = label_size(media)
-            if self._photo(choice):          # show the whole cart in the printer
-                cw, ch = media_size(media, base_h(media))
-                surf = whole_photo(path, cw, ch)
-                self.thumbs[(choice, self.hue_sel)] = surf
-                return surf
-            if kind == "text":
-                maker = disc_label if media in RINGS or media in WINDOWS else generated_label
-                surf = maker(self.game.title, self.game.system.short, lw, lh,
-                             label_hue(self.theme, self.game))
-            else:
-                cart_label = fit_spec(self.game, kind, path, media)
-                if kind == "cart":
-                    t = template(media)
-                    cart_label = t[1] if t else MEDIA.get(media, MEDIA["port"])[1]
-                surf = image_label(path, lw, lh, self.game.system.id, cart_label) or \
-                    generated_label(self.game.title, self.game.system.short, lw, lh)
-            self.thumbs[(choice, self.hue_sel)] = surf
+            while len(self.thumbs) >= THUMBS:                    # (the search can bring hundreds; the column keeps its own small ones)
+                self.thumbs.pop(next(iter(self.thumbs)))
+            surf = self.thumbs[(choice, self.hue_sel)] = self.make_label(choice)
         return surf
+
+    def make_label(self, choice) -> pygame.Surface:
+        """... made, on any thread."""
+        kind, path = choice
+        media = self.game.system.media
+        lw, lh = label_size(media)
+        if self._photo(choice):          # show the whole cart in the printer
+            return whole_photo(path, *media_size(media, base_h(media)))
+        if kind == "more":
+            from .poster_pick import _plus
+            surf = pygame.Surface((lw, lh), pygame.SRCALPHA)
+            plus = _plus(min(lw, lh))
+            surf.blit(plus, plus.get_rect(center=(lw // 2, lh // 2)))
+            return surf
+        if kind == "text":
+            maker = disc_label if media in RINGS or media in WINDOWS else generated_label
+            return maker(self.game.title, self.game.system.short, lw, lh, label_hue(self.theme, self.game))
+        cart_label = fit_spec(self.game, kind, path, media)
+        if kind == "cart":
+            t = template(media)
+            cart_label = t[1] if t else MEDIA.get(media, MEDIA["port"])[1]
+        return image_label(path, lw, lh, self.game.system.id, cart_label) or \
+            generated_label(self.game.title, self.game.system.short, lw, lh)
 
     def cart_with(self, choice, bare: bool = False) -> pygame.Surface:
         """The cart at full size with this label (or with an empty label recess)."""
@@ -916,8 +999,15 @@ def draw(r, c, app, st: Studio, cart: bool = True) -> None:
         from . import shelf_colours
         ml.hints(c, shelf_colours.hints(st))
         return
+    if page == "shell":
+        from . import shelf_colours
+        kept = st.is_kept(st.shell_items()[min(st.grid, len(st.shell_items()) - 1)])
+        done = ("A", "Pick") if not kept else ("A", "Whole shelf") if shelf_colours.here(st) else ("A", "Done")
+    else:
+        done = ("A", "Done")
     second = {"list": ("A", "Change" if chosen == "finish" else "Open"),
-              "printer": ("A", "Print"), "bottom": ("A", "Use it")}.get(page, ("A", "Done"))
+              "printer": ("A", "Load more" if st.choices[min(st.printer, len(st.choices) - 1)][0] == "more" else "Print"),
+              "bottom": ("A", "Use it")}.get(page, done)
     if page == "list" and chosen == "reset":
         second = None if dimmed(st, chosen) else ("A", tile_name(st, chosen))
     from . import cart_shuffle
@@ -1039,7 +1129,7 @@ ICONS = {"printer": "art", "label_colour": "interface", "shell": "colour", "fini
          "bottom": "display", "bar": "display", "reset": "rescan"}
 HELP = {"printer": "Pick the picture printed on this cart's label.",
         "label_colour": "The colour of the printed label.",
-        "shell": "Paint the cart. It changes as you move.",
+        "shell": "Paint the cart. A picks a colour.",
         "finish": "Matte, glossy, clear, glitter or metallic plastic. A changes it.",
         "shape": "Any cart or disc for this game, or for its whole shelf.",
         "bottom": "The bottom bar under this game: its shape's console, or any other.",
@@ -1410,7 +1500,17 @@ def _draw_bottoms(r, c, st: Studio) -> None:
 def _draw_printer(r, c, st: Studio) -> None:
     """Every picture for the label, in a column; the chosen one framed in cream."""
     _centre(c, "Label", P(18), ml.CREAM, P(92))
+    looking = st.search.words if st.search is not None else ""
+    if looking:                                             # a turning ring beside it while more are looked for
+        from .poster_pick import _dots
+        words = text(P(12), looking, ml.GREY)
+        x = P(720) + _off(c) - P(12) - words.get_width()
+        c.blit(words, (x, P(92) - words.get_height() // 2))
+        _dots(c, x - P(14), P(92), P(7))
     n = len(st.choices)
+
+    def name_of(choice):
+        return (st.search.names.get(choice[1]) if st.search is not None else None) or KIND_NAMES.get(choice[0], "")
     lw, lh = label_size(st.game.system.media)
     k = min(P(200) / lw, P(84) / lh)
     tw, th = int(lw * k), int(lh * k)
@@ -1421,7 +1521,16 @@ def _draw_printer(r, c, st: Studio) -> None:
     # one new thumbnail a frame, the chosen one (or the nearest) first; the rest wait a frame or two as plain cards (owner 2026-12-03,
     # SP: one frame building every visible one from its full-size picture took 19 s)
     shown = [i for i in range(n) if P(106) <= P(214) + (i - st.printer) * gap - th // 2 <= P(420) - th]
-    new = next((i for i in sorted(shown, key=lambda i: abs(i - st.printer)) if not ml.kept(key_of(i))), None)
+    from . import label_thumbs, poster_look
+    new = None
+    if poster_look.BACKGROUND:                              # (the app on a screen: on a thread, the frame only takes what is done)
+        if st.small is None:
+            st.small = label_thumbs.Thumbs(st)
+        st.small.adopt(ml._cache)
+        near = sorted(range(max(0, st.printer - label_thumbs.BESIDE), min(n, st.printer + label_thumbs.BESIDE + 1)), key=lambda i: abs(i - st.printer))
+        st.small.want([(key_of(i), st.choices[i], tw, th) for i in near if not ml.kept(key_of(i))])
+    else:
+        new = next((i for i in sorted(shown, key=lambda i: abs(i - st.printer)) if not ml.kept(key_of(i))), None)
     for i in shown:
         y = P(214) + (i - st.printer) * gap - th // 2
         sel = i == st.printer
@@ -1429,19 +1538,14 @@ def _draw_printer(r, c, st: Studio) -> None:
             x = P(PANEL_MID) + _off(c) - tw // 2
             pygame.draw.rect(c, (40, 40, 46), (x, y, tw, th), border_radius=P(4))
             pointer.hit((x, y, tw, th + P(18)), "pick", (i, st.printer, 1))
-            _centre(c, KIND_NAMES.get(st.choices[i][0], ""), P(13), ml.DIM, y + th + P(14))
+            _centre(c, name_of(st.choices[i]), P(13), ml.DIM, y + th + P(14))
             continue
 
         def make(i=i):
-            src = st.label_picture(st.choices[i])
-            k2 = min(tw / src.get_width(), th / src.get_height())
-            return pygame.transform.smoothscale(src, (max(1, int(src.get_width() * k2)),
-                                                      max(1, int(src.get_height() * k2))))
+            return label_thumbs.small(st.label_picture(st.choices[i]), tw, th)
 
         def dim(i=i):
-            pic = ml._keep(key_of(i), make).copy()
-            pic.fill((120, 120, 120), special_flags=pygame.BLEND_RGB_MULT)
-            return pic
+            return label_thumbs.dimmed(ml._keep(key_of(i), make))
         pic = ml._keep(key_of(i), make) if sel else ml._keep(key_of(i) + ("dim",), dim)
         x = P(PANEL_MID) + _off(c) - pic.get_width() // 2
         if sel:
@@ -1449,7 +1553,7 @@ def _draw_printer(r, c, st: Studio) -> None:
                              border_radius=P(6))
         c.blit(pic, (x, y))
         pointer.hit((x, y, pic.get_width(), pic.get_height() + P(18)), "pick", (i, st.printer, 1))
-        _centre(c, KIND_NAMES.get(st.choices[i][0], ""), P(13), ml.CREAM if sel else ml.DIM,
+        _centre(c, name_of(st.choices[i]), P(13), ml.CREAM if sel else ml.DIM,
                 y + pic.get_height() + P(14))
 
 
@@ -1470,8 +1574,19 @@ def _chip(c, x, y, rgb, value, chosen) -> None:
         pygame.draw.rect(c, (44, 46, 58), rect, border_radius=P(8))
         tag = text(P(10), "AUTO", ml.CREAM)
         c.blit(tag, (x - tag.get_width() // 2, y - tag.get_height() // 2))
+    if value != "label" and max(rgb or (44, 46, 58)) < 100:       # (black on the dark panel: an edge, or it can't be seen)
+        pygame.draw.rect(c, (112, 115, 130), rect, max(1, P(3) // 2), border_radius=P(8))
     if chosen:
         pygame.draw.rect(c, ml.CREAM, rect.inflate(P(10), P(10)), P(3), border_radius=P(12))
+
+
+def _picked(c, x, y) -> None:
+    """The colour the cart has: a small cream badge with a tick on the chip's corner, seen on any colour (the ring is only where you are)."""
+    r = P(8)
+    x, y = x + P(CHIP) - P(3), y - P(CHIP) + P(3)
+    pygame.draw.circle(c, PANEL[:3], (x, y), r + P(2))
+    pygame.draw.circle(c, ml.CREAM, (x, y), r)
+    pygame.draw.lines(c, ml.INK, False, [(x - P(4), y), (x - P(1), y + P(3)), (x + P(4), y - P(3))], max(2, P(2)))
 
 
 def _mark(c, x, y, value, rgb) -> None:
@@ -1493,6 +1608,7 @@ def _draw_grid(r, c, st: Studio) -> None:
     shell = st.page == "shell"
     items = st.shell_items() if shell else LABEL_HUES
     cur = min(st.grid, len(items) - 1) if shell else st.hue_sel
+    on_row = shell and (st.row is not None or st.row_ask is not None)     # (down there no chip has the ring, only the picked one its tick)
     if shell and st.console_items():
         from . import hint_keys
         names = ("Shell colours", "Console colours")
@@ -1508,6 +1624,7 @@ def _draw_grid(r, c, st: Studio) -> None:
     step = P(CHIP_STEP)
     x0 = P(PANEL_MID) + _off(c) - (COLS - 1) * step // 2
     y0 = P(130)
+    ticks = []
     for i, (name, value, *finish) in enumerate(items):
         x, y = x0 + (i % COLS) * step, y0 + (i // COLS) * step
         if shell and value == "console":
@@ -1518,12 +1635,16 @@ def _draw_grid(r, c, st: Studio) -> None:
             rgb = parse_hex(value) if value and value.startswith("#") else None
         else:
             rgb = hue_colour(value, 0.6, 0.8) if value is not None else None
-        _chip(c, x, y, rgb, value, i == cur)
+        _chip(c, x, y, rgb, value, i == cur and not on_row)
         if shell and (finish == ["clear"] or value == "console"):
             _mark(c, x, y, value, rgb)
+        if shell and st.is_kept(items[i]):
+            ticks.append((x, y))
         pointer.hit((x - P(CHIP), y - P(CHIP), 2 * P(CHIP), 2 * P(CHIP)), "pick", (i, cur, COLS))
     rows = (len(items) + COLS - 1) // COLS
-    _centre(c, items[cur][0], P(17), ml.CREAM, y0 + rows * step - P(6))
+    for at in ticks[:1]:
+        _picked(c, *at)
+    _centre(c, st.pick[0] if on_row and st.pick else items[cur][0], P(17), ml.CREAM, y0 + rows * step - P(6))
     from . import shelf_colours
     if shell and shelf_colours.here(st):
         shelf_colours.draw(c, st, y0 + rows * step + P(6))

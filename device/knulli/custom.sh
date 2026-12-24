@@ -668,7 +668,9 @@ takeover)
 	run_cartshelf
 	;;
 stop)
+	log "shutdown: step stopping at $(cut -d' ' -f1 /proc/uptime 2>/dev/null)"      # (seconds since the start, as cartshelf.log's "power: step")
 	save_volume
+	log "shutdown: step volume read at $(cut -d' ' -f1 /proc/uptime 2>/dev/null)"
 	flush_card                                  # last: the volume reading and the log lines are flushed too
 	;;
 esac

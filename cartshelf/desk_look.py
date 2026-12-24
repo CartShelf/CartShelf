@@ -319,9 +319,12 @@ def _on_wall(c, state) -> None:
     c.blit(panel, ((c.get_width() - w) // 2, c.get_height() - h - P(44)))
 
 
-def _ring(c, x, y, r, held) -> None:
-    """A dashed cream ring: solid-ish while held (moving), lighter when only selected."""
-    col = ml.CREAM if held else (210, 204, 190)
+BLOCKED = (232, 72, 64)      # the ring of a carried one that can't be put down where it is (over another one)
+
+
+def _ring(c, x, y, r, held, blocked=False) -> None:
+    """A dashed cream ring: solid-ish while held (moving), lighter when only selected; red while it can't be put down there."""
+    col = BLOCKED if blocked else ml.CREAM if held else (210, 204, 190)
     width = P(3) if held else P(2)
     for k in range(24):
         if k % 2 == 0:
@@ -465,6 +468,24 @@ def _strip(w):
     return s
 
 
+GUIDE = (255, 214, 120)      # the thin line where a moved poster caught on another's top, middle or bottom
+
+
+def _guides(c, guides) -> None:
+    """Thin dashed lines where the held poster is in line with another (desk.Editor._catch), a little past both ends."""
+    ox = _dx(c)
+    for axis, at, lo, hi in guides:
+        dash, gap = P(8), P(5)
+        if axis == "h":
+            y, a, b = P(at), ox + P(lo) - P(14), ox + P(hi) + P(14)
+            for x in range(int(a), int(b), dash + gap):
+                pygame.draw.line(c, GUIDE, (x, y), (min(x + dash, b), y), max(1, P(2)))
+        else:
+            x, a, b = ox + P(at), P(lo) - P(14), P(hi) + P(14)
+            for y in range(int(a), int(b), dash + gap):
+                pygame.draw.line(c, GUIDE, (x, y), (x, min(y + dash, b)), max(1, P(2)))
+
+
 def draw_editor(c, state, desk: pygame.Surface | None = None) -> None:
     """The whole Desk Editor screen. `desk` = the desk background (no carts) to draw on."""
     if desk is not None:
@@ -473,15 +494,24 @@ def draw_editor(c, state, desk: pygame.Surface | None = None) -> None:
     sel = getattr(state, "selected", None)
     held = bool(getattr(state, "held", False))
     for i, p in enumerate(placements):
-        lift = (i == sel and held)
-        x, y = _at(c, p, P(4) if lift else 0)  # a held sticker lifts a little off the desk
+        lift = (i == sel and held) and not poster.is_poster(p.sticker)
+        x, y = _at(c, p, P(4) if lift else 0)  # a held sticker lifts a little off the desk (a poster doesn't: drawn lifted it
+                                               # looked out of line with the others where it was in line, owner 12-24)
         s = draw_one(c, p.sticker, x, y, getattr(p, "angle", 0), getattr(p, "size", 1.0),
                      getattr(p, "shape", ""), getattr(p, "art", ""))
         if s is None:                          # an own sticker whose file is gone: nothing there to see or click
             continue
         pointer.hit((x - s.get_width() // 2, y - s.get_height() // 2, s.get_width(), s.get_height()), "sticker", i)
         if i == sel:
-            _ring(c, int(x), int(y), max(s.get_width(), s.get_height()) // 2 + P(8), held)
+            blocked = held and hasattr(state, "blocked") and state.blocked()
+            refused = getattr(state, "refused", None)
+            shake = 0
+            if blocked and refused is not None:          # A refused just now: the red ring gives a little shake
+                age = state.clock() - refused
+                shake = int(P(4) * math.sin(age * 40)) if 0 <= age < 0.3 else 0
+            _ring(c, int(x) + shake, int(y), max(s.get_width(), s.get_height()) // 2 + P(8), held, blocked)
+    _guides(c, getattr(state, "guides", None) or ())
+    no_room = held and hasattr(state, "blocked") and state.blocked()
     used = {p.sticker for p in placements}
     sheet = bool(getattr(state, "sheet", False))
     picking = bool(getattr(state, "picking", False))
@@ -526,9 +556,10 @@ def draw_editor(c, state, desk: pygame.Surface | None = None) -> None:
         _hints(c, [("< >", "Choose"), ("A", "Pick up"), ("B", "Back")])
     elif held and sel is not None and sel < len(placements) and poster.is_poster(placements[sel].sticker):
         style = [("X", "Style")] if getattr(state, "styles", False) and not poster.is_rotating(placements[sel].sticker) else []
-        _hints(c, [("D-pad", "Move"), ("L R", "Turn"), ("SELECT", "Straight"), ("L2 R2", "Size"), ("A", "Put up")] + style + [("Y", "Remove")])
+        _hints(c, [("D-pad", "Move"), ("L R", "Turn"), ("SELECT", "Straight"), ("L2 R2", "Size"), ("A", "No room here" if no_room else "Put up")] + style
+               + [("Y", "Remove")])
     elif held:
-        _hints(c, [("D-pad", "Move"), ("L R", "Turn"), ("SELECT", "Straight"), ("L2 R2", "Size"), ("A", "Stick"),
+        _hints(c, [("D-pad", "Move"), ("L R", "Turn"), ("SELECT", "Straight"), ("L2 R2", "Size"), ("A", "No room here" if no_room else "Stick"),
                    ("Y", "Remove")])
     else:
         if getattr(state, "outline", None) is not None:

@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -17,6 +18,13 @@ BASH = shutil.which("bash")
 #   "exit N"  end with N
 # and writes "HANDOFF AFTER_GAME" to $FAKE/starts.
 FAKE_PY = r'''#!/bin/bash
+if [ -n "$CARTSHELF_GO" ]; then                          # (main.py, wait_for_go)
+	echo "early $CARTSHELF_HANDOFF $CARTSHELF_AFTER_GAME" >> "$FAKE/early"
+	[ -n "$EARLY_DIES" ] && exit 1
+	while [ ! -e "$CARTSHELF_GO" ]; do sleep 0.02; done
+	ls "$DATA/handoff" > "$FAKE/at_go"; cat "$FAKE/watched" >> "$FAKE/at_go" 2>/dev/null
+	cat "$CARTSHELF_CPU/scaling_min_freq" >> "$FAKE/at_go" 2>/dev/null
+fi
 echo "$CARTSHELF_HANDOFF $CARTSHELF_AFTER_GAME" >> "$FAKE/starts"
 echo "${CARTSHELF_GAME:-none}" >> "$FAKE/app_marks"
 line=$(head -n 1 "$FAKE/plan"); sed -i '1d' "$FAKE/plan"
@@ -35,6 +43,10 @@ game|pressed)
 	[ -n "$REMOTE" ] && echo 1 > "$H/remote"
 	exit 75 ;;
 exit) exit "$2" ;;
+crash)                                                   # crash CODE NOTE [game]: ends with CODE after noting NOTE
+	[ "$3" = none ] || echo "$3" > "$H/closing"
+	[ -n "$4" ] && printf '#!/bin/bash\necho run >> "%s/games"\n' "$FAKE" > "$H/run.sh"
+	exit "$2" ;;
 hang) exec sleep 30 ;;                                    # never shows a first frame (killed by the loop)
 frame) : > "$H/first-frame"; sleep "$3"; exit "$2" ;;    # shows its first frame, then runs on for $3 s
 ramframe) : > "$CARTSHELF_FIRST_FRAME"; sleep "$3"; exit "$2" ;;   # the same, telling only through RAM (the card can't be written)
@@ -113,6 +125,85 @@ class Loop(unittest.TestCase):
         top.write_text("792000\n")                                             # no note: not ours to touch
         self.assertEqual(self.run_loop(["exit 0"], CARTSHELF_CPU=self.posix(cpu)), 0)
         self.assertEqual(top.read_text().strip(), "792000")
+
+    def test_a_second_start_leaves_the_running_ones_clocks_alone(self):
+        cpu = self.tmp / "policy0"
+        cpu.mkdir()
+        (cpu / "scaling_max_freq").write_text("1512000\n")
+        (cpu / "scaling_min_freq").write_text("1008000\n")
+        note = self.tmpdir / "cartshelf_cpu_floor"
+        note.write_text("480000")
+        self.assertEqual(self.run_loop(["exit 77"], CARTSHELF_CPU=self.posix(cpu)), 77)
+        self.assertEqual((cpu / "scaling_min_freq").read_text().strip(), "1008000")
+        self.assertTrue(note.exists())
+
+    def early(self, plan, **env):
+        (self.proc / "meminfo").write_text("MemAvailable:     409600 kB\n")
+        (self.app / "cartshelf" / "ingame").mkdir(parents=True, exist_ok=True)
+        (self.app / "cartshelf" / "ingame" / "watcher.py").write_text("# there\n")
+        (self.fake / "watch").write_bytes(WATCH)
+        cpu = self.tmp / "policy0"
+        cpu.mkdir(exist_ok=True)
+        (cpu / "scaling_max_freq").write_text("1512000\n")
+        (cpu / "scaling_min_freq").write_text("1008000\n")                    # (left so by the game)
+        (self.tmpdir / "cartshelf_game_clocks").write_text("480000 1512000\n")
+        code = self.run_loop(plan, CARTSHELF_WATCH=self.posix(self.fake / "watch"), CARTSHELF_CPU=self.posix(cpu), **env)
+        self.assertEqual(list(self.tmpdir.glob("cartshelf_go*")), [])
+        return code
+
+    def test_started_early_it_goes_on_only_when_all_is_cleaned_up(self):
+        self.assertEqual(self.early(["game 0", "ramframe 0 0"]), 0)
+        self.assertEqual((self.fake / "early").read_text().split("\n")[:-1], ["early 1 1"])
+        self.assertEqual(self.starts(), ["1 0", "1 1"])                       # (one CartShelf after the game, not two)
+        at_go = (self.fake / "at_go").read_text().split("\n")
+        self.assertIn("result", at_go)                                        # the game's record is written
+        self.assertIn("stopped", at_go)                                       # its menu is gone
+        self.assertIn("480000", at_go)                                        # the clocks are back
+        self.assertNotIn("playing", at_go)
+        self.assertIn("CartShelf started early", (self.data / "boot.log").read_text())
+
+    def test_an_early_start_that_ends_is_made_again(self):
+        self.assertEqual(self.early(["game 0", "ramframe 0 0"], EARLY_DIES="1"), 0)
+        self.assertEqual(self.starts(), ["1 0", "1 1"])
+        self.assertIn("early start ended by itself", (self.data / "boot.log").read_text())
+        self.assertFalse((self.data / "handoff-off").exists())
+
+    def test_no_early_start_for_a_power_off_or_with_little_memory(self):
+        (self.tmpdir / "shutdown.please").write_text("")
+        self.assertEqual(self.early(["game 0"]), 0)
+        self.assertEqual(self.starts(), ["1 0"])
+        self.assertFalse((self.fake / "early").exists())
+        (self.tmpdir / "shutdown.please").unlink()
+        (self.fake / "starts").unlink()
+        self.assertEqual(self.early(["game 0", "ramframe 0 0"], CARTSHELF_EARLY_KB="500000"), 0)
+        self.assertEqual(self.starts(), ["1 0", "1 1"])
+        self.assertFalse((self.fake / "early").exists())
+
+    def test_a_hang_after_an_early_start_is_seen(self):
+        self.assertEqual(self.early(["game 0", "hang", "exit 0"], CARTSHELF_FIRST_FRAME_S="1"), 0)
+        self.assertEqual(self.starts(), ["1 0", "1 1", "1 0"])
+
+    def test_the_clocks_go_back_after_a_game_however_it_ended(self):
+        cpu = self.tmp / "policy0"
+        cpu.mkdir()
+        top, low, note = cpu / "scaling_max_freq", cpu / "scaling_min_freq", self.tmpdir / "cartshelf_game_clocks"
+        for plan, code, back in ((["game 0", "exit 0"], 0, True), (["game 143", "exit 0"], 0, True),     # ended, its launcher killed
+                                 (["exit 139"], 139, True),          # CartShelf crashed with a game it had stayed open for
+                                 (["exit 143"], 143, False)):        # stopped on purpose: that game may play on
+            with self.subTest(plan=plan):
+                low.write_text("1008000\n")
+                top.write_text("1200000\n")
+                note.write_text("480000 1512000")
+                self.assertEqual(self.run_loop(plan, CARTSHELF_CPU=self.posix(cpu)), code)
+                self.assertEqual((low.read_text().strip(), top.read_text().strip()),
+                                 ("480000", "1512000") if back else ("1008000", "1200000"))
+                self.assertEqual(note.exists(), not back)
+        for bad in ("", "x y", "480000", "1512000 480000"):          # a broken note touches nothing and is gone
+            with self.subTest(bad=bad):
+                note.write_text(bad)
+                self.run_loop(["game 0", "exit 0"], CARTSHELF_CPU=self.posix(cpu))
+                self.assertEqual((low.read_text().strip(), top.read_text().strip()), ("1008000", "1200000"))
+                self.assertFalse(note.exists())
 
     def test_a_kill_after_a_game_is_no_failed_return(self):
         # SP 2 2026-12-10: a runner's KILL ~20 s after a game wrote handoff-off; 137 / 143 are stops on purpose (custom.sh starts it again)
@@ -295,6 +386,30 @@ class Loop(unittest.TestCase):
         self.assertEqual(self.run_loop(["exit 75"]), 75)
         self.assertEqual(self.games(), [])
 
+    def test_a_crash_after_everything_was_saved_changes_nothing(self):
+        """exit 139 as CartShelf closed (2026-12-25): the game that was being started starts, once, and CartShelf comes back after it."""
+        self.assertEqual(self.run_loop(["crash 139 75 game", "exit 0"]), 0)
+        self.assertEqual(self.games(), ["run"])
+        self.assertFalse((self.data / "handoff" / "closing").exists())
+        self.assertIn("crashed while closing (exit 139)", (self.data / "boot.log").read_text())
+        for note in ("0", "76", "143"):
+            with self.subTest(note=note):
+                self.assertEqual(self.run_loop([f"crash 139 {note}"]), int(note))
+
+    def test_any_other_crash_counts_as_before(self):
+        for line, want in (("crash 139 none", 139), ("crash 139 nonsense", 139), ("crash 1 75 game", 1), ("crash 137 0", 137)):
+            with self.subTest(line=line):
+                self.assertEqual(self.run_loop([line]), want)
+                self.assertEqual(self.games(), [])
+        (self.data / "handoff").mkdir(exist_ok=True)
+        (self.data / "handoff" / "closing").write_text("75\n")      # an old note never counts for a new CartShelf
+        self.assertEqual(self.run_loop(["crash 139 none"]), 139)
+
+    def test_a_game_that_never_starts_cant_loop(self):
+        """The crash says 75 but no game is there: the loop ends, as it always did."""
+        self.assertEqual(self.run_loop(["crash 139 75", "exit 0"]), 75)
+        self.assertEqual(len(self.starts()), 1)
+
     def test_handoff_off_until_a_newer_app(self):
         off = self.data / "handoff-off"
         off.write_text("")
@@ -398,11 +513,92 @@ class Loop(unittest.TestCase):
         self.assertEqual(self.run_loop(["game 0", "exit 139", "exit 0"], CARTSHELF_LEFTOVERS=self.posix(left)), 0)
         self.assertEqual((self.fake / "swept").read_text().count("sweep --any"), 1)   # (and the game's own sweep)
 
+    def test_a_layer_left_by_a_killed_cartshelf_is_ended(self):
+        """SP 4 2026-12-24: CartShelf and the watcher killed hard during a game: the button layer ran on, the real pad hidden."""
+        ingame = self.app / "cartshelf" / "ingame"
+        ingame.mkdir(parents=True)
+        (ingame / "remap.py").write_text("")
+        (self.data / "ingame").mkdir()
+        real = self.py.read_text().replace("#!/bin/bash\n", '#!/bin/bash\ncase "$*" in *ingame.remap*) echo "$*" >> "$FAKE/remap"; '
+                                           'rm -f "$DATA/ingame/layer.pid"; echo "layer ended"; exit 0 ;; esac\n', 1)
+        self.py.write_text(real)
+        self.run_loop(["exit 0"])
+        self.assertFalse((self.fake / "remap").exists())                       # none left: nothing extra starts
+        (self.data / "ingame" / "layer.pid").write_text("123")
+        self.run_loop(["exit 0"])
+        self.assertIn("--end idle", (self.fake / "remap").read_text())
+        self.assertEqual(len((self.fake / "remap").read_text().splitlines()), 1)          # before CartShelf started
+        self.assertIn("layer ended", (self.data / "boot.log").read_text())
+
+    def test_a_layer_still_in_use_is_asked_about_again(self):
+        """SP 4 2026-12-24 11:34: a game still closing when CartShelf started again."""
+        ingame = self.app / "cartshelf" / "ingame"
+        ingame.mkdir(parents=True)
+        (ingame / "remap.py").write_text("")
+        (self.data / "ingame").mkdir()
+        (self.data / "ingame" / "layer.pid").write_text("123")
+        self.py.write_text(self.py.read_text().replace("#!/bin/bash\n", '#!/bin/bash\ncase "$*" in *"--end idle"*) echo "$*" >> "$FAKE/remap"; '
+                                                       'exit 3 ;; *"--end late"*) echo "$*" >> "$FAKE/remap"; rm -f "$DATA/ingame/layer.pid"; '
+                                                       'echo "layer ended late"; exit 0 ;; esac\n', 1))
+        self.assertEqual(self.run_loop(["exit 0"]), 0)
+        for _ in range(50):
+            if "layer ended late" in (self.data / "boot.log").read_text():
+                break
+            time.sleep(0.1)
+        self.assertIn("layer ended late", (self.data / "boot.log").read_text())
+        self.assertIn("--end late", (self.fake / "remap").read_text())
+
     def test_no_watcher_file_no_watcher(self):
         watch = self.fake / "watch"
         watch.write_bytes(WATCH)
         self.assertEqual(self.run_loop(["game 0", "exit 0"], CARTSHELF_WATCH=self.posix(watch)), 0)
         self.assertFalse((self.fake / "watched").exists())
+
+
+
+@unittest.skipUnless(BASH, "needs bash")
+class LayerWait(unittest.TestCase):
+    """layer_wait: the game starts once the watcher says its button layer is up (or that there is none), and its launch names the
+    copy where it named the real pad, whose node is hidden then."""
+
+    def run_it(self, before: str, gone: bool = True):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "ingame").mkdir()
+            (d / "handoff").mkdir()
+            pad = "/dev/input/event9871" if gone else "/dev/null"
+            (d / "handoff" / "run.sh").write_text(f"exec emulatorlauncher -p1devicepath {pad} -p2devicepath {pad}2 -rom x\n")
+            text = LOOP.read_text(encoding="utf-8")
+            func = text[text.index("layer_wait() {"):text.index("watch_stop() {")]
+            script = (f'DATA="{d}"; H="$DATA/handoff"; WATCH=""; log() {{ echo "$*" >> "$DATA/log"; }}\n{func}\n'
+                      f'sleep 30 & wpid=$!\n{before}\nlayer_wait\nkill $wpid 2>/dev/null\ntrue\n')
+            start = time.monotonic()
+            subprocess.run([BASH, "-c", script], check=True, timeout=20, stderr=subprocess.DEVNULL)
+            log = (d / "log").read_text() if (d / "log").exists() else ""
+            return (d / "handoff" / "run.sh").read_text(), log, time.monotonic() - start
+
+    def test_the_launch_names_the_copy(self):
+        run, log, _ = self.run_it('( sleep 0.3; echo /dev/input/event2 > "$DATA/ingame/layer-ready" ) &')
+        self.assertIn("-p1devicepath /dev/input/event2 ", run)
+        self.assertIn("the layer's copy /dev/input/event2", log)
+
+    def test_a_node_that_is_there_stays(self):
+        run, _, _ = self.run_it('echo /dev/input/event2 > "$DATA/ingame/layer-ready"', gone=False)
+        self.assertIn("-p1devicepath /dev/null ", run)
+
+    def test_no_layer_no_wait(self):
+        for before in (': > "$DATA/ingame/layer-none"', "kill $wpid; wait $wpid"):
+            with self.subTest(before=before):
+                run, log, secs = self.run_it(before)
+                self.assertIn("event9871 ", run)
+                self.assertEqual(log, "")
+                self.assertLess(secs, 2)
+
+    def test_a_layer_that_never_comes_never_stops_the_game(self):
+        run, log, secs = self.run_it("true")
+        self.assertIn("event9871 ", run)
+        self.assertIn("not ready", log)
+        self.assertLess(secs, 10)
 
 
 if __name__ == "__main__":

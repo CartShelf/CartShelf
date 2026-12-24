@@ -41,7 +41,7 @@ from pathlib import Path
 REPORT = "selftest.txt"
 BACKUP = "selftest-backup"
 SETTINGS_FILES = ("config.json", "theme.json", "state.json", "desk.json", "folders.json")   # + custom folders
-LINKED_DIRS = ("labels", "cartphotos", "boxart", "videos", "wallpapers", "altart", "consoles")
+LINKED_DIRS = ("labels", "cartphotos", "boxart", "videos", "wallpapers", "altart", "consoles", "shapes")
 
 # pages whose settings are CartShelf's own (changed and checked); everything else is read only
 # (START menu layout "A", 2026-11-21)

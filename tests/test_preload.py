@@ -81,6 +81,7 @@ class Loading(Base):
         app = self.make()
         p = app.preload
         self.assertFalse(app._warm_later)                                      # the warm-up's pieces too
+        self.assertRegex(app.preload.report, r"; [a-z' ]+ \d+, .* ms; ")       # ... and what each kind took
         for shelf in app.shelves:
             for g in shelf.games:
                 self.assertTrue(p.has(g, shelf.real), g.key)
@@ -267,6 +268,49 @@ class Memory(Base):
         self.assertEqual(app.preload.store.tidy(set(app.preload.names)), 1)
         self.assertEqual(self.files(), sorted(files + [new]))
 
+    def test_the_next_start_gets_the_list_of_what_this_one_read(self):
+        app = self.make()
+        self.written(app)
+        cache = self.base / "data" / "cache"
+        end = time.monotonic() + 10
+        while not (cache / "last_start.txt").exists() and time.monotonic() < end:
+            self.frame(app)
+            time.sleep(0.01)
+        names = (cache / "last_start.txt").read_text().splitlines()
+        carts = [n for n in names if n.startswith("carts/")]
+        self.assertEqual(sorted(cache / n for n in carts), self.files())
+        self.assertEqual(names[0], "library.json")
+        order = [app.preload.store.name(g, real) for g, real in preload.plan(app)]
+        self.assertEqual(set(carts), {f"carts/{n}" for n in order})
+
+    def test_on_a_nearly_full_card_carts_of_no_use_go_at_once_the_librarys_own_stay(self):
+        from cartshelf import cart_store
+        app = self.make()
+        self.written(app)
+        files = self.files()
+        others = [files[0].with_name(c * 32 + ".cart") for c in "abc"]
+        for n, f in enumerate(others):
+            f.write_bytes(b"x" * 2**20)
+            os.utime(f, (time.time() - 100 + n,) * 2)
+        with mock.patch.object(cart_store, "free_mb", lambda folder: cart_store.ROOM_MB - 1.5):
+            self.assertEqual(app.preload.store.tidy(set(app.preload.names)), 2)       # the oldest, as many as it takes
+        self.assertEqual(self.files(), sorted(files + others[2:]))
+        with mock.patch.object(cart_store, "free_mb", lambda folder: 1.0):
+            app.preload.store.tidy(set(app.preload.names))
+        self.assertEqual(self.files(), files)
+
+    def test_none_is_written_on_the_cards_last_room(self):
+        from cartshelf import cart_store
+        with mock.patch.object(cart_store, "free_mb", lambda folder: cart_store.STOP_MB - 1.0):
+            app = self.make()
+            store = app.preload.store
+            end = time.monotonic() + 10
+            while not store.closed and time.monotonic() < end:
+                self.frame(app)
+                time.sleep(0.01)
+        self.assertTrue(store.closed)
+        self.assertEqual(self.files(), [])
+
 
 class Order(Base):
     def test_this_shelf_then_every_shelfs_first_view_then_the_rest(self):
@@ -385,6 +429,64 @@ class Code(Base):
         used = {n for f in cart_store.CODE for n in names(getattr(art, f).__code__)}
         data = {n for n in used if n.isupper() and not callable(getattr(art, n, None)) and hasattr(art, n)}
         self.assertEqual(data - set(cart_store.VALUES) - {"WHITE", "CLEAR", "BASE_H"}, set())     # (BASE_H: the height is in the name)
+
+
+class EarlyStart(unittest.TestCase):
+    """main.py, started while the start loop still cleans up behind a game: nothing but imports until the loop says go."""
+
+    def run_main(self, go, data):
+        import subprocess
+        root = Path(__file__).resolve().parent.parent
+        return subprocess.Popen([sys.executable, str(root / "main.py"), "--selftest", "--data", str(data), "--roms", str(data / "none")],
+                                env={**os.environ, "CARTSHELF_GO": str(go)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def test_it_touches_nothing_before_the_word_and_ends_without_its_parent(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            data, go = Path(tmp) / "data", Path(tmp) / "go"
+            p = self.run_main(go, data)
+            try:
+                time.sleep(2.0)
+                self.assertIsNone(p.poll())
+                self.assertFalse(data.exists())
+            finally:
+                p.kill()
+                p.wait()
+            root = Path(__file__).resolve().parent.parent
+            out = subprocess.run(["bash", "-c", f'CARTSHELF_GO="{go}" "{sys.executable}" "{root}/main.py" >/dev/null 2>&1 & echo $!; sleep 1'],
+                                 capture_output=True, text=True).stdout
+            end = time.monotonic() + 15
+            while time.monotonic() < end and Path(f"/proc/{out.strip()}").exists():
+                time.sleep(0.1)
+            self.assertFalse(Path(f"/proc/{out.strip()}").exists())
+            self.assertFalse(data.exists())
+
+    def test_the_big_reads_begin_after_the_program(self):
+        """SP 4 2026-12-24: begun first, they held up everything else that asks the card."""
+        import main
+        from cartshelf import read_ahead
+        seen = []
+
+        class Finder:
+            def find_spec(self, name, path=None, target=None):
+                if name.startswith("cartshelf."):
+                    seen.append(name)
+
+        finder, app = Finder(), sys.modules.pop("cartshelf.app", None)
+        sys.meta_path.insert(0, finder)
+        try:
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"CARTSHELF_READ": tmp}), \
+                    mock.patch.object(read_ahead, "start", side_effect=lambda f: seen.append("read")):
+                go = Path(tmp) / "go"
+                go.touch()
+                main.wait_for_go(str(go))
+        finally:
+            sys.meta_path.remove(finder)
+            if app is not None:
+                sys.modules["cartshelf.app"] = app
+                sys.modules["cartshelf"].app = app
+        self.assertEqual(seen[0], "cartshelf.app")
+        self.assertEqual(seen[-1], "read")
 
 
 if __name__ == "__main__":

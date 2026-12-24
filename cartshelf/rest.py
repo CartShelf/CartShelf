@@ -81,6 +81,20 @@ def bob_t(app) -> float:
     return 0.0 if getattr(app, "at_rest", False) else app.t
 
 
+_KINDS: list = []
+
+
+def _event_kinds() -> list:
+    """Every kind of event pygame knows, for pygame.event.peek(kinds). Never peek() without them: pygame 2.5.2 then hands out the
+    event with a reference it doesn't own, so the dictionary of an event we posted ourselves (the stop signal's QUIT, main.py) was
+    freed while still queued, and a thread busy just then lost its own (exit 139 while closing, 2026-12-24)."""
+    if not _KINDS:
+        import pygame
+        kinds = {v for v in vars(pygame.constants).values() if type(v) is int and 0 < v < pygame.NUMEVENTS}
+        _KINDS.extend(sorted(k for k in kinds if pygame.event.event_name(k) != "Unknown"))
+    return _KINDS
+
+
 def wait_for_event(seconds: float, poll: float = POLL_S, clock=time.monotonic, sleep=time.sleep, inputs=None) -> None:
     """Until an event is queued or `seconds` pass, sleeping `poll` between looks (the events stay queued for the caller).
     `inputs` (an InputWait, resting on the device): the sleeps between looks end at once when an input device has something,
@@ -90,7 +104,8 @@ def wait_for_event(seconds: float, poll: float = POLL_S, clock=time.monotonic, s
     blocking = inputs is not None and inputs.ok()
     if blocking:
         sleep, poll = inputs.sleep, seconds
-    while not pygame.event.peek():
+    kinds = _event_kinds()
+    while not pygame.event.peek(kinds):
         if _WOKEN.is_set():                 # wake() from another thread (the level card): draw now
             _WOKEN.clear()
             return

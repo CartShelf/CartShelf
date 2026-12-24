@@ -139,14 +139,18 @@ class AppTests(unittest.TestCase):
         self.assertEqual((st.group, st.grid), (1, 0))
         self.assertEqual([i[0] for i in st.shell_items()][:3], ["Auto", "Match my console", "Charcoal"])
         st.action("right")
+        self.assertIsNone(self.own())                                                  # (only looked at; A picks it)
+        st.action("a")
         self.assertEqual(self.own(), {"colour": "console"})
         name, colour, finish = next(p for p in cc.palette("n64") if p[2] == "clear")
         while st.shell_items()[st.grid][0] != name:
             st.action("right")
+        self.assertEqual(self.own(), {"colour": "console"})
+        st.action("a")
         self.assertEqual(self.own(), {"colour": colour, "finish": "clear"})            # in its own plastic, saved at once
         self.assertEqual(json.loads(self.file.read_text(encoding="utf-8"))["cart_games"], {self.app.game.key: {"colour": colour, "finish": "clear"}})
         self.assertEqual(studio._sub(st, "shell"), name)
-        st.action("a")
+        st.action("b")
         again = self.edit()
         self.assertEqual((again.group, again.shell_name()), (1, name))                 # opens on it
         again.action("a")
@@ -198,6 +202,7 @@ class AppTests(unittest.TestCase):
         st.action("r")
         for _ in range(4):
             st.action("right")
+        st.action("a")
         st.action("b")
         colour = self.own()["colour"]
         st._cycle_finish(1)

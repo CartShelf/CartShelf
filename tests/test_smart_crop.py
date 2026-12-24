@@ -1,5 +1,6 @@
 """Smart crop for posters (owner 12-22): keep titles and logos whole, cut a console banner off completely or not at all, crop
 freely where there's no text, and offer a picture for a style only when it fills the shape that way (smart_crop.py)."""
+import json
 import os
 import sys
 import unittest
@@ -37,11 +38,14 @@ class Plan(unittest.TestCase):
         x, y, w, h = smart_crop.plan((600, 700), info, 0.9)  # narrower than the shape: top and bottom cut, banner kept
         self.assertEqual((x, w), (0, 600))
 
-    def test_records_take_box_art_banner_off_title_in_the_circle_if_it_can(self):
-        box = {"b": 0.12, "t": [0.1, 0.0, 0.9, 0.3]}                 # a GBA box, its title across the top
+    def test_records_take_box_art_banner_off_only_with_the_whole_title_in_the_circle(self):
+        box = {"b": 0.12, "t": [0.25, 0.15, 0.75, 0.35]}             # a GBA box, its title in the upper middle
         x, y, w, h = smart_crop.plan((640, 635), box, 1.0, round_=True, hole=0.18)
         self.assertGreaterEqual(x, round(640 * 0.12))               # the banner cut off
         self.assertEqual(w, h)
+        wide = {"b": 0.12, "t": [0.0, 0.0, 1.0, 0.3]}                # its title right across the top: can't sit in the circle
+        self.assertIsNone(smart_crop.plan((640, 635), wide, 1.0, round_=True, hole=0.18))
+        self.assertIsNotNone(smart_crop.plan((640, 635), {"b": 0.12, "t": None}, 1.0, round_=True))   # no title: the middle
         unsure = {"b": 0.0, "t": text_area.UNSURE}                   # box art that can't be told: still offered (coordinator 12-22)
         self.assertIsNotNone(smart_crop.plan((600, 800), unsure, 1.0, round_=True))
         logo = {"b": 0.0, "t": [0.0, 0.2, 1.0, 0.8], "k": "wheel"}    # a logo is all title: inside the circle, or not offered
@@ -82,6 +86,29 @@ class Text(unittest.TestCase):
         self.assertLess(y0, 30 / 240)
         self.assertGreater(y1, 70 / 240)
         self.assertLess(y1, 0.6)
+
+    def _logo(self, flourish=(250, 250, 250)):
+        s = pygame.Surface((300, 450))
+        s.fill((30, 40, 80))
+        for i in range(12):                                         # lettering across the middle
+            pygame.draw.rect(s, (250, 250, 250), (30 + i * 20, 200, 9, 44))
+            pygame.draw.rect(s, (250, 250, 250), (30 + i * 20, 200, 16, 8))
+        pygame.draw.line(s, flourish, (60, 250), (240, 250), 3)     # a thin swirl just under it...
+        pygame.draw.line(s, flourish, (150, 250), (150, 266), 3)    # ...hanging down to a pendant
+        return s
+
+    def test_a_logos_flourish_in_its_colour_is_part_of_it(self):
+        x0, y0, x1, y1 = text_area.find(self._logo())
+        self.assertGreater(y1, 268 / 450)                            # the pendant's tip is inside
+        self.assertLess(y1, 0.8)                                     # with only a small margin
+        x0, y0, x1, y1 = text_area.find(self._logo(flourish=(200, 60, 40)))
+        self.assertLess(y1, 266 / 450)                               # another colour: art, not the logo
+
+    def test_a_shape_in_the_logos_colour_apart_from_it_is_not(self):
+        s = self._logo(flourish=(30, 40, 80))
+        pygame.draw.circle(s, (250, 250, 250), (150, 330), 40)      # a white moon a little under the title
+        x0, y0, x1, y1 = text_area.find(s)
+        self.assertLess(y1, 262 / 450)
 
     def test_kept_once(self):
         s = pygame.Surface((200, 200))
@@ -130,6 +157,20 @@ class Kept(unittest.TestCase):
         smart_crop._known.clear()
         smart_crop.set_data(self.data)
         self.assertEqual(smart_crop._known, {})                       # a picture gone: dropped
+
+    def test_found_by_an_older_finder_is_looked_at_again(self):
+        smart_crop.learn(self.pic, pygame.image.load(self.pic))
+        smart_crop.save()
+        path = os.path.join(self.data, "posters", "fit.json")
+        with open(path, encoding="utf-8") as f:
+            kept = json.load(f)
+        for v in kept.values():
+            v.pop("v")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(kept, f)
+        smart_crop._known.clear()
+        smart_crop.set_data(self.data)
+        self.assertIsNone(smart_crop.known(self.pic))
 
     def test_two_threads_saving_at_once_both_succeed(self):
         import threading

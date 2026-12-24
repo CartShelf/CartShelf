@@ -55,6 +55,73 @@ class Row(Base):
         st.action("down"); st.action("b")                             # B on the row: back to the chips, not out
         self.assertEqual((st.row, st.page), (None, "shell"))
 
+    def test_the_pick_stays_on_the_way_down(self):
+        """Owner 2026-12-24: black couldn't be given to the whole shelf, each chip passed on the way down was picked. A picks now."""
+        st = self.shell(own=dict(RED))
+        self.assertEqual(st.pick[0], "Pokemon Red")                   # opens on what the cart has
+        names = [n for n, *_ in st.shell_items()]
+        at = {n: i for i, n in enumerate(names)}
+        st.grid = at["Clear Black"] - 1
+        file, before = self.data / "theme.json", self.own()
+        with mock.patch.object(type(self.app.theme), "save", side_effect=AssertionError("saved while only looking")):
+            st.action("right")
+            self.assertEqual((st.shell_name(), self.own()), ("Clear Black", before))
+            self.assertEqual(shells.resolve(self.app.theme, st.game)[0], "#1c1c20")               # the cart shows it ...
+            self.assertEqual(shells.resolve(self.app.theme, st.game, saved=True)[0], "#c8352e")   # ... and keeps its own
+        st.action("a")                                                 # picked: saved, still on the page
+        self.assertEqual((self.own()["colour"], st.page, st.row), ("#1c1c20", "shell", None))
+        self.assertIn("#1c1c20", file.read_text(encoding="utf-8"))
+        while st.row is None:
+            st.action("down")
+            self.assertEqual(self.own()["colour"], "#1c1c20")
+        self.assertEqual(shells.TRIED, {})                             # on the row the cart is black again
+        self.assertEqual(sc.choices(st)[0], ("one", "Clear Black", (0x1c, 0x1c, 0x20)))
+        st.row = 0
+        st.action("a")
+        self.assertEqual(self.app.theme.cart_systems["ports"]["colour"], "#1c1c20")
+        for t in ("F", "G", "H"):
+            self.assertEqual(self.colour(t)[0], "#1c1c20", t)
+        st.action("up")                                                # back on the chip it came from: looked at again
+        self.assertNotEqual(st.shell_name(), "Clear Black")
+        self.assertEqual(list(shells.TRIED), [st.game.key])
+        st.action("b")                                                 # out without A: nothing kept of it
+        self.assertEqual((shells.TRIED, st.page), ({}, "list"))
+        self.assertEqual(self.colour("F")[0], "#1c1c20")
+
+    def test_a_on_the_picked_one_goes_down_to_the_row(self):
+        st = self.shell(own=dict(RED))
+        i = [n for n, *_ in st.shell_items()].index("Pokemon Red")
+        self.assertEqual(st.grid, i)
+        st.action("a")
+        self.assertEqual((st.row, st.page, sc.choices(st)[0][1]), (0, "shell", "Pokemon Red"))
+        with mock.patch.object(studio.Studio, "on_home_shelf", new_callable=mock.PropertyMock, return_value=False):
+            st.row = None
+            st.action("a")                                             # no row there: done
+            self.assertEqual(st.page, "list")
+
+    def test_a_colour_only_tried_goes_with_the_editor(self):
+        st = self.shell()
+        st.action("right")
+        self.assertTrue(shells.TRIED)
+        self.app.close_studio()
+        self.assertEqual(shells.TRIED, {})
+
+    def test_opens_on_the_shelf_s_colour(self):
+        self.app.theme.cart_systems["ports"] = {"colour": "#1c1c20", "finish": "solid"}
+        st = self.shell()
+        self.assertEqual((st.shell_name(), st.pick[0]), ("Clear Black", "Clear Black"))
+
+    def test_the_black_chip_is_seen_and_the_picked_one_is_marked(self):
+        st = self.shell(own={"colour": "#1c1c20", "finish": "solid"})
+        i = st.grid
+        st.action("down")                                              # the ring is elsewhere now
+        c = pygame.Surface((P(720), P(480)))
+        studio.draw(self.app.renderer, c, self.app, st)
+        x = P(studio.PANEL_MID) + (i % studio.COLS - 2) * P(studio.CHIP_STEP)
+        y = P(130) + i // studio.COLS * P(studio.CHIP_STEP)
+        self.assertGreater(sum(c.get_at((x, y + P(studio.CHIP) - 1))[:3]), 250)                       # its edge
+        self.assertGreater(min(c.get_at((x + P(studio.CHIP) + P(2), y - P(studio.CHIP) + P(3)))[:3]), 180)      # the badge
+
     def test_only_on_the_game_s_own_shelf(self):
         st = self.shell()
         with mock.patch.object(studio.Studio, "on_home_shelf", new_callable=mock.PropertyMock, return_value=False):

@@ -13,6 +13,7 @@ from . import record as _record
 import json
 import logging
 import os
+import threading
 from pathlib import Path
 
 from .library import Game, LinkGame
@@ -20,6 +21,7 @@ from .systems import EXTRA, PC_EMU_SYSTEMS, PC_SYSTEMS, SYSTEMS
 
 log = logging.getLogger(__name__)
 
+_SAVING = threading.Lock()   # (two passes that end together share one .tmp name)
 VERSION = 1   # bump when Game's fields or their meaning change
 FIELDS = [f.name for f in _record.fields(Game)]
 
@@ -48,10 +50,12 @@ def save(path: Path, library: dict, roms_dir, labels_dir) -> None:
             "systems": {sid: [_game_dict(g) for g in games] for sid, games in library.items()}}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+        text = json.dumps(data, separators=(",", ":"))
         from . import safe_fs
-        safe_fs.replace(tmp, path)   # retried: Windows may hold the file a moment
+        with _SAVING:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            safe_fs.replace(tmp, path)   # retried: Windows may hold the file a moment
     except OSError as exc:   # a full or damaged card: next start-up just scans
         log.warning("library cache not saved: %s", exc)
 

@@ -118,6 +118,9 @@ SS_ASKED = "ss2:"  # art_asked.json: "ss2:<game key>" = ScreenScraper was asked 
                    # "ss:" was the first pass, main scan only: those games are asked once more for the second scan)
 PORT_ASKED = "port:"   # art_asked.json: "port:<game key>" = a port was looked up as its console game (port_origins.py, 2026-12-22;
                        # ports asked before that had nothing found and are asked once more)
+SGDB_ASKED = "sg:"     # art_asked.json: "sg:<game key>" = SteamGridDB was asked for a game without any picture (label_fill.py)
+LEAST_FREE = 300 << 20          # bytes: with less free on the memory card no more art is downloaded
+CARD_FULL = "Memory card nearly full: no more art downloaded"
 SECOND_NAME = "ss-label"   # a disc's label scan, the second picture: cartphotos/<system>/<rom>/ss-label.png (Cart Studio's extras)
 REGION_ORDER = ("us", "wor", "eu", "ss", "uk", "jp")
 DISC_SYSTEMS = {"psx", "pcenginecd", "segacd", "saturn", "dreamcast", "psp", "ps2", "gc", "wii", "wiiu", "ps3", "xbox"}
@@ -581,6 +584,8 @@ class Progress:
     errors: int = 0
     current: str = ""
     message: str = ""
+    changed: bool = False     # something was saved that wasn't there before
+    why: str = ""             # one game that got nothing: what would help (App._poll_art shows it)
     finished: bool = False
 
 
@@ -591,10 +596,11 @@ class ScrapeJob(threading.Thread):
     def __init__(self, games: list, labels_dir: Path, accounts: Accounts,
                  force: bool = False, get=http_get, pause: float = 0.3, logos: bool = False, auto: bool = False,
                  id_only: bool = False, ss_asked=()):
-        super().__init__(daemon=True)
+        super().__init__(name="label-lookup", daemon=True)
         self.ss_asked = set(ss_asked)   # SS_ASKED keys: games whose real media ScreenScraper was already asked for
         self.games = list(games)
         self.logos = logos     # also the game's logo for the logo label (logo_label.py), where box art is its best picture
+        self.one = None        # This game > Download art: the one game this job is for (art_menus.start_art)
         self.auto = auto       # started by CartShelf itself (App._auto_art): quiet, and gives up when there's no network
         self.asked = []        # keys of the games this job asked the sites about (found or not): App keeps them in art_asked
         self.on_asked = None   # called on this thread with each game's new keys as its answer comes in (App._remember_asked:
@@ -609,6 +615,9 @@ class ScrapeJob(threading.Thread):
         self.ss = ScreenScraper(accounts, get) if accounts.ss_use or (id_only and accounts.ss_ready) else None
         self.tgdb = TheGamesDB(accounts, get) if accounts.tgdb_ready else None
         self.libretro = Libretro(get)  # no account needed
+        from . import label_fill
+        self.sgdb = label_fill.client(accounts.sgdb_key, self.stopping)
+        self._real = False              # this game just got a scan of its real label, cart or disc
         self.progress = Progress(total=len(self.games))
         self._cancel = threading.Event()
 
@@ -664,6 +673,73 @@ class ScrapeJob(threading.Thread):
             if data:
                 return data, "art"
         return None, None
+
+    def _save(self, game, data: bytes, kind: str) -> None:
+        old = kind_dir(self.labels_dir, kind) / game.system.id / (rom_stem(game.path) + (image_ext(data) or ""))
+        try:
+            same = old.read_bytes() == data
+        except OSError:
+            same = False
+        save_label(self.labels_dir, game, data, kind)
+        self.progress.changed |= not same
+        self._real |= kind != "art"
+
+    def _card_full(self) -> bool:
+        import shutil
+        try:
+            return shutil.disk_usage(self.labels_dir.parent).free < LEAST_FREE
+        except OSError:
+            return False
+
+    def _asked_all(self, game) -> bool:
+        """By itself: the other sites had their turn with this game, only SteamGridDB hasn't."""
+        return (self.auto and self.sgdb is not None and game.key in self.ss_asked and (not self.ss or SS_ASKED + game.key in self.ss_asked)
+                and (PORT_ASKED + game.key in self.ss_asked or not self._origin(game)))
+
+    def _fill(self, game, found: int, missing: int) -> None:
+        """One picture from SteamGridDB (label_fill.py). A single game asked for by hand: when it has no real scan. Otherwise only for a
+        game without any picture. `found`, `missing`: the counts before this game."""
+        from . import label_fill
+        p = self.progress
+        if self.sgdb is None or self._cancel.is_set():
+            return
+        if self.one is None:
+            if p.found > found or game.label is not None or existing_label(self.labels_dir, game) is not None:
+                return
+        elif self._real or self._has_real(game):
+            return
+        from . import give_way, sgdb_art
+        try:
+            with give_way.working():
+                data = label_fill.best(self.sgdb, game, self.labels_dir.parent)
+        except sgdb_art.Error as exc:           # (refused, or too many requests: not asked again in this run)
+            log.warning("%s", exc)
+            self.sgdb, p.why = None, p.why if p.found > found else str(exc)
+            return
+        except Exception as exc:                # (one broken picture never ends the run)
+            log.warning("no SteamGridDB picture for %s (%s)", game.key, type(exc).__name__)
+            return
+        if self._cancel.is_set():
+            return
+        self.asked.append(SGDB_ASKED + game.key)
+        if not data:
+            log.info("nothing on SteamGridDB fits the label of %s", game.key)
+            return
+        p.changed |= label_fill.keep(self.labels_dir, game, data)
+        log.info("SteamGridDB picture kept for %s", game.key)
+        p.why, p.missing = "", missing
+        p.found = found + 1
+
+    def _has_real(self, game) -> bool:
+        """A scan or photo of the real label, cart or disc is there for the shape it has now."""
+        from . import art
+        if art.real_choice(game) is not None:
+            return True
+        have = existing_label(self.labels_dir, game)
+        kind = game.label_kind if game.label is not None else ""
+        if have is not None and have.parent.parent.name != KIND_FOLDERS["art"]:
+            kind = "cart" if have.parent.parent.name == KIND_FOLDERS["cart"] else "label"
+        return kind == "label" or kind == "cart" and not art.other_shape(game)
 
     def _logo_pair(self, game, box: bytes | None) -> bool:
         """The logo label's two pictures for this game (logo_label.py), from libretro; True when written."""
@@ -769,19 +845,22 @@ class ScrapeJob(threading.Thread):
         if not need_shape and not need_box:
             p.skipped += 1
             return
-        match = None
+        match, why = None, []
+        wide = 0 if self.auto else port_origins.WIDE_ONE if self.one is not None else port_origins.WIDE_SHELF
         try:
-            match = port_origins.find(game, self.ss, self.libretro)
+            match = port_origins.find(game, self.ss, self.libretro, wide=wide, why=why)
         except StopScraping as exc:
             if not self.auto:
                 raise
             log.warning("ScreenScraper stopped (%s): the rest from libretro", exc)
             self.ss = None
-            match = port_origins.find(game, None, self.libretro)
+            match = port_origins.find(game, None, self.libretro, wide=wide, why=why)
         self.asked += [game.key, PORT_ASKED + game.key] + ([SS_ASKED + game.key] if self.ss else [])
         if match is None:
             log.info("no console game named as %s", game.key)
             p.missing += 1
+            p.why = ("several consoles have this game" if why else "no console game of that name" if self.ss else
+                     "add ScreenScraper in Accounts")
             return
         found = False
         if need_shape:
@@ -790,7 +869,7 @@ class ScrapeJob(threading.Thread):
                 ext = image_ext(data)
                 if ext:
                     _write(folder / (SHAPE_CART_PREFIX + match.media + ext), data)
-                    found = True
+                    found = self._real = self.progress.changed = True
                     log.info("%s scan saved for %s (as the %s game)", match.media, game.key, match.system)
         if need_box:
             data = match.box
@@ -799,7 +878,7 @@ class ScrapeJob(threading.Thread):
                 status, data = self.get(media["url"])
                 data = data if status == 200 and image_ext(data) else None
             if data:
-                save_label(self.labels_dir, game, data, "art")
+                self._save(game, data, "art")
                 found = True
                 log.info("box art saved for %s (as the %s game)", game.key, match.system)
         if found:
@@ -817,7 +896,14 @@ class ScrapeJob(threading.Thread):
                 if self._cancel.is_set():
                     p.message = "Stopped"
                     break
+                if self._card_full():
+                    raise StopScraping(CARD_FULL)
                 p.current = game.title
+                was, self._real = (p.found, p.missing), False
+                if self._asked_all(game):
+                    self._fill(game, *was)
+                    p.done += 1
+                    continue
                 if self._origin(game):          # a port named as a console game: scraped as that game (port_origins.py)
                     try:
                         self._port(game, p)
@@ -826,6 +912,7 @@ class ScrapeJob(threading.Thread):
                     except (ScrapeError, OSError) as exc:
                         p.errors += 1
                         log.warning("art for %s failed: %s", game.key, exc)
+                    self._fill(game, *was)
                     p.done += 1
                     continue
                 look, have = self._todo(game)
@@ -851,7 +938,7 @@ class ScrapeJob(threading.Thread):
                             data, kind = self._art_for(game, physical_only=True)
                         self.asked += [game.key, SS_ASKED + game.key]
                         if data:
-                            save_label(self.labels_dir, game, data, kind)
+                            self._save(game, data, kind)
                             log.info("real %s scan saved for %s (had box art)", kind, game.key)
                         second = bool(self.ss) and (real or data is not None) and self._second(game)
                         if data or second:
@@ -865,11 +952,11 @@ class ScrapeJob(threading.Thread):
                         if self.ss:
                             self.asked.append(SS_ASKED + game.key)
                         if data:
-                            save_label(self.labels_dir, game, data, kind)
+                            self._save(game, data, kind)
                             p.found += 1
                             log.info("art saved for %s", game.key)
                             if self.ss and kind in ("label", "cart"):
-                                self._second(game)
+                                p.changed |= self._second(game)
                         else:
                             p.missing += 1
                             log.info("no art found for %s", game.key)
@@ -881,6 +968,8 @@ class ScrapeJob(threading.Thread):
                             p.found += 1
                         log.info("logo label saved for %s", game.key)
                     offline = 0
+                    if look and look != "upgrade":
+                        self._fill(game, *was)
                 except StopScraping:
                     raise
                 except (ScrapeError, OSError) as exc:
@@ -955,9 +1044,10 @@ class ArtFetch(threading.Thread):
     written, so the folder can be deleted."""
 
     def __init__(self, game, kinds, dest: Path, accounts: Accounts, get=http_get, id_only: bool = False, on_done=None,
-                 more: bool = False):
+                 more: bool = False, fan_made_kinds=None):
         super().__init__(daemon=True)
         self.game = game
+        self.fan_made_kinds = fan_made_kinds    # (`more`: only these of SteamGridDB's types, for one cart; None = a few of each)
         self.kinds = tuple(dict.fromkeys(kinds))
         self.dest = Path(dest)
         self.get = get
@@ -973,8 +1063,11 @@ class ArtFetch(threading.Thread):
         self.finished = False
         self._cancel = threading.Event()
         self._looks = None                      # (`more`: looks.Looks)
+        self._answer, self._answered = None, threading.Event()      # (`more`: ScreenScraper's, while it is still to be taken)
         self._writing = threading.Lock()
         self._taken = 0                         # (`more`: bytes of pictures downloaded)
+        self.fan_made = None                    # (`more`: sgdb_art.Search, for the next batches: MoreFanMade)
+        self.full = {}                          # (`more`: a small preview's name in `found` -> its full picture's address)
 
     def _once(self, url: str) -> tuple:
         if url in self._not_there:
@@ -988,26 +1081,34 @@ class ArtFetch(threading.Thread):
         with self._writing:                     # (a picture being written is finished first; none after)
             self._cancel.set()
 
-    def _add(self, kind: str, region: str, data: bytes, system: str = "") -> None:
-        """One more picture of a type (`more`): saved under its own name unless one that looks the same is there already."""
+    def _add(self, kind: str, region: str, data: bytes, system: str = "", full: str = "") -> None:
+        """One more picture of a type (`more`): saved under its own name unless one that looks the same is there already. `full`: this is a
+        small preview of the picture at that address."""
         from . import small_pictures
         self._taken += len(data)
         data = small_pictures.small(data)
-        if not image_ext(data) or not self._looks.new(data):
+        if not image_ext(data):
             return
         from . import art_kinds
         n = 1
         while art_kinds.stem(kind, region, n, system) in self.found:
             n += 1
-        self._save(art_kinds.stem(kind, region, n, system), data)
+        name = art_kinds.stem(kind, region, n, system)
+        if not self._looks.new(data, name if kind in art_kinds.FAN_MADE else ""):       # (the official one of two is the one shown)
+            return
+        if full:
+            self.full[name] = full
+        self._save(name, data)
 
     def _had(self) -> None:
-        """The game's own box art counts as had: the picker shows it already (poster_pick.OWN_KINDS)."""
+        """The game's own box art and the pictures kept for its posters count as had: the picker shows them already."""
         from . import small_pictures
         own = list(getattr(self.game, "choices", ()) or ())
         label = getattr(self.game, "label", None)
         if label and str(label) not in {str(p) for _kind, p in own}:
             own.append(("", label))
+        if self.dest.parent.name == "fetched":      # (posters/fetched/<game>/: its kept ones are posters/<game>-...)
+            own += [("", p) for p in sorted(self.dest.parent.parent.glob(self.dest.name + "-*")) if p.suffix.lower() in LABEL_EXTS]
         for kind, p in own:
             if kind in ("art", "") and p:
                 try:
@@ -1027,8 +1128,13 @@ class ArtFetch(threading.Thread):
             return True
         return False
 
+    @property
+    def gone(self) -> set:
+        """The names of fan-made pictures an official one that looks the same came in for: not shown any more."""
+        return set(getattr(self._looks, "gone", ()))
+
     def _full(self) -> bool:
-        return len(self.found) >= MAX_PICTURES or self._stop_now()
+        return sum(name.split("~", 1)[0] in self.kinds for name in tuple(self.found)) >= MAX_PICTURES or self._stop_now()
 
     def _get(self, url: str) -> bytes:
         """A picture's bytes, b"" when there is none: one that fails never costs the others."""
@@ -1080,21 +1186,25 @@ class ArtFetch(threading.Thread):
                 self._add("box-2D", region, data, system if port else "")
 
     def _run_more(self) -> None:
+        """Nothing waits for ScreenScraper (17 s for one answer on SP 5): libretro's and SteamGridDB's pictures are fetched while it looks the
+        game up on a thread of its own, its own ones as soon as it has answered. All on this thread: never two writers."""
         from . import looks, port_origins       # (looks needs pygame: only here, never at start-up)
         game = self.game
         self._looks = looks.Looks()
         self._had()
-        if not port_origins.is_candidate(game):
-            self._console_game(game.system.id, rom_stem(game.path))
-            return
-        games = []
-        try:
-            if self.ss:
-                games = port_origins.every(game, self.ss)
-        except (StopScraping, ScrapeError) as exc:          # (refused, or no answer: libretro is still asked)
-            self._no_screenscraper(exc)
-        self._more_screenscraper(games)
-        if self._full():
+        port, system = port_origins.is_candidate(game), game.system.id
+        if self.ss and port:
+            self._look_up(lambda: port_origins.every(game, self.ss))
+        elif self.ss and system in SS_SYSTEMS:
+            self._look_up(lambda: [("", self.ss.medias(system, rom_info(game.path, system)))])
+        if not port:
+            self._more_libretro(system, rom_stem(game.path), self._take)
+        self._more_fan_made()
+        while self._answer is not None and not self._answered.wait(0.2):
+            if self._cancel.is_set():
+                return
+        self._take()
+        if not port or self._full():
             return
         match = port_origins.find(game, None, self.libretro, asked=bool(self.ss))
         if match is not None:
@@ -1102,41 +1212,30 @@ class ArtFetch(threading.Thread):
         elif not self.ss and not self.sgdb_key and not any(systems for _stem, systems in port_origins.game_files(game)):
             self.needs = needs_account()
 
-    def _no_screenscraper(self, exc) -> None:
-        log.warning("ScreenScraper: %s", exc)
-        self.message = str(exc)
+    def _look_up(self, lookup) -> None:
+        """Ask ScreenScraper on a thread; _take fetches what it names."""
+        self._answer = []
 
-    def _console_game(self, system: str, stem: str) -> None:
-        """libretro's boxes show while ScreenScraper is still looking the game up (SP 5, 2026-12-22: 22 s for one answer). Its
-        pictures are fetched as soon as it has answered, on this thread like the others: never two writers."""
-        if not (self.ss and system in SS_SYSTEMS):
-            self._more_libretro(system, stem)
-            return
-        answered, got, taken = threading.Event(), [], []
-
-        def ask():
+        def ask(answer=self._answer):
             try:
-                got.append(self.ss.medias(system, rom_info(self.game.path, system)))
-            except Exception as exc:            # (raised again below, on the fetch's own thread)
-                got.append(exc)
-            answered.set()
-
-        def take():
-            if taken or not answered.is_set():
-                return
-            taken.append(True)
-            if isinstance(got[0], (StopScraping, ScrapeError)):      # (refused, or no answer: libretro's stay)
-                self._no_screenscraper(got[0])
-            elif isinstance(got[0], Exception):
-                raise got[0]
-            else:
-                self._more_screenscraper([("", got[0])])
+                answer.append(lookup())
+            except Exception as exc:            # (raised again in _take, on the fetch's own thread)
+                answer.append(exc)
+            self._answered.set()
         threading.Thread(target=ask, name="poster-lookup", daemon=True).start()
-        self._more_libretro(system, stem, take)
-        while not answered.wait(0.2):
-            if self._cancel.is_set():
-                return
-        take()
+
+    def _take(self) -> None:
+        """ScreenScraper's pictures, once, when it has answered. Called between any two others."""
+        if self._answer is None or not self._answered.is_set():
+            return
+        (got,), self._answer = self._answer, None
+        if isinstance(got, (StopScraping, ScrapeError)):         # (refused, or no answer: the others' stay)
+            log.warning("ScreenScraper: %s", got)
+            self.message = str(got)
+        elif isinstance(got, Exception):
+            raise got
+        else:
+            self._more_screenscraper(got)
 
     def _more_fan_made(self) -> None:
         """SteamGridDB's posters and backgrounds, with the person's own key only (skipped without a word otherwise)."""
@@ -1146,9 +1245,16 @@ class ArtFetch(threading.Thread):
             from . import sgdb_art
         except ImportError:                     # (taken out: sgdb_art.py)
             return
+        self.fan_made = sgdb_art.Search(sgdb_art.Client(self.sgdb_key), sgdb_art.names_of(self.game))
+        self._fan_made_batch(self.fan_made_kinds)
+
+    def _fan_made_batch(self, kinds=None) -> None:
+        from . import sgdb_art
+        self.fan_made.client.stopped = self._stop_now
         try:
-            for kind, data in sgdb_art.Client(self.sgdb_key, stopped=self._stop_now).pictures(sgdb_art.names_of(self.game)):
-                self._add(kind, "", data)
+            for kind, data, full in self.fan_made.batch(kinds):
+                self._add(kind, "", data, full=full)
+                self._take()
         except sgdb_art.Error as exc:
             log.warning("%s", exc)
             self.message = self.message or str(exc)
@@ -1216,7 +1322,6 @@ class ArtFetch(threading.Thread):
                 from . import give_way
                 with give_way.working():        # (the picker is being drawn meanwhile)
                     self._run_more()
-                    self._more_fan_made()
                 from . import game_memory
                 game_memory.trim()             # (what opening the pictures took goes back to the system)
             else:
@@ -1237,10 +1342,44 @@ class ArtFetch(threading.Thread):
                 log.exception("ArtFetch on_done failed")
 
 
-def fetch_art(app, game, kinds, dest: Path, on_done=None, more: bool = False) -> ArtFetch:
+class MoreFanMade(ArtFetch):
+    """The next batch of SteamGridDB's pictures after `before` (a finished ArtFetch or batch of the same game): Load more was
+    pressed. `found` goes on growing; `kinds`: the types that can fill the style being looked through."""
+
+    def __init__(self, before: ArtFetch, kinds):
+        super().__init__(before.game, before.kinds, before.dest, Accounts(), get=before.get, more=True)
+        self.want = tuple(kinds)
+        self.found, self.full, self.fan_made, self._looks = before.found, before.full, before.fan_made, before._looks
+
+    def _run_more(self) -> None:
+        self._fan_made_batch(self.want)
+        if not self._cancel.is_set() and self._stop_now():      # (little memory left, or enough for one batch: not asked again and again)
+            self.fan_made.failed = True
+
+
+def full_picture(url: str, preview: Path) -> Path:
+    """The full picture of a small `preview`, in its place; the preview itself when it can't be had. Blocks: a thread's work."""
+    from . import sgdb_art, small_pictures, smart_crop
+    try:
+        data = small_pictures.small(sgdb_art.Client("").picture(url))
+    except sgdb_art.Error as exc:
+        log.warning("%s", exc)
+        return preview
+    ext, size, was = image_ext(data), small_pictures.size_of(data), small_pictures.size_of(preview.read_bytes())
+    if not ext or not size or not was or abs(size[0] * was[1] / (size[1] * was[0]) - 1) > 0.05 or max(size) <= max(was):
+        return preview                                                   # (not that picture, or no better)
+    to = preview.with_name(preview.stem + "~full" + ext)
+    to.write_bytes(data)
+    info = smart_crop.known(preview)
+    if info is not None:
+        smart_crop.put(to, info)
+    return to
+
+
+def fetch_art(app, game, kinds, dest: Path, on_done=None, more: bool = False, fan_made_kinds=None) -> ArtFetch:
     """Start an ArtFetch with the app's accounts and settings; returns the running thread. The poster picker (`more`) asks
     ScreenScraper without a sign-in only when poster_guest_art says so, never because of the ss_id_only test."""
     guest = getattr(app.cfg, "poster_guest_art", False) or (not more and getattr(app.cfg, "ss_id_only", False))
-    job = ArtFetch(game, kinds, dest, app.accounts, on_done=on_done, more=more, id_only=guest)
+    job = ArtFetch(game, kinds, dest, app.accounts, on_done=on_done, more=more, id_only=guest, fan_made_kinds=fan_made_kinds)
     job.start()
     return job

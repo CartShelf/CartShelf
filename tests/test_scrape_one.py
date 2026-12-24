@@ -195,6 +195,51 @@ class MoreArtTests(unittest.TestCase):
         job.run()
         self.assertEqual(list(job.found), ["box-2D~us", "fanart"])
 
+    def with_steamgriddb(self, game, ss_answer, pictures):
+        """A fetch with a key whose ScreenScraper answers only once SteamGridDB's first picture is there."""
+        import json
+        import threading
+        from cartshelf import sgdb_art
+        first = threading.Event()
+
+        def site(url, headers):
+            if "search/" in url:
+                return 200, json.dumps({"data": [{"id": 1, "name": "Anguna"}, {"id": 2, "name": "Skys Quest"}]}).encode()
+            if "/api/" in url:
+                data = [{"id": n, "score": 9 - n, "mime": "image/png", "url": f"https://cdn2.steamgriddb.com/{n}.png"} for n in range(len(pictures))]
+                return 200, json.dumps({"data": data if "600x900" in url else []}).encode()
+            return 200, pictures[int(url.rsplit("/", 1)[1][0])]
+
+        def get(url):
+            if "api.screenscraper" in url:
+                self.assertTrue(first.wait(10), "SteamGridDB's pictures waited for ScreenScraper")
+            return FakeNet(ss_answer)(url)
+        for name, value in (("http_get", site), ("API_GAP", 0), ("IMAGE_GAP", 0)):
+            patch = mock.patch.object(sgdb_art, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        acc = self.signed_in()
+        acc.sgdb_key = "not-a-real-key"
+        job = ArtFetch(game, art_kinds.FETCHED, self.dest, acc, get=get, more=True)
+        was = job._write
+
+        def write(*a):
+            was(*a)
+            first.set()
+        job._write = write
+        job.run()
+        return job
+
+    def test_steamgriddb_shows_while_screenscraper_searches_and_the_official_one_of_two_stays(self):
+        box, other = solid((200, 0, 0), half=(0, 0, 90)), solid((0, 90, 0))
+        medias = [{"type": "box-2D", "region": "us", "url": "https://img/box"}]
+        for game, answer in ((self.game, (SS + "jeuInfos.php", ss_game(medias))),
+                             (self.port(), (SS + "jeuRecherche.php", ss_search((225, "Skys Quest", medias))))):
+            job = self.with_steamgriddb(game, [answer, ("https://img/box", (200, box))], [box, other])
+            self.assertEqual(sorted(art_kinds.base(n) for n in job.found), ["box-2D", "sgdb-grid", "sgdb-grid"])
+            self.assertEqual(job.gone, {"sgdb-grid"})
+            shutil.rmtree(self.dest)
+
     def test_closing_the_picker_does_not_wait_for_a_slow_screenscraper(self):
         import threading
         never = threading.Event()
@@ -312,9 +357,12 @@ class RowsTests(unittest.TestCase):
         app.enter_shelf([s.id for s in app.shelves].index(sid))
         return app.game, menus.this_game(app, app.game)
 
-    def test_this_game_has_one_press_download_art_that_looks_the_game_up_again(self):
+    def art_page(self, page):
+        return next(i for i in page.items if i.label == "Download art").action()
+
+    def test_download_arts_first_row_looks_the_game_up_again(self):
         game, page = self.this_game("nes")
-        row = next(i for i in page.items if i.label == "Download art")
+        row = self.art_page(page).items[0]
         self.assertTrue(row.close)
         with mock.patch("cartshelf.scraper.ScrapeJob.start") as start:
             row.action()
@@ -334,7 +382,7 @@ class RowsTests(unittest.TestCase):
         sky = next(g for g in ports if g.title.startswith("Skys"))
         labels = [i.label for i in menus.this_game(self.app, sky).items]
         self.assertIn("Download art", labels)
-        row = next(i for i in menus.this_game(self.app, sky).items if i.label == "Download art")
+        row = self.art_page(menus.this_game(self.app, sky)).items[0]
         self.assertIn("console game", row.help)
         page = add_system.this_hideable(self.app, BY_ID["ports"])
         with mock.patch("cartshelf.scraper.ScrapeJob.start"):
@@ -365,12 +413,24 @@ class RowsTests(unittest.TestCase):
         self.assertFalse(self.app.job.force)
         self.assertIsNone(self.app.job.one)
 
+    def test_one_game_with_nothing_says_why(self):
+        game, _ = self.this_game("nes")
+        for errors, why, words in ((0, "no console game of that name", "No art found: no console game of that name"),
+                                   (1, "", "No art found: couldn't reach the art sites"), (0, "", f"No art found for {game.title}")):
+            with mock.patch("cartshelf.scraper.ScrapeJob.start"):
+                art_menus.start_art(self.app, [game], True, one=game)
+            p = self.app.job.progress
+            p.missing, p.errors, p.why, p.finished, p.message = 1, errors, why, True, "Art: 0 new, 1 not found"
+            with mock.patch.object(self.app, "notify") as notify:
+                self.app._poll_background()
+            self.assertEqual(notify.call_args[0][0], words)
+
     def test_one_game_finished_names_it_and_swaps_quietly(self):
         game, _ = self.this_game("nes")
         with mock.patch("cartshelf.scraper.ScrapeJob.start"):
             art_menus.start_art(self.app, [game], True, one=game)
         job = self.app.job
-        job.progress.found, job.progress.finished, job.progress.message = 1, True, "Art: 1 new, 0 not found"
+        job.progress.found, job.progress.changed, job.progress.finished, job.progress.message = 1, True, True, "Art: 1 new, 0 not found"
         with mock.patch.object(self.app, "rescan") as rescan, mock.patch.object(self.app, "_start_quiet_scan") as quiet, \
                 mock.patch.object(self.app.renderer.art, "forget") as forget, mock.patch.object(self.app, "notify") as notify:
             self.app._poll_background()
@@ -482,8 +542,46 @@ class PortOriginTests(unittest.TestCase):
         self.assertTrue((self.labels.parent / "boxart" / "ports" / (game.path.stem + ".jpg")).is_file())
         self.assertFalse(any("Nintendo%2064" in c or "Nintendo_-_Nintendo_64" in c for c in net.calls))   # not hinted
         net2 = FakeNet([])
-        ScrapeJob([self.port("Moon")], self.labels, Accounts(), get=net2, pause=0).run()
-        self.assertEqual(net2.calls, [])                             # no hint, no sign-in: not even asked
+        ScrapeJob([self.port("Moon")], self.labels, Accounts(), get=net2, pause=0, auto=True).run()
+        self.assertEqual(net2.calls, [])                             # by itself with no hint, no sign-in: not even asked
+
+    def by_hand(self, title, net, one=True, acc=None):
+        job = ScrapeJob([self.port(title)], self.labels, acc or Accounts(), get=net, pause=0, force=True)
+        job.one = job.games[0] if one else None
+        job.run()
+        return job
+
+    def test_no_hint_asked_for_by_hand_searches_every_console_by_name(self):
+        """A port whose disc was unpacked and removed, and no sign-in: nothing used to be asked at all."""
+        net = FakeNet([(GC + "Moon%20Racer%20%28Europe%29.png", (200, JPG))])
+        job = self.by_hand("Moon", net)
+        self.assertEqual((job.progress.found, job.progress.why), (1, ""), net.calls)
+        self.assertTrue((self.labels.parent / "boxart" / "ports" / "Moon Racer.jpg").is_file())
+        n64 = GC.replace("GameCube", "Nintendo%2064")
+        both = self.by_hand("Moon", FakeNet([(GC + "Moon%20Racer%20%28USA%29.png", (200, JPG)),
+                                             (n64 + "Moon%20Racer%20%28USA%29.png", (200, JPG))]))
+        self.assertEqual(both.progress.found, 0)                     # two consoles: never a guess
+        self.assertIn("several consoles", both.progress.why)
+
+    def test_a_search_without_a_hint_ends_and_says_what_helps(self):
+        net = FakeNet([])
+        job = self.by_hand("Moon", net)
+        self.assertLessEqual(len(net.calls), 2 * port_origins.WIDE_ONE)
+        self.assertIn("add ScreenScraper in Accounts", job.progress.why)
+        shelf = FakeNet([])
+        self.by_hand("Moon", shelf, one=False)
+        self.assertLessEqual(len(shelf.calls), 2 * port_origins.WIDE_SHELF)
+        signed = self.by_hand("Moon", FakeNet([(SS + "jeuRecherche.php", ss_search())]), acc=self.acc)
+        self.assertIn("no console game of that name", signed.progress.why)
+        two = ss_search((13, "Moon Racer", DISC), (14, "Moon Racer", DISC))
+        self.assertIn("several", self.by_hand("Moon", FakeNet([(SS + "jeuRecherche.php", two)]), acc=self.acc).progress.why)
+
+    def test_an_unpacked_disc_still_names_its_console(self):
+        inside = self.roms / "ports" / "moonracer" / "gamedata" / "files"
+        inside.mkdir(parents=True)
+        (inside / "opening.bnr").write_bytes(b"BNR1" * 1600)
+        self.assertEqual(port_origins.hints(self.port("Moon")), {"gc", "wii"})
+        self.assertEqual(port_origins.names_of(self.port("Moon")), ["Moon Racer"])
 
     def test_sp6_layout_without_a_sign_in(self):
         """SP 6 t4 (2026-12-22): title without its apostrophe, GAMEDIR="/$directory/ports/<folder>", the disc image in a

@@ -119,7 +119,7 @@ class Recovery(unittest.TestCase):
                     f.write(nums + "\n")
             with open(os.path.join(self.sys, name, "uevent"), "w") as f:
                 f.write("")
-        open(os.path.join(self.dev, "event0"), "w").close()        # (there: left alone)
+        os.mkfifo(os.path.join(self.dev, "event0"))                # (there: left alone; no plain file, as a real node)
 
     def test_missing_nodes_are_made_and_announced(self):
         if os.geteuid() != 0:
@@ -135,6 +135,18 @@ class Recovery(unittest.TestCase):
             self.assertEqual(f.read(), "")
         self.assertEqual(remap.restore_missing(self.dev, self.sys), [])
 
+    def test_a_plain_file_in_the_nodes_place_is_no_pad(self):
+        """A program writing to the hidden node by its path makes a plain file there: the real node must still come back."""
+        path = os.path.join(self.dev, "event1")
+        with open(path, "w") as f:
+            f.write("a key press")
+        self.assertTrue(remap.make_room(path))
+        self.assertFalse(os.path.exists(path))
+        self.assertTrue(remap.make_room(path))                      # (nothing there)
+        os.mkfifo(path)                                             # (anything but a plain file is left alone, as a real node)
+        self.assertFalse(remap.make_room(path))
+        self.assertTrue(os.path.exists(path))
+
     def test_end_without_a_layer_only_tidies(self):
         data = os.path.join(self.root, "data")
         os.makedirs(os.path.join(data, "ingame"))
@@ -143,6 +155,68 @@ class Recovery(unittest.TestCase):
                 f.write("999999999")
         self.assertFalse(remap.end(data))
         self.assertEqual(os.listdir(os.path.join(data, "ingame")), [])
+
+    def test_a_layer_is_left_over_only_when_no_game_needs_it(self):
+        """SP 4 2026-12-24: CartShelf and the watcher killed hard, the layer ran on. A running game or CartShelf keeps it."""
+        import fcntl
+        from unittest import mock
+        from cartshelf.ingame import leftovers
+        with mock.patch.object(leftovers, "find", return_value=[]) as find, mock.patch.object(remap, "end", return_value=True) as end, \
+                mock.patch.object(remap, "_only_ours", return_value=True) as only_ours, mock.patch("time.sleep"), \
+                mock.patch.object(remap.wait_unused, "__defaults__", (0.0,)):
+            remap.main(["--data", self.root, "--end", "idle"])
+            self.assertEqual(end.call_count, 1)
+            find.return_value = [(5, "retroarch")]                     # a game with its mark
+            only_ours.return_value = False
+            remap.main(["--data", self.root, "--end", "idle"])
+            self.assertEqual(end.call_count, 1)
+            find.return_value = []
+            with open(os.path.join(self.root, "cartshelf.lock"), "a") as held:         # another CartShelf runs
+                fcntl.flock(held, fcntl.LOCK_EX)
+                remap.main(["--data", self.root, "--end", "idle"])
+                self.assertEqual(end.call_count, 1)
+            remap.main(["--data", self.root, "--end", "now"])          # after a handed-over game: always
+            self.assertEqual(end.call_count, 2)
+
+    def test_a_layer_in_use_at_the_start_is_ended_once_the_game_is_gone(self):
+        """SP 4 2026-12-24 11:34: a game closed slowly after a heat stop; nothing asked again and the next game found no pad."""
+        from unittest import mock
+        from cartshelf.ingame import leftovers
+        game = [(5, "game")]
+        with mock.patch.object(leftovers, "find") as find, mock.patch.object(remap, "end", return_value=True) as end, \
+                mock.patch.object(remap, "_only_ours", return_value=False), mock.patch("time.sleep"), \
+                mock.patch.object(remap.wait_unused, "__defaults__", (0.0,)), mock.patch.object(remap, "layer_pid") as layer:
+            find.return_value, layer.return_value = game, 77
+            self.assertEqual(remap.main(["--data", self.root, "--end", "idle"]), remap.IN_USE)
+            layer.return_value = None                                   # (no layer runs: nothing to ask again about)
+            self.assertEqual(remap.main(["--data", self.root, "--end", "idle"]), 0)
+            end.assert_not_called()
+            layer.return_value, find.side_effect = 77, [game, [], game, [], []]
+            self.assertTrue(remap.end_late(self.root))
+            self.assertEqual((find.call_count, end.call_count), (7, 1))
+            find.side_effect, layer.side_effect = lambda _t: [], [77, 88]          # a new game's layer meanwhile: left alone
+            self.assertFalse(remap.end_late(self.root))
+            self.assertEqual(end.call_count, 1)
+
+    def test_the_game_log_of_an_ended_game_is_no_game(self):
+        """SP 4 2026-12-24: the wrapper lives ~10 s longer than its game, with the game's mark."""
+        proc = os.path.join(self.root, "proc")
+
+        def process(pid, ppid, state, *argv):
+            os.makedirs(os.path.join(proc, str(pid)), exist_ok=True)
+            with open(os.path.join(proc, str(pid), "cmdline"), "wb") as f:
+                f.write(b"\0".join(a.encode() for a in argv) + b"\0")
+            with open(os.path.join(proc, str(pid), "stat"), "w") as f:
+                f.write(f"{pid} (x) {state} {ppid} 1 1 0\n")
+        process(50, 1, "S", "python3", "-S", "/userdata/system/cartshelf/app/cartshelf/gamelog.py", "--data", "/x")
+        process(51, 50, "S", "retroarch", "game.nes")
+        self.assertFalse(remap._only_ours(50, proc))                 # the game runs under it
+        self.assertFalse(remap._only_ours(51, proc))
+        process(51, 50, "Z", "")
+        self.assertTrue(remap._only_ours(50, proc))                  # ended: only the report is written now
+        process(52, 1, "S", "python3", "-S", "-m", "cartshelf.ingame.remap", "--data", "/x")
+        self.assertTrue(remap._only_ours(52, proc))
+        self.assertTrue(remap._only_ours(99, proc))                  # gone meanwhile
 
     def test_send_map_writes_the_file_the_layer_reads(self):
         data = os.path.join(self.root, "data")

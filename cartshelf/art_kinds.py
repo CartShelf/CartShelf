@@ -6,9 +6,10 @@ there for a port (its console or PC version), the region ScreenScraper's short c
 from __future__ import annotations
 
 NAMES = {"box-2D": "Box art", "fanart": "Background",      # type -> its name on screen, in the order shown
-         "sgdb-grid": "Fan-made poster", "sgdb-hero": "Fan-made background"}
+         "sgdb-grid": "Fan-made poster", "sgdb-square": "Fan-made square poster", "sgdb-wide": "Fan-made wide poster",
+         "sgdb-hero": "Fan-made background"}
 FETCHED = ("box-2D", "fanart")                             # ScreenScraper's; the fan-made ones come from sgdb_art.py
-FAN_MADE = ("sgdb-grid", "sgdb-hero")
+FAN_MADE = ("sgdb-grid", "sgdb-square", "sgdb-wide", "sgdb-hero")
 PC = "pc"                                                  # ScreenScraper's PC (Windows) games: no shelf of ours, only a label here
 SYSTEM_NAMES = {PC: "PC", "switch": "Switch", "gc": "GameCube", "psx": "PS1"}   # (others: their short name, systems.py)
 REGIONS = {"us": "USA", "eu": "Europe", "uk": "UK", "jp": "Japan", "fr": "France", "de": "Germany", "sp": "Spain", "it": "Italy",

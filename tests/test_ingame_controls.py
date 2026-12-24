@@ -6,6 +6,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -586,12 +587,23 @@ class Wiring(unittest.TestCase):
         self.assertEqual(controls.resolve(controls.load(self.data), "ports:HK.sh", "ports")[0], {"R1": "A"})
         self.assertEqual(w.ctl_for_menu({**start, "key": "ports:Other.sh"})["map"], {"A": "UP", "Y": "B"})   # another game: its own
 
-    def test_no_layer_without_a_mapping_or_for_own_controls(self):
+    def test_a_layer_for_every_game_but_own_controls(self):
+        """Owner 12-18: a change mid-game must work at once, so every game gets the copy (an empty map passes everything through)."""
         from cartshelf.ingame import watcher
-        for ctl in (None, {"own": False, "map": {}}, {"own": True, "map": {"A": "B"}}):
+        for ctl, want in ((None, False), ({"own": True, "map": {"A": "B"}}, False), ({"own": False, "map": {}}, True),
+                          ({"own": False}, True)):
             with self.subTest(ctl=ctl):
                 self.game(ctl)
-                self.assertIsNone(watcher.start_layer(str(self.data)))
+                spawned = []
+
+                class Dead:
+                    pid = 4244
+
+                    def poll(self):
+                        return 1
+                with mock.patch("cartshelf.ingame.remap.restore_missing"):
+                    watcher.start_layer(str(self.data), spawn=lambda argv, **kw: spawned.append(argv) or Dead(), wait_s=0.05)
+                self.assertEqual(bool(spawned), want)
 
     def test_the_layer_runs_as_its_own_process(self):
         from cartshelf.ingame import remap, watcher
@@ -622,26 +634,76 @@ class Wiring(unittest.TestCase):
 
             def poll(self):
                 return 1
-        from unittest import mock
         self.game({"own": False, "map": {"A": "B"}})
         with mock.patch("cartshelf.ingame.remap.restore_missing") as fix:     # (never the real /dev here)
             self.assertIsNone(watcher.start_layer(str(self.data), spawn=lambda argv, **kw: Dead(), wait_s=0.2))
         fix.assert_called_once()
 
-    def test_cartshelf_waits_only_when_there_is_a_mapping(self):
+    def test_cartshelf_waits_for_the_layer_unless_the_game_keeps_its_own_controls(self):
         from cartshelf.ingame import setting
         t = [0.0]
 
         def sleep(s):
             t[0] += s
-        self.game({"own": False, "map": {}})
+        self.game({"own": True, "map": {}})
         self.assertFalse(setting.wait_layer(self.data, None, sleep=sleep, clock=lambda: t[0]))
         self.assertEqual(t[0], 0.0)
-        self.game({"own": False, "map": {"A": "B"}})
+        self.game({"own": False, "map": {}})
         self.assertFalse(setting.wait_layer(self.data, None, wait_s=0.1, sleep=sleep, clock=lambda: t[0]))
         self.assertGreaterEqual(t[0], 0.1)
         (kit.folder(self.data) / setting.LAYER_READY).write_text("1")
         self.assertTrue(setting.wait_layer(self.data, None, sleep=sleep, clock=lambda: t[0]))
+
+    def test_no_wait_once_the_watcher_says_there_is_no_layer(self):
+        from cartshelf.ingame import setting, watcher
+        self.assertEqual((setting.LAYER_NONE, setting.LAYER_READY), (watcher.LAYER_NONE, watcher.LAYER_READY))
+        self.game({"own": False, "map": {}})
+        (kit.folder(self.data) / setting.LAYER_NONE).write_text("")
+        naps = []
+        self.assertFalse(setting.wait_layer(self.data, None, sleep=naps.append, clock=lambda: 0.0))
+        self.assertEqual(naps, [])
+
+    def test_no_pad_is_swapped_under_a_running_port(self):
+        """SP 6 2026-12-24, a port: the first change of the game started the layer mid-game: its pad went away, another came,
+        and it took no input until the menu was opened again. With no layer under it, a port keeps its pad and the tab says when the
+        change comes; RetroArch takes the copy, so it still gets it at once."""
+        from cartshelf.ingame import watcher
+        watcher._lazy()
+        for live, started in ((False, 0), (True, 1)):
+            with self.subTest(live=live):
+                m = ctl_menu(map={}, key="ports:HK.sh", system="ports", live=live)
+                m.csel = "A"
+                m.key(pad.A)
+                self.assertEqual(m.key(pad.B)[1]["map"], {"A": "B"})
+                self.assertEqual(m.ctl_help(), "none_A" if live else "next_start")
+                w = watcher.Watcher(str(self.data), pad=mock.Mock(grabbed=False))
+                w.ctl_changed(m.ctl)
+                with mock.patch.object(watcher, "start_layer", return_value=None) as start:
+                    w.layer_after(m)
+                self.assertEqual(start.call_count, started)
+                again = ctl_menu(**{**w.ctl_for_menu({"map": {}, "key": "ports:HK.sh"}), "live": live})
+                self.assertEqual(again.ctl_help(), "none_A" if live else "next_start")     # still said at the next opening
+                self.assertTrue(controls.apply_changes(self.data))                       # and saved
+                self.assertEqual(controls.resolve(controls.load(self.data), "ports:HK.sh", "ports")[0], {"A": "B"})
+
+    def test_the_next_start_line_is_drawn(self):
+        from cartshelf.ingame import look
+        self.assertIn("next_start", look.ctl_help_keys())
+
+    def test_the_launch_names_the_copy_when_the_real_node_is_hidden(self):
+        """SP 5 12-18: the layer hides the real pad's node; -p1devicepath must name the copy (evmapy, standalone emulators)."""
+        from types import SimpleNamespace
+        from cartshelf.ingame import setting
+        cfg = SimpleNamespace(data_dir=self.data)
+        gone = str(self.data / "event1")
+        cmd = ["emulatorlauncher", "-p1index", "0", "-p1devicepath", gone, "-system", "gba"]
+        self.assertEqual(setting.use_copy(cfg, list(cmd)), cmd)                      # no layer: unchanged
+        (kit.folder(self.data) / setting.LAYER_READY).write_text("/dev/input/event2")
+        self.assertEqual(setting.use_copy(cfg, list(cmd))[4], "/dev/input/event2")
+        here = self.data / "event9"
+        here.write_text("")
+        kept = ["emulatorlauncher", "-p1devicepath", str(here)]
+        self.assertEqual(setting.use_copy(cfg, list(kept)), kept)                    # a node that is there stays
 
     def test_tab_change_saved_by_cartshelf_and_given_to_the_layer(self):
         from cartshelf.ingame import watcher

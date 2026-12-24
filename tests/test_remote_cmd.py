@@ -84,6 +84,57 @@ class ChannelTests(unittest.TestCase):
         self.assertFalse((self.dir / remote_cmd.REQUEST).exists())    # read once, then gone
         return (self.dir / remote_cmd.RESULT).read_text(encoding="utf-8").strip()
 
+    def test_labels_opens_the_page_and_starts_a_download_only_on_a_shelf(self):
+        from types import SimpleNamespace
+        from cartshelf import art_menus
+        self.app.mode, self.app.menu, self.app.whats_new = "home", None, None
+        self.assertIn("error", self.send("labels open"))                 # on the Systems page
+        self.assertIn("error", self.send("labels nonsense"))
+        self.app.enter_shelf([x.id for x in self.app.shelves].index("gb"))
+        with mock.patch.object(art_menus, "start_art") as started:
+            self.assertEqual(self.send("labels bare"), "ok labels bare gb:A.gb")
+            started.assert_not_called()
+            self.assertEqual(self.send("labels best"), "ok labels best gb:A.gb")
+            self.assertEqual(started.call_args.args[1:], ([self.app.game], True))
+            self.assertIs(started.call_args.kwargs["one"], self.app.game)
+            self.assertEqual(self.send("labels shelf"), "ok labels shelf gb:A.gb")
+        self.assertIn("page=closed job=none", self.send("labels"))
+        self.app.fx.items.clear()
+        self.assertEqual(self.send("labels open"), "ok labels open gb:A.gb")
+        self.assertRegex(self.send("labels"), "page=open own=[1-9][0-9]* new=0 more=0 sel=[0-9]+ looking=0 putting=0 job=none")
+        self.app.studio.search = SimpleNamespace(shown=["x"], settled=False, putting=None)
+        self.app.studio.choices += [("alt", "x"), ("more", None)]
+        self.assertRegex(self.send("labels"), "new=1 more=1 .*looking=1")
+        self.assertIn("error", self.send("labels best"))                 # the Cart Editor is open
+        self.app.studio.search = None
+
+    def test_poster_reports_opens_and_puts_the_key_aside_in_memory_only(self):
+        from types import SimpleNamespace
+        from cartshelf import poster_pick
+        self.app.accounts = SimpleNamespace(sgdb_key="abc")
+        self.assertTrue(self.send("poster").startswith("ok poster none editor=closed"))
+        self.assertEqual(self.send("poster nokey on"), "ok poster nokey on")
+        self.assertEqual(self.app.accounts.sgdb_key, "")
+        self.send("poster nokey on")                                     # twice: the key is still kept
+        self.send("poster nokey off")
+        self.assertEqual(self.app.accounts.sgdb_key, "abc")
+        self.assertIn("error", self.send("poster open a"))               # no game is being picked
+        flow = poster_pick.Flow(None, None, "shelf")
+        self.app.poster_pick = flow
+        with mock.patch.object(poster_pick, "_open_styles") as opened:
+            self.assertIn("error", self.send("poster open zzz"))
+            self.assertTrue(self.send("poster open a").startswith("ok poster open gb:"))
+        self.assertEqual(opened.call_args[0][2].title, "A")
+        self.assertIn("stage=game styles=0 pictures=0", self.send("poster"))
+
+    def test_shot_only_saves_a_png_under_tmp_or_the_data_folder(self):
+        pygame.display.set_mode((64, 48))
+        self.assertIn("error", self.send("shot /etc/x.png"))
+        self.assertIn("error", self.send(f"shot {self.cfg.data_dir}/x.txt"))
+        path = Path(self.cfg.data_dir) / "s.png"
+        self.assertEqual(self.send(f"shot {path}"), f"ok shot {path} 64x48")
+        self.assertEqual(pygame.image.load(str(path)).get_size(), (64, 48))
+
     def test_ping_reports_profile_and_screen(self):
         self.assertEqual(self.send("ping"), "ok rg34xx-sp systems")
         self.app.mode = "home"

@@ -548,7 +548,7 @@ class Renderer:
         first frame shows is built now (this page's background, the plank, this console's bar, the desk's placed stickers, the
         seals' places); the rest goes into `later` as small jobs, which App runs one per still frame (App._warm_tick). Each of
         them is only a head start: whatever isn't built yet is built when it is first needed, as before warm-ups existed."""
-        from . import desk_look, loading_look, sticker_place
+        from . import desk_look, loading_look, preload, sticker_place
         from .bars import warm_up
         shelf_mode = app.shelf is not None and app.mode == "shelf"
         ids = [s.system.id for s in app.shelves if s.system]
@@ -573,7 +573,7 @@ class Renderer:
         if shelf_mode:
             if later is not None:                # their files read and decoded on a thread first (SP 4 2026-12-19: 140-179 ms frames)
                 self.consoles.preload([s.id for s in app.shelves])
-            jobs += [lambda sid=s.id: self.consoles.aspect(sid) for s in app.shelves]
+            jobs += [preload.piece(lambda sid=s.id: self.consoles.aspect(sid), "consoles") for s in app.shelves]
         else:
             for s in app.shelves:
                 self.consoles.aspect(s.id)
@@ -585,11 +585,11 @@ class Renderer:
             room.warm_console(self.consoles, sid, h * NEIGHBOUR if beside else h, beside)
 
         near = sorted(range(len(app.shelves)), key=lambda i: abs(i - app.home_i))[:self.WARM_CONSOLES]
-        jobs += [lambda sid=app.shelves[i].id, b=b: console(sid, b) for i in near for b in (True, False)]
+        jobs += [preload.piece(lambda sid=app.shelves[i].id, b=b: console(sid, b), "consoles") for i in near for b in (True, False)]
         if later is not None:
-            jobs += self.warm_home_steps(app)
+            jobs += [preload.piece(j, "titles") for j in self.warm_home_steps(app)]
         if "console_store" in self.__dict__:       # recoloured ones: kept for the next start / return
-            jobs.append(lambda: self.console_store.write({s.id for s in app.shelves}))
+            jobs.append(preload.piece(lambda: self.console_store.write({s.id for s in app.shelves}), "consoles"))
         here = (app.shelf.system.id if shelf_mode and app.shelf.system else
                 app.shelves[app.home_i].system.id if not shelf_mode and app.shelves and app.shelves[app.home_i].system else None)
         if later is None:
@@ -599,12 +599,13 @@ class Renderer:
             from .bars import warm_steps     # one console's bar in pieces: one piece per still frame (SP 4 2026-12-19)
             for sid in ids:
                 if sid != here:
-                    jobs += warm_steps(self, self.theme, self.w, sid)
+                    jobs += [preload.piece(j, "bars") for j in warm_steps(self, self.theme, self.w, sid)]
         desk_look.warm(getattr(app, "desk", None), every=later is None)   # (the placed ones now: the desk shows them)
         if later is None:
             jobs += [lambda: self.warm_menu(app), lambda: desk_look.warm(), lambda: loading_look.warm(app)]
         else:                              # small pieces, one per still frame (SP 4 2026-12-19: 140-300 ms each as one)
-            jobs += self.warm_menu_steps(app, later) + desk_look.steps() + loading_look.steps(app)
+            jobs += ([preload.piece(j, "menu") for j in self.warm_menu_steps(app, later)] + [preload.piece(j, "desk") for j in desk_look.steps()]
+                     + [preload.piece(j, "game's loading screen") for j in loading_look.steps(app)])
         sticker_place.warm()              # where the seals go: 10-130 ms at the first one on the SP (bench 2, 2026-11-23)
         self.art.stickers = lambda game: sticker_place.sides(app, game)
         if later is None:
@@ -617,8 +618,12 @@ class Renderer:
         """The Systems page's own first-time pieces, one per still frame: its hint rows, each console's title, and the stand-in cart
         of each shape. SP 6, 0.9.18 t2: its first moving frame was 260 ms (32 new texts, two imports: app.START_IMPORTS), and the
         first rest on a console 46-80 ms more for its stand-in. The same pictures, only sooner."""
-        def scratch():
-            return pygame.Surface((self.w, self.h))
+        page: list = []
+
+        def scratch():                                         # (one for all: a new one for each title was a few ms more on the SP)
+            if not page:
+                page.append(pygame.Surface((self.w, self.h)))
+            return page[0]
 
         def hints():
             app.console_colours_here()                         # (its import, if the start-imports thread hasn't yet)
@@ -1299,7 +1304,7 @@ class Renderer:
         self._status_top = ("busy" if info.get("busy") else "ssh" if info.get("ssh") else "") if top else ""
         low_job = self._about_page(app)            # a page with the game's window top right: the art pill goes bottom right
         if app.job and not low_job:
-            self._job(c, app.job.progress)
+            self._job(c, app.job.progress, bench=self._status_bench(app))
         if app.menu and not self._typing(app) and not app.wizard:   # button setup first: a first start opens both (welcome
             self._menu(c, app)                                         # page + setup), and the setup gets the presses (RG35XX SP 12-15)
         if app.job and low_job:
@@ -1374,10 +1379,19 @@ class Renderer:
             return "top-busy"
         return ""
 
+    def _status_bench(self, app):
+        """The Cart Editor: the status' right edge, beside its panel at the top of the bench (else None). Bottom right it covered the
+        Whole shelf row's buttons (owner 2026-12-24), and saving is just what the editor does."""
+        st = getattr(app, "studio", None)
+        if st is None or getattr(st, "game", None) is None:          # (the Console Editor has no game: bottom right as before)
+            return None
+        from . import studio
+        return self.w - P(720) + P(studio.PANEL_X) - P(12)
+
     def _status_reserve(self, app) -> int:
         """How much of the hint row's right end the bottom-right status takes (search, Cart Editor): ml.hints stays clear of it."""
         info = getattr(getattr(app, "remote", None), "latest", None) or {}
-        if not self._status_low(app) or not (info.get("ssh") or info.get("busy")):
+        if not self._status_low(app) or self._status_bench(app) is not None or not (info.get("ssh") or info.get("busy")):
             return 0
         w = P(16) + P(12)
         if info.get("ssh"):
@@ -1414,6 +1428,9 @@ class Renderer:
         low = self._status_low(app)
         y = (self.h - P(8) - P(26) if self._about_page(app) else self.h - P(18) - P(26)) if low else P(16)
         x = self.w - P(16)
+        bench = self._status_bench(app)
+        if bench is not None:
+            x, y = bench, P(14)
         beside = None if low else add_system.extra_left(self, c.get_width(), getattr(app, "menu", None))
         if beside is not None:                 # a page with a system's picture top right (This system, Shelves): the status
             x, low = beside - P(8), True       # sits left of it, short (SP 4 2026-12-19: the long pill covered the picture)
@@ -1738,8 +1755,8 @@ class Renderer:
                     hints = empty_shelf.hints(app)
                 if getattr(app, "poster_pick", None) is not None:          # choosing a poster's game (poster_pick.py)
                     from . import poster_pick
-                    poster_pick.draw_banner(c, app.poster_pick)
-                    hints = (("A", "This game"), ("B", "Back to the wall"))
+                    hints = poster_pick.hints(app)
+                    poster_pick.draw_banner(c, app.poster_pick, hints[1][1] == "All games")
                 chip = slide is None and time_chip.shown(app)
                 if chip:
                     time_chip.draw(c, app, self._middle[0] if self._middle else self.w / 2, hint_mid if bar else P(time_chip.Y))
@@ -2531,13 +2548,16 @@ class Renderer:
             w += self._status_pill().get_width() + P(8)
         return w
 
-    def _job(self, c, p, right=None):
+    def _job(self, c, p, right=None, bench=None):
         """The art download's pill: top right, or with `right` (a page with the game's window, SP 4 2026-12-19) bottom right on the
-        hints' line, left of the status badges; above them when there is no room beside them."""
+        hints' line, left of the status badges; above them when there is no room beside them. `bench`: the Cart Editor's edge beside its
+        panel, under the status pill's place (top right it covered the game's name, SP 4 2026-12-24)."""
         label = f"Art {p.done}/{p.total}"
         img = text(P(16), label, (255, 255, 255))
         w = img.get_width() + P(110)
-        if right is None:
+        if bench is not None:
+            rect = pygame.Rect(bench - w, P(14) + P(26) + P(8), w, P(26))
+        elif right is None:
             rect = pygame.Rect(self.w - w - P(16), P(54), w, P(26))
         elif right - w >= P(330):                  # (the hints keep the left part of the line)
             rect = pygame.Rect(right - w, self.h - P(8) - P(26), w, P(26))

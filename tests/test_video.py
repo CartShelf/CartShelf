@@ -212,6 +212,21 @@ class PlayerTests(unittest.TestCase):
         self.assertNotIn("boxblur", video.command("ffmpeg", "x.mp4")[-6])
 
 
+class StopFreesThePicture(unittest.TestCase):
+    def test_the_drawing_thread_frees_it_not_the_reading_one(self):
+        """SP 4 2026-12-24: a segfault as the reading thread ended and freed the last picture while the screen was drawn."""
+        import pygame
+        from cartshelf import video
+        p = video.Player("k", "/nowhere", 0.0, cmd=[sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(p.stop)
+        p._raw, p._seq = bytes(p.size[0] * p.size[1] * 3), 1
+        self.assertIsInstance(p.frame(), pygame.Surface)
+        p.stop()
+        self.assertIsNone(p._surf)
+        self.assertIsNone(p.frame())
+        self.assertEqual(p.alpha(99.0), 0)
+
+
 class ShelfVideoTests(unittest.TestCase):
     """Resting 1 s on a game with a video starts it; anything else stops it; it draws on the label."""
 

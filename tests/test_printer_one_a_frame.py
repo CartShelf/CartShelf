@@ -78,6 +78,33 @@ class PrinterTests(unittest.TestCase):
         self.assertNotIn(st.choices[2], self.made[len(made):])
         self.assertNotIn(st.choices[3], self.made[len(made):])
 
+    def test_on_a_screen_they_are_made_on_a_thread_and_the_page_is_drawn_again(self):
+        import threading
+        import time
+        from cartshelf import poster_look, redraw
+        st, threads, hold = self.st, [], threading.Event()
+
+        def make(choice):
+            threads.append(threading.current_thread().name)
+            hold.wait(10)
+            return pygame.Surface((400, 300))
+        with mock.patch.object(poster_look, "BACKGROUND", True), mock.patch.object(st, "make_label", side_effect=make):
+            self.frame()
+            self.assertEqual(self.made, [])                          # nothing in the frame
+            hold.set()
+            end = time.monotonic() + 10
+            while (st.small.running or st.small.todo) and time.monotonic() < end:
+                time.sleep(0.01)
+            self.assertEqual(set(threads), {"label-thumbs"})
+            self.assertTrue(st.small.news())
+            self.assertEqual(len(threads), 5)                        # each once, those beside the page too
+            self.frame()
+            self.assertFalse(st.small.news())
+            for i in range(5):
+                st.printer = i
+                self.frame()
+            self.assertEqual((self.made, len(threads)), ([], 5))
+
     def thumbs(self):
         """{choice index: its thumbnail's centre colour} in one frame."""
         from cartshelf import studio

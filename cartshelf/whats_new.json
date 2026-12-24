@@ -1,5 +1,95 @@
 {
   "_about": "Made by tools/release_notes.py sync from the GitHub releases' 'Notable changes' lists: edit the release notes, not this file. Newest version first; inside a version, most important first. rank 1 = notable, 3 = smaller (shown only after a one-version update). importance 1-100 = how much a slide matters across versions (a long jump shows the 6 highest): set in the release's notes file (never shown on the page or a card), then kept here.",
+  "0.9.21": [
+    {
+      "icon": "",
+      "head": "Posters in a grid",
+      "line": "See every picture found for a game on one page, and pick the one you like.",
+      "where": "START > Look > Theme > Background > Stickers & posters",
+      "rank": 1,
+      "importance": 58
+    },
+    {
+      "icon": "",
+      "head": "Faster after games",
+      "line": "You're back on your shelf sooner when you close a game.",
+      "where": "Automatic",
+      "rank": 1,
+      "importance": 55
+    },
+    {
+      "icon": "",
+      "head": "More cart labels",
+      "line": "With your own SteamGridDB key, the Cart Editor looks for more labels for you.",
+      "where": "Press Y on the shelf > Label",
+      "rank": 1,
+      "importance": 50
+    },
+    {
+      "icon": "",
+      "head": "One colour for all",
+      "line": "Press A on a cart colour, then go down to use it on the whole shelf.",
+      "where": "Press Y on the shelf > Shell colour",
+      "rank": 1,
+      "importance": 46
+    },
+    {
+      "icon": "",
+      "head": "Clear power off",
+      "line": "A full screen shows that your handheld is turning off or restarting.",
+      "where": "Power off or Restart",
+      "rank": 1,
+      "importance": 42
+    },
+    {
+      "icon": "controllers",
+      "head": "Change buttons live",
+      "line": "Buttons you change during a game now work right away.",
+      "where": "Press MENU in a game > Controls",
+      "rank": 1,
+      "importance": 41
+    },
+    {
+      "icon": "",
+      "head": "More reliable",
+      "line": "If CartShelf crashes while it makes room for a game, the game still starts.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 40
+    },
+    {
+      "icon": "",
+      "head": "Missing games go",
+      "line": "A game whose file is gone leaves the shelf by itself. Your play time is kept.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 38
+    },
+    {
+      "icon": "",
+      "head": "Search for posters",
+      "line": "Press L1 to search while you pick a game for a poster.",
+      "where": "START > Look > Theme > Background > Stickers & posters",
+      "rank": 3,
+      "importance": 37
+    },
+    {
+      "icon": "",
+      "head": "Cooler on the shelf",
+      "line": "A game can no longer leave the processor running faster than the shelf needs.",
+      "where": "Automatic",
+      "rank": 3,
+      "importance": 36
+    },
+    {
+      "icon": "",
+      "head": "Posters line up",
+      "line": "Stickers and posters snap to each other's edges while you move them.",
+      "where": "START > Look > Theme > Background > Stickers & posters",
+      "rank": 3,
+      "importance": 33
+    }
+  ],
   "0.9.20": [
     {
       "icon": "",

@@ -173,6 +173,39 @@ class Wait(unittest.TestCase):
         self.assertLess(time.monotonic() - t0, 0.5)
         self.assertTrue(pygame.event.get())          # left queued for the caller
 
+    def test_a_look_leaves_a_posted_event_whole(self):
+        """pygame 2.5.2's peek() without kinds took the reference of a posted event's dictionary with every look: freed while
+        still queued, then a busy thread's own dictionary broke (exit 139 while closing after the stop signal, 2026-12-24)."""
+        pygame.event.clear()
+        event = pygame.event.Event(pygame.QUIT, {"mark": [1]})
+        held = [event.dict] * 20                     # (spare references: with the fault nothing here is really freed)
+        before = sys.getrefcount(event.dict)
+        pygame.event.post(event)
+        for _ in range(3):
+            rest.wait_for_event(1.0)
+        got = pygame.event.get()
+        self.assertEqual([e.type for e in got], [pygame.QUIT])
+        del got
+        self.assertEqual(sys.getrefcount(event.dict), before)
+        self.assertEqual(len(held), 20)
+
+    def test_every_kind_that_can_come_ends_the_wait(self):
+        kinds = rest._event_kinds()
+        for name in ("QUIT", "KEYDOWN", "KEYUP", "JOYBUTTONDOWN", "JOYBUTTONUP", "JOYHATMOTION", "JOYAXISMOTION", "JOYDEVICEADDED",
+                     "JOYDEVICEREMOVED", "MOUSEMOTION", "MOUSEBUTTONDOWN", "MOUSEWHEEL", "FINGERDOWN", "DROPFILE", "TEXTINPUT",
+                     "WINDOWEXPOSED", "WINDOWFOCUSGAINED", "WINDOWFOCUSLOST", "ACTIVEEVENT", "VIDEORESIZE", "VIDEOEXPOSE",
+                     "APP_WILLENTERBACKGROUND", "APP_DIDENTERFOREGROUND", "USEREVENT"):
+            self.assertIn(getattr(pygame, name), kinds, name)
+
+    def test_no_look_without_kinds_anywhere(self):
+        import ast
+        root = Path(rest.__file__).resolve().parent
+        bare = [f"{p.relative_to(root)}:{n.lineno}" for p in root.rglob("*.py")
+                for n in ast.walk(ast.parse(p.read_text(encoding="utf-8")))
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "peek" and not n.args
+                and not n.keywords and isinstance(n.func.value, ast.Attribute) and n.func.value.attr == "event"]
+        self.assertEqual(bare, [])
+
     def test_sleeps_between_looks(self):
         pygame.event.clear()
         looks = []

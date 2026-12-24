@@ -160,14 +160,14 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(e.chosen.sticker, "heart")
         e.action("left")
         self.assertEqual(e.chosen.sticker, "ghost")
-        e.action("down")                               # alien is down-right but not in the cone
-        self.assertTrue(e.sheet)
-        e.action("up")
-        self.assertFalse(e.sheet)
-        e.action("right")
+        e.action("down")                               # everything lower counts now (so every one can be reached): the heart first
         self.assertEqual(e.chosen.sticker, "heart")
         e.action("down")
         self.assertEqual(e.chosen.sticker, "alien")
+        e.action("down")                               # below the lowest: the sheet
+        self.assertTrue(e.sheet)
+        e.action("up")
+        self.assertFalse(e.sheet)
 
     def test_lifting_puts_it_on_top_and_b_leaves(self):
         e = desk.Editor([P("heart", 360, 200), P("star5", 600, 216)])
@@ -223,3 +223,29 @@ class AppTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReachEveryOneTest(unittest.TestCase):
+    """SP 6 12-24: a sticker only L / R reached. From any one, the D-pad reaches every sticker and poster, in random layouts,
+    close together or on top of each other too."""
+
+    def test_random_layouts(self):
+        import random
+        rng = random.Random(12)
+        for _ in range(3000):
+            n = rng.randint(2, 12)
+            tight = rng.random() < 0.5
+            ps = [P("heart", rng.randrange(200, 330, 8) if tight else rng.randrange(40, 680, 8),
+                    rng.randrange(150, 230, 8) if tight else rng.randrange(40, 360, 8)) for _ in range(n)]
+            e = desk.Editor(ps)
+            for start in range(n):
+                seen, todo = {start}, [start]
+                while todo:
+                    i = todo.pop()
+                    for a in ("up", "down", "left", "right"):
+                        e.selected = i
+                        j = e._nearest_towards(a)
+                        if j is not None and j not in seen:
+                            seen.add(j)
+                            todo.append(j)
+                self.assertEqual(len(seen), n, [(q.x, q.y) for q in e.placements])
