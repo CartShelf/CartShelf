@@ -26,6 +26,26 @@ def skip_pkg_resources(device_roms="/userdata/roms") -> bool:
 
 skip_pkg_resources()
 
+
+def wait_for_go(path, step=0.005) -> None:
+    """After a game the start loop (device/knulli/cartshelf-loop.sh, start_early) starts this while it still cleans up behind the game:
+    reading the program takes the SP over a second. Until the loop leaves the file `path` nothing but imports happens: no screen, no pad, no
+    clocks, no settings, no log. The loop gone = this copy goes too."""
+    import time
+    parent = os.getppid()
+    import cartshelf.app  # noqa: F401 - the long part
+    if os.environ.get("CARTSHELF_READ"):       # (reading the card changes nothing on it; after the program, whose many small files wait
+        from cartshelf import read_ahead       # behind the big ones otherwise: the card's driver takes one request at a time)
+        read_ahead.start(os.environ["CARTSHELF_READ"])
+    while not os.path.exists(path):
+        if os.getppid() != parent:
+            os._exit(0)
+        time.sleep(step)
+
+
+if __name__ == "__main__" and os.environ.get("CARTSHELF_GO"):
+    wait_for_go(os.environ.pop("CARTSHELF_GO"))
+
 from cartshelf.config import load_config
 
 
@@ -99,6 +119,9 @@ def main() -> int:
 
     def start():
         from cartshelf.app import App
+        if not pc_build:
+            from cartshelf import read_ahead
+            read_ahead.start(cfg.data_dir / "cache")      # (after a game wait_for_go did already)
         code[0] = App(cfg).run() or 0   # cartshelf.handoff.EXIT: a game handed to the start loop (device/knulli/cartshelf-loop.sh)
     from cartshelf.profiles import PROFILES
     if getattr(PROFILES.get(cfg.profile), "build", "") == "pc":
@@ -117,7 +140,11 @@ def main() -> int:
         _game_logs(cfg)
         _term_handler()
         _QUICK_EXIT[0] = True
-        start()
+        try:
+            start()
+        except Exception:         # (its words went to console.log only, and cartshelf.log just stopped; SP 5 2026-12-24)
+            logging.critical("CartShelf ended with an error", exc_info=True)
+            raise
         if _TERM[0]:
             logging.info("closed by SIGTERM: exit 143 (the start script starts CartShelf again, not EmulationStation)")
             return 143
@@ -143,7 +170,10 @@ def quick_exit(code) -> None:
         stuck = sounds.stuck()
     except BaseException:  # noqa: BLE001
         stuck = False
-    if stuck:   # (SP 4 2026-12-19, rc4: pygame's exit handler waited for good on SDL's audio thread stuck in ALSA)
+    from cartshelf import ending
+    if ending.SKIP[0]:
+        pass                              # (pygame's own exit handler would take it down after all: App.run said why not)
+    elif stuck:   # (SP 4 2026-12-19, rc4: pygame's exit handler waited for good on SDL's audio thread stuck in ALSA)
         logging.warning("exit %s without the exit handlers: the sound device is stuck closing", code)
     else:
         try:
@@ -177,6 +207,8 @@ def _term_handler() -> None:
             _flush_and_exit(143)
         _TERM[0] = True
         try:
+            from cartshelf import ending
+            ending.TERM[0] = True         # (143 is what the closing note says then)
             import pygame
             if pygame.display.get_init() or pygame.get_init():
                 pygame.event.post(pygame.event.Event(pygame.QUIT))
@@ -221,20 +253,17 @@ _FAULT = [None]
 
 
 def _game_logs(cfg) -> None:
-    """The handheld: game logs, crash reports and core files older than the kept days go (cartshelf/gamelog.py); after CartShelf's
-    own crash, its report zip (crash_report.py), shown at the first frame."""
+    """The handheld, after CartShelf's own crash: its report zip (crash_report.py), shown at the first frame. (The old logs go once the
+    shelf shows: gamelog.tidy_later.)"""
+    if not _CRASHED[0]:
+        return
     try:
         from cartshelf import game_memory, gamelog
-        if not game_memory.handheld(cfg):
-            return
-        gone = gamelog.prune(str(cfg.data_dir), gamelog.prune_days(cfg))   # (Off: no new logs, the old ones age out as ever)
-        if gone:
-            logging.info(gone)
-        if _CRASHED[0] and gamelog.days(cfg) > 0:
+        if game_memory.handheld(cfg) and gamelog.days(cfg) > 0:
             path = gamelog.own_crash_report(str(cfg.data_dir))
             logging.info("after a crash: report %s", path or "not written")
     except Exception as exc:  # noqa: BLE001 - never stops a start
-        logging.warning("game logs not tidied: %s", exc)
+        logging.warning("no report of the crash: %s", exc)
 
 
 _CRASHED = [False]

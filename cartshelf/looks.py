@@ -41,16 +41,25 @@ class Looks:
 
     def __init__(self):
         self._bytes, self._thumbs = set(), []
+        self._gives_way = {}                # number in _thumbs -> the name of a picture that gives way to one without
+        self.gone = set()                   # the names of those that did
 
-    def new(self, data: bytes) -> bool:
-        """True (and remembered) when no picture so far looks like this one; False too for one that can't be opened."""
+    def new(self, data: bytes, gives_way: str = "") -> bool:
+        """True (and remembered) when no picture so far looks like this one; False too for one that can't be opened. `gives_way`: this
+        picture's name when a later one that looks like it, given without a name, is to be shown instead: its name is in `gone` then."""
         mark = hashlib.sha1(data).digest()
-        if mark in self._bytes:
+        if mark in self._bytes and (gives_way or not self._gives_way):
             return False
         self._bytes.add(mark)
         thumb = self._thumb(data)
-        if thumb is None or any(self._same(thumb, t) for t in self._thumbs):
+        if thumb is None:
             return False
+        alike = [i for i, t in enumerate(self._thumbs) if self._same(thumb, t)]
+        if alike and (gives_way or any(i not in self._gives_way for i in alike)):
+            return False
+        self.gone.update(self._gives_way.pop(i) for i in alike)      # (their small copies now stand for this one)
+        if gives_way:
+            self._gives_way[len(self._thumbs)] = gives_way
         self._thumbs.append(thumb)
         return True
 

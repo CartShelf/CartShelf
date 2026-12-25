@@ -275,6 +275,19 @@ class PruneTest(Base):
         self.assertFalse(os.path.exists(a))
         self.assertTrue(os.path.exists(b))
 
+    def test_the_start_leaves_the_old_logs_to_a_thread_once_the_shelf_shows(self):
+        import main
+        old = self.make(gamelog.FOLDER, "20261201-120000-Old", 40)
+        c = cfg(self.data, days=7)
+        with mock.patch("cartshelf.game_memory.handheld", return_value=True):
+            main._game_logs(c)
+            self.assertTrue(os.path.exists(old))
+            with mock.patch.object(gamelog, "PATTERN_FILE", self.pattern):
+                gamelog.tidy_later(c).join(10)
+        self.assertFalse(os.path.exists(old))
+        with mock.patch("cartshelf.game_memory.handheld", return_value=False):
+            self.assertIsNone(gamelog.tidy_later(c))
+
     def test_off_deletes_everything(self):
         a = self.make(gamelog.FOLDER, "20261220-120000-A", 0)
         gamelog.prune(self.data, 0, pattern_file=self.pattern)

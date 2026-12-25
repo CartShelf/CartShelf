@@ -279,6 +279,106 @@ def _warmth(app, args, reply):
     reply(f"ok warmth {app.cfg.warmth} on={now} way={night_light.WAY[0] or 'auto'} gpu={'yes' if GPU.can_show() else GPU.why}")
 
 
+@command("poster", "the poster picker for a test: (nothing) = where it is | open WORDS (on the poster shelf: the first game whose title begins "
+                   "with the words, else holds them, as A would) | nokey on|off (as if no SteamGridDB key were saved: in memory only, never saved)")
+def _poster(app, args, reply):
+    from . import poster_pick
+    flow = getattr(app, "poster_pick", None)
+    if args[:1] == ["nokey"] and args[1:] in (["on"], ["off"]):
+        acc = getattr(app, "accounts", None)
+        if acc is None:
+            return reply("error poster nokey: no accounts")
+        if args[1] == "on" and not _KEY:
+            _KEY.append(acc.sgdb_key)
+            acc.sgdb_key = ""
+        elif args[1] == "off" and _KEY:
+            acc.sgdb_key = _KEY.pop()
+        return reply(f"ok poster nokey {args[1]}")
+    if args[:1] == ["open"] and len(args) > 1:
+        if flow is None or flow.stage != "game":
+            return reply("error poster open: no game is being picked for a poster")
+        words = " ".join(args[1:]).lower()
+        named = [(title, g) for games in app.library.values() for g in games if words in (title := str(getattr(g, "title", "")).lower())]
+        named.sort(key=lambda got: not got[0].startswith(words))      # (a title that begins with the words comes first)
+        game = named[0][1] if named else None
+        if game is None:
+            return reply("error poster open: no game called that")
+        poster_pick._open_styles(app, flow, game)
+        return reply(f"ok poster open {game.key}")
+    if args:
+        return reply("error poster takes nothing, open WORDS, or nokey on|off")
+    ed = getattr(app, "desk_editor", None)
+    if flow is None:
+        posters = sum(1 for p in ed.placements if getattr(p, "sticker", "").startswith("poster:")) if ed is not None else -1
+        return reply(f"ok poster none editor={'open' if ed is not None else 'closed'} posters={posters} held={int(bool(ed and ed.held))}")
+    every = {c[1] for _shape, pics in flow.styles for c in pics}
+    reply(f"ok poster stage={flow.stage} styles={len(flow.styles)} pictures={len(every)} cands={len(flow.cands)} sel={flow.sel} "
+          f"style_sel={flow.style_sel} shapes={','.join(s or 'own' for s, _ in flow.styles) or '-'} busy={int(flow.busy)} "
+          f"more={int(poster_pick.can_load_more(flow))} loading_more={int(flow.more_from is not None)} putting={int(flow.putting is not None)} "
+          f"needs={int(bool(flow.needs))}")
+
+
+_KEY: list = []          # the SteamGridDB key put aside by `poster nokey on`
+
+
+@command("labels", "the Cart Editor's Label page and Download art for a test, on a shelf: (nothing) = where they are | bare (moves to the first game "
+                   "with no real scan) | open (the game in view's Label page) | best (its Download art > Best picture) | shelf (Download art for this shelf)")
+def _labels(app, args, reply):
+    st, job, shelf = getattr(app, "studio", None), getattr(app, "job", None), app.shelf if app.mode == "shelf" else None
+    if len(args) > 1 or args and args[0] not in ("bare", "open", "best", "shelf"):
+        return reply("error labels takes nothing, bare, open, best or shelf")
+    if args:
+        if shelf is None or not shelf.games or st is not None or getattr(app, "menu", None) is not None:
+            return reply(f"error labels {args[0]}: not on a shelf")
+        from .art_menus import can_download, start_art
+        if args[0] == "bare":
+            from .art import real_choice
+            i = next((i for i, g in enumerate(shelf.games) if can_download(g) and real_choice(g) is None
+                      and (g.label is None or g.label_kind not in ("label", "cart"))), None)
+            if i is None:
+                return reply("error labels bare: every game here has a real scan")
+            app.set_index(i)
+        elif args[0] == "open":
+            app.open_studio()
+            if app.studio is None:
+                return reply("error labels open: the Cart Editor doesn't open now")
+            app.studio.show("printer")
+            app.studio.page = "printer"
+        elif args[0] == "best":
+            start_art(app, [app.game], True, one=app.game)
+        else:
+            start_art(app, [g for g in shelf.games if can_download(g)])
+        return reply(f"ok labels {args[0]} {app.game.key}")
+    if job is None:
+        said = "job=none"
+    else:
+        p = job.progress
+        said = f"job={'auto' if getattr(job, 'auto', False) else 'on'} done={p.done} total={p.total} found={p.found} missing={p.missing} errors={p.errors}"
+    if st is None or st.game is None or st.page != "printer":
+        return reply(f"ok labels page=closed {said}")
+    search = st.search
+    found = len(search.shown) if search is not None else 0
+    more = int(st.choices[-1][0] == "more")
+    reply(f"ok labels page=open own={len(st.choices) - found - more} new={found} more={more} sel={st.printer} "
+          f"looking={int(search is not None and not search.settled)} putting={int(search is not None and search.putting is not None)} {said}")
+
+
+@command("shot", "save what is on the screen now as a PNG: shot PATH (under /tmp or the data folder)")
+def _shot(app, args, reply):
+    import pygame
+    if len(args) != 1:
+        return reply("error shot takes one path")
+    path = Path(args[0])
+    roots = [Path("/tmp"), Path(app.cfg.data_dir or "/nowhere")]
+    if path.suffix.lower() != ".png" or not any(r in path.parents for r in roots):
+        return reply("error shot: a .png under /tmp or the data folder")
+    screen_ = pygame.display.get_surface()
+    if screen_ is None:
+        return reply("error shot: no screen")
+    pygame.image.save(screen_, str(path))
+    reply(f"ok shot {path} {screen_.get_width()}x{screen_.get_height()}")
+
+
 @command("restart", "restart the handheld exactly like START > Quit > Reboot")
 def _restart(app, args, reply):
     if args:

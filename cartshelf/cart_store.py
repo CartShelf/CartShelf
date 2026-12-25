@@ -7,7 +7,7 @@ outline of its edge, zlib-packed in one small file. Reading one back needs no dr
     a stale one is never read, and `tidy` removes it.
   * Written once, on the "cart-writer" thread, never while a game runs, never flushed one by one. A half-written or damaged file fails zlib's
     own check: it goes, and the cart is drawn as ever.
-  * At most MB of them. preload.py says which carts are read when."""
+  * At most MB of them, and fewer on a card that is nearly full (ROOM_MB, STOP_MB). preload.py says which carts are read when."""
 from __future__ import annotations
 
 import hashlib
@@ -30,6 +30,8 @@ MAGIC = b"CSC1"
 HEAD = struct.Struct("<4sI")            # MAGIC, the header's length; then the header (JSON), then the packed pixels
 MASKS = (0xff0000, 0xff00, 0xff, -0x1000000)      # the pixel order kept: a screen's convert_alpha (the last one signed or not, see _usual)
 MB = 300
+ROOM_MB = 500                           # less than this free on the card: carts of no use now go, whatever their age, until there is so much
+STOP_MB = 150                           # less than this: none is written (the card's last room is for saves and settings)
 TIDY_DAYS = 7                           # not a cart of the library as it is, and not read or written for so long: gone
 PENDING = 3000                          # drawn carts waiting to be written, at most (they are the ones in memory: waiting costs none)
 BATCH = 64                              # ... packed and written at a time (~0.1 MB each)
@@ -69,6 +71,15 @@ def code_sig() -> str:
             pass
         _code[0] = h.hexdigest()
     return _code[0]
+
+
+def free_mb(folder) -> float:
+    """Room left on the card `folder` is on; one that can't be asked has plenty."""
+    import shutil                     # (not at the start: tests/test_lean_start_imports.py)
+    try:
+        return shutil.disk_usage(folder).free / 2**20
+    except OSError:
+        return float("inf")
 
 
 class Store:
@@ -214,6 +225,9 @@ class Store:
             # one's name. Nothing may have been dropped for SETTLE_S after the names were made
             with self.lock:
                 self.lock.wait_for(lambda: self.closed, SETTLE_S)
+            if made and not self.closed and (free := free_mb(self.folder.parent)) < STOP_MB:
+                log.info("carts are not kept in this run: only %.0f MB free on the card", free)
+                self.closed = True
             for gen, name, data in made:
                 if self.closed or self.art.paused or gen != self.art._gen:
                     break
@@ -252,7 +266,8 @@ class Store:
             self.closed, self._thread, self._waiting = False, None, []
 
     def tidy(self, names: set) -> int:
-        """Files that are no cart of the library as it is now (`names`) and older than TIDY_DAYS go, and the oldest of them past MB."""
+        """Files that are no cart of the library as it is now (`names`) and older than TIDY_DAYS go, and the oldest of them past MB or on
+        a card with less than ROOM_MB free."""
         folder, now, others, total, gone = self.folder, time.time(), [], 0, 0
         try:
             with os.scandir(folder) as entries:
@@ -263,12 +278,14 @@ class Store:
                         others.append((st.st_mtime, st.st_size, e.path, e.name.endswith(".part")))
         except (OSError, TypeError):
             return 0
+        short = (ROOM_MB - free_mb(folder)) * 2**20 if others else 0        # bytes to give back
         for at, size, path, part in sorted(others):
-            if total <= MB * 2**20 and now - at < (3600 if part else TIDY_DAYS * 86400):
+            if total <= MB * 2**20 and short <= 0 and now - at < (3600 if part else TIDY_DAYS * 86400):
                 continue
             try:
                 os.unlink(path)
                 total -= size
+                short -= size
                 gone += 1
             except OSError:
                 pass

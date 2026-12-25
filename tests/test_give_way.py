@@ -52,8 +52,8 @@ class GiveWayTests(unittest.TestCase):
         from cartshelf import poster_pick
         seen, was = [], poster_pick.survey
         self.addCleanup(setattr, poster_pick, "survey", was)
-        poster_pick.survey = lambda *a: seen.append(sys.getswitchinterval()) or []
-        flow = N(_gen=0, game=None, styles=[], style_sel=0, stage="style", looking=None)
+        poster_pick.survey = lambda *a, **k: seen.append(sys.getswitchinterval()) or []
+        flow = N(_gen=0, game=None, styles=[], style_sel=0, stage="style", looking=None, later={}, cart=False, job=None, fetched=None)
         poster_pick._look(N(cfg=N(data_dir=None)), flow)
         flow.looking.join(5)
         self.assertLess(seen[0], 0.001)

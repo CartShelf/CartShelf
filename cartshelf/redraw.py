@@ -199,6 +199,12 @@ def live(app, now: float):
         return "moving"
     if app.idle_motion:
         return "cart bob"
+    from . import poster_pick
+    if poster_pick.sliding(app):
+        return "poster search"
+    small = getattr(getattr(app, "studio", None), "small", None)
+    if small is not None and small.news():
+        return "label picture"
     if app.shelf_label is not None and app.t - app.shelf_label[1] < anim.LABEL_TOTAL:
         return "name fade"
     levels = getattr(app, "levels", None)

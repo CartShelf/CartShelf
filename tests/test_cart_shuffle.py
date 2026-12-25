@@ -302,7 +302,7 @@ class Handheld(Base):
         from cartshelf import menu_look as ml
         with mock.patch.object(ml, "hints") as got:
             app.render()
-        self.assertEqual(got.call_args.args[1], [("B", "Back"), ("A", "Done")])
+        self.assertEqual(got.call_args.args[1], [("B", "Back"), ("A", "Whole shelf")])
         app.on_action("x")
         self.assertIs(app.studio, st)
 

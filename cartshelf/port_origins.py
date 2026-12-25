@@ -5,7 +5,8 @@ whose WHOLE name is the same counts (apostrophes and punctuation aside), never a
 Which console: ScreenScraper's search covers every system. When games of that name exist on more than one, the port's own
 files decide: the game files it reads (a disc image, a cartridge ROM ...) in the folder its launcher names (GAMEDIR=). No
 hint and still more than one system: nothing is guessed and the port keeps the art it has. Without a ScreenScraper sign-in,
-libretro's box art is tried under that name on the hinted systems only, and taken only when exactly one of them has it."""
+libretro's box art is tried under that name on the hinted systems, and taken only when exactly one of them has it. No hint (a port
+may unpack its disc and leave nothing that names a console): asked for by hand, the same search runs over WIDE_SYSTEMS."""
 from __future__ import annotations
 
 import os
@@ -26,13 +27,20 @@ GAME_FILES = {
     ".nds": ("nds",), ".gen": ("megadrive",), ".smd": ("megadrive",), ".sms": ("mastersystem",),
     ".cue": ("psx", "saturn", "segacd", "pcenginecd", "dreamcast"),
     ".chd": ("psx", "saturn", "segacd", "pcenginecd", "dreamcast", "ps2"),
-    ".gdi": ("dreamcast",), ".cso": ("psp", "ps2"), ".pbp": ("psp",),
+    ".gdi": ("dreamcast",), ".cso": ("psp", "ps2"), ".pbp": ("psp",), ".wia": ("gc", "wii"),
 }
+# files every unpacked disc of a console has, whatever their size
+DISC_MARKS = {"opening.bnr": ("gc", "wii"), "system.cnf": ("psx", "ps2"), "umd_data.bin": ("psp",)}
 MAX_FILES = 3000      # a port folder is walked this far at most (an SD card; on the job's thread)
 MIN_GAME_FILE = 16384  # smaller files are never a game (a note, a patch); README.md once made a disc port look like a Mega Drive
                        # one (SP 6, 2026-12-22), so .md is not in GAME_FILES at all
 MAX_NAMES = 4          # names a port is looked up by at most (its title, launcher, gameinfo.xml, game files)
 LIBRETRO_MAX_ASKS = 24       # without a sign-in, libretro is asked this many (console, name) pairs at most per port
+# no hint and asked for by hand: the consoles whose lists are searched for the whole name, WIDE_AT_ONCE requests at a time
+WIDE_SYSTEMS = ("gc", "n64", "wii", "snes", "nes", "gba", "gb", "gbc", "nds", "megadrive", "psx", "ps2", "dreamcast", "saturn", "psp",
+                "xbox")
+WIDE_ONE, WIDE_SHELF = 160, 32        # (console, name) pairs at most: for one game, for each port of a whole shelf
+WIDE_AT_ONCE = 3
 LIBRETRO_REGIONS = ("(USA)", "(USA, Europe)", "(World)", "(Europe)", "(Japan)")
 
 
@@ -107,16 +115,18 @@ def game_folder(launcher: Path) -> Path | None:
 
 def game_files(game) -> list:
     """[(file name without its extension, the consoles it can come from)] for the game files in the port's folder (GAME_FILES,
-    MIN_GAME_FILE and up), biggest first."""
+    MIN_GAME_FILE and up), biggest first; then those of an unpacked disc (DISC_MARKS), with no name of their own."""
     folder = game_folder(Path(game.path)) if getattr(game, "path", None) else None
     if folder is None:
         return []
-    found, seen = [], 0
+    found, seen, marks = [], 0, {}
     for root, dirs, files in os.walk(folder):
         dirs[:] = [d for d in dirs if not d.startswith(".")]
         for name in files:
             seen += 1
             stem, ext = os.path.splitext(name)
+            if name.lower() in DISC_MARKS:
+                marks[name.lower()] = ("", DISC_MARKS[name.lower()])
             systems = GAME_FILES.get(ext.lower())
             if systems:
                 try:
@@ -129,7 +139,7 @@ def game_files(game) -> list:
                 break
         if seen >= MAX_FILES:
             break
-    return [(stem, systems) for _size, stem, systems in sorted(found, key=lambda f: -f[0])]
+    return [(stem, systems) for _size, stem, systems in sorted(found, key=lambda f: -f[0])] + list(marks.values())
 
 
 def hints(game) -> set:
@@ -224,13 +234,36 @@ def every(game, ss) -> list:
     return [(sid, g.get("medias", [])) for sid, g in whole]
 
 
-def find(game, ss=None, libretro=None, asked: bool = False) -> Match | None:
+def _wide(game, names, libretro, most: int, why: list, log) -> Match | None:
+    """libretro's box art under the port's whole name on every console of WIDE_SYSTEMS, region by region, `most` pairs at most;
+    taken only when one console alone has it."""
+    from concurrent.futures import ThreadPoolExecutor
+    from .scraper import LIBRETRO_SYSTEMS, Libretro
+    systems = [s for s in WIDE_SYSTEMS if s in LIBRETRO_SYSTEMS and media_of(s)]
+    tries = [f"{form} {region}" for region in LIBRETRO_REGIONS for name in searches(names) for form in libretro_forms(name)]
+    with ThreadPoolExecutor(WIDE_AT_ONCE) as pool:
+        for lr_name in list(dict.fromkeys(tries))[:max(1, most // len(systems))]:
+            got = list(pool.map(lambda sid, n=lr_name: libretro.fetch(sid, n, Libretro.BOXART), systems))
+            hits = [Match(sid, media_of(sid), names[0], [], lr_name, data) for sid, data in zip(systems, got) if data]
+            if hits:
+                log.info("port %s: libretro %r on every console, found on %s", game.key, lr_name, [h.system for h in hits])
+                if len(hits) == 1:
+                    return hits[0]
+                why.append("several")
+                return None
+    log.info("port %s: libretro on every console, names %s, 0 found", game.key, names)
+    return None
+
+
+def find(game, ss=None, libretro=None, asked: bool = False, wide: int = 0, why: list | None = None) -> Match | None:
     """The console game this port is named after, from ScreenScraper (signed in: `ss`) or libretro (the consoles its game files
-    can come from). Logs the names, the consoles and the number of matches (never a URL); `asked`: that ScreenScraper was asked
+    can come from; without any, on every console, `wide` pairs at most). `why` gets "several" when more than one console has a game
+    of that name. Logs the names, the consoles and the number of matches (never a URL); `asked`: that ScreenScraper was asked
     already, by every()."""
     import logging
     from .scraper import LIBRETRO_SYSTEMS, Libretro
     log = logging.getLogger(__name__)
+    why = [] if why is None else why
     files = game_files(game)
     names = names_of(game, files)
     if not names:
@@ -247,7 +280,11 @@ def find(game, ss=None, libretro=None, asked: bool = False) -> Match | None:
             if chosen is not None:
                 sid, best = chosen
                 return Match(sid, media_of(sid), name, best.get("medias", []), "")
+            if any(media_of(sid) and any(key(n) == key(name) for n in g.get("names", ())) for sid, g in found if sid):
+                why.append("several")
         # no whole-name match there: libretro's lists, as without a sign-in (box art; the scan needs ScreenScraper)
+    if libretro is not None and not hinted and wide:
+        return _wide(game, names, libretro, wide, why, log)
     if libretro is None or not hinted:
         log.info("port %s: %s and no game files: libretro not asked (names %s)", game.key,
                  "no whole-name match on ScreenScraper" if ss is not None else
@@ -255,7 +292,7 @@ def find(game, ss=None, libretro=None, asked: bool = False) -> Match | None:
         return None
     systems = sorted(s for s in hinted if s in LIBRETRO_SYSTEMS and media_of(s))
     # the game files' own names first: dumps are named as libretro's lists are ("X (USA).iso"); then the names with regions
-    tries = [(stem, tuple(s for s in sys_ids if s in systems)) for stem, sys_ids in files]
+    tries = [(stem, tuple(s for s in sys_ids if s in systems)) for stem, sys_ids in files if stem]
     tries += [(f"{form} {region}", tuple(systems)) for name in names for form in libretro_forms(name)
               for region in LIBRETRO_REGIONS]
     done = set()
@@ -270,6 +307,9 @@ def find(game, ss=None, libretro=None, asked: bool = False) -> Match | None:
                 hits.append(Match(sid, media_of(sid), names[0], [], lr_name, data))
         if hits:
             log.info("port %s: libretro %r, consoles %s, %d found", game.key, lr_name, list(sys_ids), len(hits))
-            return hits[0] if len(hits) == 1 else None
+            if len(hits) == 1:
+                return hits[0]
+            why.append("several")
+            return None
     log.info("port %s: libretro, names %s, consoles %s, 0 found (%d asked)", game.key, names, systems, len(done))
     return None

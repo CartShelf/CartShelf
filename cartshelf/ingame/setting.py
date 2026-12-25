@@ -6,6 +6,7 @@ itself): nothing here does anything on a PC, a phone or in a dry run.
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import time
 import sys
@@ -160,11 +161,11 @@ def start(app):
     root = Path(__file__).resolve().parent.parent.parent
     quit_asked(app.cfg)                   # (an old mark is never this game's)
     from . import kit
-    ready = kit.folder(app.cfg.data_dir) / LAYER_READY
-    try:
-        ready.unlink()                    # (an old mark is never this game's)
-    except OSError:
-        pass
+    for mark in (LAYER_READY, LAYER_NONE):
+        try:
+            (kit.folder(app.cfg.data_dir) / mark).unlink()     # (an old mark is never this game's)
+        except OSError:
+            pass
     try:
         proc = subprocess.Popen([sys.executable, "-S", "-m", "cartshelf.ingame.watcher", "--data", str(app.cfg.data_dir)], cwd=str(root),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -175,25 +176,45 @@ def start(app):
     return proc
 
 
+def use_copy(cfg, cmd):
+    """The launch command, its pad paths pointing at the button layer's copy when the layer is up: the real pad's node is hidden
+    while it runs, so emulatorlauncher's -pNdevicepath (evmapy's hotkeys, standalone emulators) would name a node that isn't
+    there (SP 5 12-18: the always-on layer moves the pad's node). Changed in place; returns it."""
+    from . import kit
+    try:
+        copy = (kit.folder(cfg.data_dir) / LAYER_READY).read_text(encoding="utf-8").strip()
+    except OSError:
+        return cmd
+    if not copy or not isinstance(cmd, list):
+        return cmd
+    for i in range(len(cmd) - 1):
+        a = cmd[i]
+        if isinstance(a, str) and a.startswith("-p") and a.endswith("devicepath") and not os.path.exists(str(cmd[i + 1])):
+            log.info("launch: %s %s -> the layer's copy %s", a, cmd[i + 1], copy)
+            cmd[i + 1] = copy
+    return cmd
+
+
 LAYER_READY = "layer-ready"               # (watcher.LAYER_READY)
+LAYER_NONE = "layer-none"                 # (watcher.LAYER_NONE: none for this game, nothing to wait for)
 LAYER_WAIT_S = 2.5                        # (the watcher's imports, then the layer's own start: ~0.5 s on the SP)
 
 
 def wait_layer(data_dir, proc, wait_s: float = LAYER_WAIT_S, sleep=time.sleep, clock=time.monotonic) -> bool:
-    """A game with a button mapping: wait (at most `wait_s`) until the watcher's button layer is up, so the game finds only the
-    remapped copy of the pad when it starts. No mapping: no wait. True when the layer said it is ready."""
+    """Every game but own-controls ones: wait (at most `wait_s`) until the watcher's button layer is up, so the game finds only the
+    remapped copy of the pad when it starts. True when the layer said it is ready."""
     from . import kit
     ctl = kit.game_info(data_dir).get("controls") or {}
-    if not isinstance(ctl, dict) or ctl.get("own") or not ctl.get("map"):
+    if not isinstance(ctl, dict) or not ctl or ctl.get("own"):   # (an empty map too: a pass-through copy, so a change mid-game works at once, owner 12-18)
         return False
     ready, end = kit.folder(data_dir) / LAYER_READY, clock() + wait_s
     while clock() < end:
         if ready.exists():
             return True
-        if proc is not None and proc.poll() is not None:
+        if (kit.folder(data_dir) / LAYER_NONE).exists() or proc is not None and proc.poll() is not None:
             break
         sleep(0.02)
-    log.warning("button layer not ready after %.1f s: the game starts anyway", wait_s)
+    log.warning("button layer not ready: the game starts with the real pad")
     return False
 
 

@@ -101,20 +101,6 @@ class SearchTests(unittest.TestCase):
         self.assertEqual((self.asked, job.found), ([], {}))
         self.assertEqual(job.message, "not enough free memory for more pictures")
 
-    def test_large_backgrounds_are_asked_for_only_when_there_are_few_small_ones(self):
-        for small_ones, asked in ((4, 1), (1, 2)):
-            seen = []
-
-            def get(url, headers):
-                seen.append(url)
-                if "search/" in url:
-                    return 200, b'{"data": [{"id": 1, "name": "Sky Quest"}]}'
-                n = small_ones if "1920x620" in url else 5 if "3840x1240" in url else 0
-                return 200, (b'{"data": [%s]}' % b",".join(b'{"id": %d, "url": "https://cdn2.steamgriddb.com/%d.png"}' % (i, i) for i in range(n))
-                             if "/api/" in url else b"")
-            got = list(sgdb_art.Client("k", get=get, sleep=lambda s: None).pictures(["Sky Quest"]))
-            self.assertEqual((len([u for u in seen if "/heroes/" in u]), len(got)), (asked, 4))
-
 
 if __name__ == "__main__":
     unittest.main()

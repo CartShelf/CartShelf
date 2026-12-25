@@ -51,6 +51,7 @@ _mirrors: dict = {}
 _biggest: dict = {}
 _lock = threading.Lock()    # _shadows and _biggest: also filled by the shadow thread
 _ahead = [0]                # which make_ahead is on
+STORE = [None]              # shadow_store.Store: finished shadows kept on the card (handhelds)
 
 
 def _keep(store: dict, key, make):
@@ -320,7 +321,8 @@ def _shadow(surf, key, tint):
         if under.w > 0 and under.h > 0:
             low = wall.subsurface(under).copy()
         return (ww, wh, low), pad, foot, pieces                         # (the whole picture was four fifths of its memory)
-    return _keep_shadow((key, surf.get_size(), tint, scale.S), make)
+    store = STORE[0]
+    return _keep_shadow((key, surf.get_size(), tint, scale.S), make if store is None else lambda: store.get(surf, tint, make))
 
 
 def _mirror(surf, key=None):

@@ -22,7 +22,7 @@ import logging
 import os
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 
 import pygame
 
@@ -38,13 +38,19 @@ PRESS_AFTER_S = 0.4      # a press this soon after it came up was still meant fo
 FIRST_VIEW = 7           # carts either side of the picked one that a shelf can show or reach in its first moment
 BUILDS = 6               # carts being drawn for the first time at once (the label threads' queue)
 FAST_BUILDS = 12         # ... behind the loading screen, where a third label thread helps (the writer has the fourth core)
-DRAW_EVERY_S = 0.1       # the loading screen's picture
+DRAW_EVERY_S = 0.2       # the loading screen's picture (one costs the RG35XX SP about 20 ms of the drawing core)
 LOOK_S = 0.25            # how often the memory is looked at
 AGAIN_S = 1.0            # carts dropped (a colour, new art): loaded again this long after the last change
 SCROLL_S = 0.6           # at most this long for the first scroll's frames, drawn unseen (first_scroll)
 SCROLL_STEPS = 6         # ... this many carts to either side
 SCROLL_AT = (0.8, 0.25)  # ... each at these distances still to go
 FROM = 0.65              # where the bar stands when the loading begins (App.BOOT)
+
+
+def piece(job, kind: str):
+    """A warm-up piece with its kind (what each took is in the log)."""
+    job.kind = kind
+    return job
 
 
 def here(app) -> bool:
@@ -116,6 +122,7 @@ class Preloader:
         self.builds: deque = deque()        # ... those of the plan
         self.building: dict = {}            # key -> (game, real, label args): with the label threads
         self.names: set = set()             # every file of the library as it is (Store.tidy)
+        self.order: list = []               # ... in the order they were loaded (read_ahead.py)
         self.gen = None                     # the ArtCache generation the plan is for
         self.seen = (None, None)            # ... and the generation and library it was last looked at with
         self.total = self.done = 0
@@ -192,7 +199,10 @@ class Preloader:
 
     def begin(self) -> None:
         """Load the library as it is now, from the shelf shown outwards."""
+        from . import room, shadow_store
         want = plan(self.app)
+        if room.STORE[0] is None or room.STORE[0].closed:
+            room.STORE[0] = shadow_store.Store(self.art.cache_dir.parent / "shadows")
         with self.lock:
             self.todo = deque(want)              # (those in memory already only give their file's name)
             self.asked.clear()
@@ -202,7 +212,7 @@ class Preloader:
             self.absent.clear()
             self.builds.clear()
             self.building.clear()
-            self.names = set()
+            self.names, self.order = set(), []
             self.total, self.done, self.drawn = len(self.todo), 0, 0
             self.ended = self.tidied = False
             self.full = self.full and not self.fast
@@ -215,6 +225,9 @@ class Preloader:
         """A game starts (Stay open) or CartShelf ends: the threads end, what they still held is dropped."""
         from . import room
         room.stop_ahead()
+        if room.STORE[0] is not None:
+            room.STORE[0].stop()
+            room.STORE[0] = None
         with self.lock:
             self.threads = []
             for q in (self.todo, self.asked, self.got, self.builds):
@@ -256,6 +269,8 @@ class Preloader:
             if gen != self.art._gen or gen != self.gen:
                 continue
             if name is not None:
+                if name not in self.names:
+                    self.order.append(name)
                 self.names.add(name)
             if not cart:
                 if self.has(game, real):
@@ -346,12 +361,33 @@ class Preloader:
         if not self.left and not self.ended:
             self.ended = True
             log.info("carts: %d pictures in memory, %s", len(self.art.scaled), self.words())
-        if self.ended and not self.tidied and still:
+        if self.ended and not self.tidied and still and not self.fast:       # (once the loading screen is gone)
             self.tidied = True
+            from . import room
+            if room.STORE[0] is not None:
+                room.STORE[0].write(self.breathe)
             names = set(self.names)
-            threading.Thread(target=self._tidy, args=(names,), name="cart-tidy", daemon=True).start()
+            threading.Thread(target=self._tidy, args=(names, self._read_first, list(self.order)), name="cart-tidy", daemon=True).start()
 
-    def _tidy(self, names: set) -> None:
+    def _read_first(self) -> list:
+        """What a start reads before and beside the carts: the library, the consoles, the shadows (below <data>/cache)."""
+        from . import room
+        r, shadows = self.app.renderer, room.STORE[0]
+        consoles = r.__dict__.get("console_store")
+        cache = self.store.folder.parent
+        small = [f"{f.parent.name}/{f.name}" if f.parent != cache else f.name for pat in ("bars-grain-*.bin", "blur/*") for f in sorted(cache.glob(pat))]
+        return ["library.json"] + small + [f"{consoles.folder.name}/{n}" for n in dict.fromkeys(list(consoles.used.values()) if consoles else ())] + [
+            f"shadows/{n}" for n in (sorted(shadows.used) if shadows is not None else ())]
+
+    def _tidy(self, names: set, first, order: list) -> None:
+        from . import read_ahead
+        if read_ahead.said():
+            log.info("%s", read_ahead.said())
+        read_ahead.stop()
+        try:
+            read_ahead.write(self.store.folder.parent, first() + [f"carts/{n}" for n in order])
+        except (OSError, RuntimeError) as exc:       # (a set that changed under it: the list of the last start stays)
+            log.info("no list for the next start: %s", exc)
         gone = self.store.tidy(names)
         if gone:
             log.info("carts: %d files of carts that look different now removed", gone)
@@ -431,6 +467,14 @@ def _shares(before: dict, secs: float) -> str:
     return f"{sum(now.values()) / max(secs, .01):.1f} cores: " + ", ".join(f"{k} {v:.1f} s" for k, v in sorted(now.items(), key=lambda x: -x[1]) if v >= .1)
 
 
+def _when(carts, shadows, loaded: float, end: float) -> str:
+    """Where the loading screen's seconds went, for the log, with the 3D room's shadows read from the card and drawn."""
+    from . import room
+    s = room.STORE[0]
+    return ("carts there at " + ("-" if carts is None else f"{carts:.1f}") + (f", shadows {shadows:.1f} to {loaded:.1f}" if shadows is not None else "")
+            + (f" ({s.read} kept, {s.drawn} drawn)" if s is not None else "") + f", graphics chip {loaded:.1f} to {end:.1f} s")
+
+
 def loading_screen(app, clock=time.monotonic) -> dict:
     """The one procedure (see the top): the start-up picture is up (App.splash); returns when the shelf may be shown."""
     p, jobs = app.preload, app._warm_later
@@ -440,26 +484,31 @@ def loading_screen(app, clock=time.monotonic) -> dict:
     p.fast, p.full, worked = True, False, thread_names.times()
     if not begun:
         p.begin()
-    shadows = False
-    pieces, ran, shown, drawn, why = len(jobs), 0, None, float("-inf"), "all loaded"
+    shadows, carts_at, drawing_at = False, None, None
+    pieces, ran, shown, drawn, why, took = len(jobs), 0, None, float("-inf"), "all loaded", Counter()
     while True:
         now = clock()
         p.tick(now, True)
+        took["carts"] += clock() - now
+        if carts_at is None and not p.left:
+            carts_at = now - start
         if jobs:
-            n = len(jobs)
+            n, kind, at = len(jobs), getattr(jobs[0], "kind", "other"), clock()
             app._warm_piece()
             ran += len(jobs) < n
+            took[kind] += clock() - at
         if not jobs and not p.left:
             if shadows or not app.theme.room():
                 break
-            shadows = True                       # the 3D room: the carts' shadows, now that the carts are there
-            jobs.extend(_shadows(app))
+            shadows, drawing_at = True, now - start                       # the 3D room: the carts' shadows, now that the carts are there
+            jobs.extend(piece(j, "shadows") for j in _shadows(app))
             continue
         part = (min(p.done, p.total) + ran) / max(1, p.total + max(pieces, ran + len(jobs)))
         if now - drawn >= DRAW_EVERY_S:
             drawn = now
             shown = max(shown or 0.0, part)
             app._boot_step(FROM + (1 - FROM) * shown, "Your shelves", mark=False)
+            took["picture"] += clock() - now
             if _pressed() and now - start >= PRESS_AFTER_S:
                 why = "a press"
                 break
@@ -473,7 +522,8 @@ def loading_screen(app, clock=time.monotonic) -> dict:
             with p.lock:
                 if not p.got:
                     p.lock.wait(0.01)
-    p.fast, worked = False, _shares(worked, clock() - start)
+    loaded = clock() - start
+    p.fast, worked = False, _shares(worked, loaded)
     p.art.loader.workers(2)
     from .gpu_carts import GPU
     if why != "closing":
@@ -483,6 +533,7 @@ def loading_screen(app, clock=time.monotonic) -> dict:
     app._boot_step(1.0, "Ready", mark=False)
     secs, drawn_anew = clock() - start, p.drawn
     p.report = (f"{secs:.1f} s on the loading screen ({why}), {p.done} of {p.total} carts, {ran} pieces, "
-                f"{drawn_anew} drawn for the first time, {len(p.builds) + len(p.building)} still to be, {p.words()}, {ahead} frames of the first scroll; {worked}")
+                f"{drawn_anew} drawn for the first time, {len(p.builds) + len(p.building)} still to be, {p.words()}, {ahead} frames of the first scroll; {_when(carts_at, drawing_at, loaded, secs)}; "
+                + ", ".join(f"{k} {v * 1000:.0f}" for k, v in took.most_common(9)) + f" ms; {worked}")
     log.info("loading: %s", p.report)
     return {"secs": secs, "why": why}

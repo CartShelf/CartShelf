@@ -252,6 +252,24 @@ def prune(data_dir, keep_days: int, now: float | None = None, total_cap_mb: int 
     return None
 
 
+def tidy_later(cfg):
+    """The handheld, once the shelf shows: `prune` on a thread. It asks the card about every kept log; as a step of the start, with the
+    loading's files being read beside it, that took 4 s after a big game (SP 4 2026-12-24). Returns the thread, None elsewhere."""
+    import logging
+    import threading
+    from cartshelf import game_memory
+    if not game_memory.handheld(cfg):
+        return None
+
+    def run():
+        line = prune(str(cfg.data_dir), prune_days(cfg))        # (Off: no new logs, the old ones age out as ever)
+        if line:
+            logging.getLogger("cartshelf.gamelog").info("%s", line)
+    t = threading.Thread(target=run, name="log-tidy", daemon=True)
+    t.start()
+    return t
+
+
 def _trim_runs(path: str, max_bytes: int = 512 * 1024, keep_lines: int = 2000) -> None:
     try:
         if os.path.getsize(path) <= max_bytes:

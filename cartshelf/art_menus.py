@@ -170,13 +170,15 @@ def can_download(game) -> bool:
 
 
 def game_row(app, game):
-    """This game > Download art (owner 2026-12-21: "go to one individual game and just hit scrape on it"): one press, this game
-    looked up again over Wi-Fi in the background (the best picture: real label / cart scan when signed in, else box art)."""
-    from .menus import Item
-    busy = app.job is not None and not app.job.progress.finished and not getattr(app.job, "auto", False)
-    return Item("Download art", close=True, action=lambda: start_art(app, [game], True, one=game),
-                help="Busy with another download: this one replaces it." if busy else
-                _port_help(game) or f"Looks {game.title} up again over Wi-Fi and puts the new picture on its cart.")
+    """This game > Download art (owner 2026-12-21): this game looked up again over
+    Wi-Fi in the background (the best picture: real label / cart scan when signed in, else box art), or its pictures to choose from
+    (cart_pick.py, owner 2026-12-24)."""
+    from .menus import submenu
+
+    def page():
+        from . import cart_pick
+        return cart_pick.menu(app, game)
+    return submenu("Download art", page, f"New art for {game.title}: the best picture found, or one you choose.")
 
 
 def _port_help(game) -> str:

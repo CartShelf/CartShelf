@@ -34,6 +34,23 @@ class QuickExit(unittest.TestCase):
         self.assertIn("_QUICK_EXIT[0] = True", src.split("_fault_log(cfg.data_dir)\n", 1)[1].split("start()", 1)[0])
 
 
+    def test_an_error_that_ends_it_is_in_the_log(self):
+        """SP 5 2026-12-24: the traceback was in console.log only."""
+        import subprocess
+        import tempfile
+        root = Path(main.__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as tmp:
+            code = ("import sys, main, cartshelf.app\n"
+                    "class App:\n    def __init__(self, cfg): pass\n    def run(self): raise RuntimeError('odd thing')\n"
+                    "cartshelf.app.App = App\n"
+                    f"sys.argv = ['main.py', '--data', {tmp!r} + '/data', '--roms', {tmp!r}, '--windowed']\n"
+                    "main.main()\n")
+            r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=60)
+            log = (Path(tmp) / "data" / "cartshelf.log").read_text()
+        self.assertEqual(r.returncode, 1, r.stderr[-500:])
+        self.assertIn("CRITICAL root: CartShelf ended with an error", log)
+        self.assertIn("RuntimeError: odd thing", log)
+
     def test_a_stuck_sound_close_skips_the_exit_handlers(self):
         """SP 4 2026-12-19 (rc4): pygame's exit handler waited for good on SDL's audio thread stuck in ALSA."""
         from cartshelf import sounds

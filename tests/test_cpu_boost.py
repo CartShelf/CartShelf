@@ -283,6 +283,130 @@ class BoostTests(unittest.TestCase):
         b.on_input(2.0)
         self.assertEqual(self.min(), FLOOR_KHZ)
 
+    # -- put back after every game (2026-12-23) ---------------------------------------------------------------------------------
+
+    def clocks(self, low=None, top=None):
+        if low is not None:
+            (self.policy / "scaling_min_freq").write_text(f"{low}\n")
+        if top is not None:
+            (self.policy / "scaling_max_freq").write_text(f"{top}\n")
+        return self.min(), int((self.policy / "scaling_max_freq").read_text())
+
+    def test_a_games_own_clocks_go_back_after_it(self):
+        b = self.boost()
+        b.on_input(10.0)                                       # our own floor is never taken for the normal minimum
+        b.for_game()
+        self.assertEqual(b.game_note.read_text(), "480000 1512000")
+        self.clocks(1008000, 1200000)
+        b.game_over()
+        self.assertEqual(self.clocks(), (480000, 1512000))
+        self.assertFalse(b.game_note.exists())
+        self.clocks(1008000)                                   # no game was noted: nothing touched
+        b.game_over()
+        self.assertEqual(self.min(), 1008000)
+
+    def test_killed_during_a_game_the_resting_menu_puts_them_back(self):
+        self.boost().for_game()
+        self.clocks(1008000, 1200000)
+        b = self.boost()                                       # the next CartShelf: the game may still run, nothing yet
+        self.assertEqual(self.clocks(), (1008000, 1200000))
+        b.for_game()                                           # another game first: the note still holds the right values
+        self.assertEqual(b.game_note.read_text(), "480000 1512000")
+        b.rest(True, game=True)
+        self.assertEqual(self.clocks(), (1008000, 1200000))
+        b.rest(True)
+        self.assertEqual(self.clocks(), (480000, cpu_boost.REST_TOP_KHZ))       # and the rest cap fits
+        b.on_input(50.0)
+        self.assertEqual(self.clocks(), (FLOOR_KHZ, 1512000))
+        self.assertFalse(b.game_note.exists())
+
+    def test_a_minimum_left_by_a_game_from_outside_goes_back_at_rest(self):
+        b = self.boost()
+        self.clocks(1008000)
+        self.assertEqual(self.boost().normal.read_text(), "480000 1512000")     # (a later start doesn't take it for normal)
+        b.rest(True)
+        self.assertEqual(self.clocks(), (480000, cpu_boost.REST_TOP_KHZ))
+
+    def test_a_left_minimum_is_not_noted_as_right_before_a_game(self):
+        b = self.boost()
+        self.clocks(1008000)
+        b.for_game()
+        b.game_over()
+        self.assertEqual(self.clocks(), (480000, 1512000))
+
+    def test_a_minimum_set_since_power_on_is_someones_choice(self):
+        self.clocks(792000)
+        b = self.boost()
+        b.rest(True)
+        b.for_game()
+        b.game_over()
+        self.assertEqual(self.clocks(), (792000, 1512000))
+
+    def test_nothing_goes_back_beside_a_working_program(self):
+        b = self.boost()
+        self.clocks(1008000)
+        b.others_busy(0.0)
+        self.load(100 * cpu_boost.Boost.HZ, 0)
+        with mock.patch.object(b, "_sane", return_value=True):
+            b.others_busy(2.0)
+            b.rest(True)
+        self.assertEqual(self.min(), 1008000)
+
+    # Two CartShelves at once can't happen (main.single_instance is held before the App and its Boost exist, until the process is
+    # gone: test_a_second_cartshelf_ends_before_it_touches_a_clock). If it ever did, the one that lives on clears up at rest.
+
+    def test_two_overlapping_starts_the_killed_ones_floor_goes_at_rest(self):
+        old = self.boost()
+        new = self.boost()                                     # started, its clean-up done ...
+        old.on_input(10.0)                                     # ... then the old one raises the floor, and is killed: no drop()
+        self.assertEqual(self.min(), FLOOR_KHZ)
+        new.on_input(20.0)                                     # already that high: not the new one's, so never its to lower
+        new.tick(30.0)
+        self.assertEqual(self.min(), FLOOR_KHZ)
+        new.rest(True)
+        self.assertEqual(self.clocks(), (480000, cpu_boost.REST_TOP_KHZ))
+        new.on_input(70.0)
+        new.tick(80.0)
+        self.assertEqual(self.clocks(), (480000, 1512000))     # floor and cap work as ever again
+
+    def test_two_overlapping_starts_the_killed_ones_cap_goes_too(self):
+        old = self.boost()
+        new = self.boost()
+        old.rest(True)                                         # the old one caps after the new one's clean-up, and is killed
+        new.rest(True)
+        self.assertEqual(self.clocks(), (480000, cpu_boost.REST_TOP_KHZ))
+        new.on_input(70.0)
+        self.assertEqual(self.clocks(), (FLOOR_KHZ, 1512000))
+
+    def test_a_start_during_the_others_press_never_takes_the_floor_for_normal(self):
+        old = self.boost()
+        old.on_input(10.0)
+        new = self.boost()                                     # (its clean-up puts the noted minimum back)
+        self.assertEqual((self.min(), new.normal.read_text()), (480000, "480000 1512000"))
+        old.drop()
+        self.assertEqual(self.clocks(), (480000, 1512000))
+
+    def test_a_second_cartshelf_ends_before_it_touches_a_clock(self):
+        import main
+        lock = self.dir / "cartshelf.lock"
+        first = main.single_instance(lock)
+        if first is None:
+            self.skipTest("no file locks here")
+        try:
+            self.assertIs(main.single_instance(lock), False)
+        finally:
+            first.close()
+        second = main.single_instance(lock)                    # free only once the first is gone
+        self.assertTrue(second)
+        second.close()
+        source = (Path(main.__file__)).read_text(encoding="utf-8")
+        self.assertLess(source.index("return ALREADY_RUNNING"), source.index("from cartshelf.app import App"))
+
+    def test_off_the_device_nothing_is_noted(self):
+        b = self.boost(enabled=False)
+        b.for_game()
+        self.assertFalse(b.game_note.exists() or b.normal.exists())
+
     def test_for_app_is_on_only_for_the_sp_on_the_device(self):
         class Cfg:
             profile = "rg34xx-sp"

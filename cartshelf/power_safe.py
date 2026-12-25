@@ -23,6 +23,14 @@ log = logging.getLogger(__name__)
 TOTAL_S = 2.0
 
 
+def step(name: str) -> None:
+    """One line per step, with the seconds since the handheld started (custom.sh's stop part writes the same), so a slow power off
+    shows where its time went."""
+    from .handoff import uptime
+    up = uptime()
+    log.info("power: step %s at %s", name, "?" if up is None else "%.2f" % up)
+
+
 def _one_shot_names() -> set:
     from . import handoff, storage_view
     return set(handoff.JOB_THREADS) | {"art-fetch", "ra-badges", storage_view.THREAD}

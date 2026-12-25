@@ -1,5 +1,6 @@
 """SteamGridDB for the poster picker (2026-12-22): own key only, one game, a few pictures. A fake network; made-up names."""
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -19,9 +20,9 @@ KEY = "not-a-real-key"
 def png(n):
     import io
     import random
-    rnd, s, out = random.Random(n), pygame.Surface((60, 90)), io.BytesIO()
-    for i in range(54):
-        s.fill([rnd.randrange(256) for _ in range(3)], (i % 6 * 10, i // 6 * 10, 10, 10))
+    rnd, s, out = random.Random(n), pygame.Surface((96, 144)), io.BytesIO()
+    for i in range(144):                 # (12 x 12 patches: enough that no two of these look alike to looks.py)
+        s.fill([rnd.choice((0, 255))] * 3, (i % 12 * 8, i // 12 * 12, 8, 12))
     pygame.image.save(s, out, "x.png")
     return out.getvalue()
 
@@ -41,6 +42,12 @@ class Net:
             return 200, png(int(url.rsplit("/", 1)[1].split(".")[0]))
         path = url[len(sgdb_art.API):]
         data = next(v for k, v in self.answers.items() if path.startswith(k))
+        if "search/" not in path:
+            want = re.search("dimensions=([^&]*)", path)[1].split(",")
+            data = [p for p in data if p.get("dim", "600x900" if "grids/" in path else "1920x620") in want]
+            page = int(re.search("&page=(\\d+)", path)[1])
+            total, data = len(data), data[page * 50:page * 50 + 50]
+            return self.status, json.dumps({"success": True, "page": page, "limit": 50, "total": total, "data": data}).encode()
         return self.status, json.dumps({"success": True, "data": data}).encode()
 
 
@@ -75,12 +82,75 @@ class Tests(unittest.TestCase):
                   heroes=[item(n) for n in range(40, 60)])
         found = self.fetch(net).found
         labels = [art_kinds.label(k) for k in sorted(found, key=art_kinds.order)]
-        self.assertEqual((labels[0], len(labels)), ("Fan-made poster", sgdb_art.POSTERS + sgdb_art.BACKGROUNDS))
-        self.assertEqual(labels[-1], f"Fan-made background {sgdb_art.BACKGROUNDS}")
+        posters, backgrounds = (sgdb_art.KINDS[k][3] for k in ("sgdb-grid", "sgdb-hero"))
+        self.assertEqual((labels[0], len(labels)), ("Fan-made poster", posters + backgrounds))
+        self.assertEqual(labels[-1], f"Fan-made background {backgrounds}")
         pictures = [int(u.rsplit("/", 1)[1].split(".")[0]) for u, _ in net.calls if "cdn2" in u]
         self.assertEqual(pictures[:3], [29, 28, 27])
         self.assertFalse([u for u, _ in net.calls if "/game/7" in u])
         self.assertTrue(all(poster_pick.allowed(k) for k in found))
+
+    def search(self, net, names=("Sky Quest",)):
+        return sgdb_art.Search(sgdb_art.Client(KEY, get=net, sleep=lambda s: None), list(names))
+
+    def test_every_picture_can_be_reached_once_best_first(self):
+        net = Net(games=[{"id": 1, "name": "Sky Quest"}], grids=[item(n) for n in range(212, 0, -1)] + [item(n, dim="512x512") for n in range(300, 310)])
+        search = self.search(net)
+        first = list(search.batch())
+        self.assertEqual([k for k, _d, _u in first].count("sgdb-square"), 8)
+        self.assertEqual(search.count(("sgdb-grid",)), (12, 212))
+        self.assertLess(len([u for u, _ in net.calls if "/api/" in u]), 6)       # (one page of each list: the rest isn't asked for yet)
+        got = [u for k, _d, u in first if k == "sgdb-grid"]
+        while not search.ended(("sgdb-grid",)):
+            got += [u for _k, _d, u in search.batch(("sgdb-grid",))]
+        self.assertEqual(got, [f"https://cdn2.steamgriddb.com/{n}.png" for n in range(212, 0, -1)])
+        self.assertEqual(search.count(("sgdb-grid",)), (212, 212))
+        self.assertFalse(search.ended())                                           # (two squares are left)
+        self.assertEqual(list(search.batch(("sgdb-hero",))), [])
+
+    def test_one_carts_first_batch_is_only_of_the_types_that_fit_it(self):
+        net = Net(games=[{"id": 1, "name": "Sky Quest"}], grids=[item(n) for n in range(60)] + [item(n, dim="512x512") for n in range(100, 160)])
+        got = list(self.search(net).batch(("sgdb-square",)))
+        self.assertEqual([k for k, _d, _u in got], ["sgdb-square"] * sgdb_art.FIRST)
+        self.assertFalse([u for u, _ in net.calls if "600x900" in u])
+
+    def test_without_a_count_a_full_page_asks_for_the_next_and_the_same_page_again_ends_it(self):
+        pages = []
+
+        def get(url, headers):
+            if "search/" in url:
+                return 200, json.dumps({"data": [{"id": 1, "name": "Sky Quest"}]}).encode()
+            if "/api/" not in url:
+                return 200, png(1)
+            pages.append(url)
+            return 200, json.dumps({"data": [item(n) for n in range(50)]}).encode()
+        search = self.search(get)
+        list(search.batch())
+        while not search.ended(("sgdb-grid",)):
+            list(search.batch(("sgdb-grid",)))
+        self.assertEqual(len([u for u in pages if "600x900" in u]), 2)
+
+    def test_the_small_previews_are_fetched_and_the_full_address_kept(self):
+        thumb = "https://cdn2.steamgriddb.com/77.jpg"
+        net = Net(games=[{"id": 1, "name": "Sky Quest"}], grids=[item(5, thumb=thumb), item(4, thumb="https://elsewhere.example/4.jpg")])
+        job = self.fetch(net)
+        self.assertEqual(sorted(job.full.values()), ["https://cdn2.steamgriddb.com/4.png", "https://cdn2.steamgriddb.com/5.png"])
+        self.assertEqual([u for u, _ in net.calls if "/api/" not in u], [thumb, "https://cdn2.steamgriddb.com/4.png"])
+
+    def test_the_next_batch_goes_on_from_the_first_and_a_refusal_ends_it(self):
+        from cartshelf.scraper import MoreFanMade
+        net = Net(games=[{"id": 1, "name": "Sky Quest"}], grids=[item(n) for n in range(1, 61)])
+        first = self.fetch(net)
+        had = set(first.found)
+        more = MoreFanMade(first, ("sgdb-grid",))
+        more.run()
+        self.assertEqual(len(set(more.found) - had), sgdb_art.MORE)
+        self.assertTrue(more.finished)
+        more.fan_made.client._get = lambda url, headers: (429, b"")
+        last = MoreFanMade(more, ("sgdb-grid",))
+        last.run()
+        self.assertTrue(last.fan_made.ended())
+        self.assertIn("too many requests", last.message)
 
     def test_never_adult_joke_flashing_animated_or_valve_branded(self):
         bad = [item(1, nsfw=True), item(2, humor=True), item(3, epilepsy=True), item(8, tags=["humor"]), item(4, mime="image/webp"), item(776125),
@@ -94,7 +164,7 @@ class Tests(unittest.TestCase):
     def test_posters_with_the_logo_come_first(self):
         grids = [item(9, style="no_logo"), item(2, style="alternate"), item(5, style="alternate"), item(7, style="no_logo")]
         net = Net(games=[{"id": 1, "name": "Sky Quest"}], grids=grids)
-        list(sgdb_art.Client(KEY, get=net, sleep=lambda s: None).pictures(["Sky Quest"]))
+        list(self.search(net).batch())
         self.assertEqual([int(u.rsplit("/", 1)[1][0]) for u, _ in net.calls if "cdn2" in u], [5, 2, 9, 7])
 
     def test_other_answers_do_not_blame_the_key(self):
@@ -125,8 +195,9 @@ class Tests(unittest.TestCase):
 
     def test_closing_the_picker_stops_it(self):
         net = Net(games=[{"id": 1, "name": "Sky Quest"}], grids=[item(5), item(6)])
-        client = sgdb_art.Client(KEY, get=net, sleep=lambda s: None, stopped=lambda: any("cdn2" in u for u, _ in net.calls))
-        self.assertEqual(len(list(client.pictures(["Sky Quest"]))), 1)
+        search = self.search(net)
+        search.client.stopped = lambda: any("cdn2" in u for u, _ in net.calls)
+        self.assertEqual(len(list(search.batch())), 1)
 
     def test_too_many_requests_ends_it_at_once(self):
         net = Net(games=[{"id": 1, "name": "Sky Quest"}], grids=[item(5), item(6)], heroes=[item(7)])
@@ -141,7 +212,7 @@ class Tests(unittest.TestCase):
 
     def test_says_who_asks_and_searches_a_few_names_at_most(self):
         net = Net()
-        list(sgdb_art.Client(KEY, get=net, sleep=lambda s: None).pictures(["One", "Two", "Three", "Four", "Five"]))
+        list(self.search(net, ["One", "Two", "Three", "Four", "Five"]).batch())
         self.assertEqual(len(net.calls), sgdb_art.NAMES)
         self.assertTrue(all(h["User-Agent"].startswith("CartShelf/") for _u, h in net.calls))
 

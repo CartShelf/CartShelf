@@ -151,6 +151,7 @@ CTL_HELP = {
     "pick": "Press A, then the button it should act as.",
     "reset": "Every button back to what it was. Press A.",
     "dpad": "The D-pad stays as it is. Any other button can act as a D-pad way.",
+    "next_start": "Changed. This game takes it the next time it starts.",
     "own": "This game has its own Controls page in its menu, so its buttons are changed there.",
     "hold": "Press A, then the button to hold: L1, R1, L2 or R2. Only when the game starts from CartShelf.",
     "press_hold": "Press L1, R1, L2 or R2. A button another row holds: the two swap MENU cancels.",
@@ -490,6 +491,8 @@ class Menu(_Plain):
                     self.ctl["speed"] = self.ctl.get("speed_default", self.ctl["speed"])
                 if (self.ctl["map"], self.ctl.get("holds"), self.ctl.get("toggles"), self.ctl.get("speed")) == was:
                     return None
+                if self.ctl["map"] != was[0]:
+                    self._ctl_pending()
                 return ("ctl", self.ctl)
             if c in ("scope", "speed"):
                 return None
@@ -538,7 +541,13 @@ class Menu(_Plain):
         else:
             m[self.csel] = name
         self.ctl["map"] = m
+        self._ctl_pending()
         return ("ctl", self.ctl)
+
+    def _ctl_pending(self) -> None:
+        """A changed button with no layer under this game (watcher: "live"): the tab says it comes at the next start."""
+        if not self.ctl.get("live", True):
+            self.ctl["pending"] = True
 
     def ctl_help(self) -> str:
         """The Controls tab's line under the drawing (a key of CTL_HELP, or "press_<button>" / "none_<button>")."""
@@ -560,6 +569,8 @@ class Menu(_Plain):
             return f"press_{c}"
         if c in ("scope", "reset"):
             return c
+        if self.ctl.get("pending"):
+            return "next_start"
         gone = missing(self.ctl.get("map") or {})
         return f"none_{gone[0]}" if gone else "pick"
 

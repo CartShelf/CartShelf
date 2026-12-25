@@ -179,7 +179,7 @@ def open_for(app, i: int) -> bool:
 
 
 OVER = ("menu", "page", "switcher", "resume_prompt", "studio", "search", "entry", "wizard", "desk_editor", "kiosk_screen", "combo_entry", "code_entry", "lock_shown",
-        "loading", "scanning", "filter_pick", "_spin")
+        "loading", "scanning", "filter_pick", "_spin", "poster_pick")
 
 
 def by_remote(app) -> bool:

@@ -188,10 +188,15 @@ def alive(pids, proc: str = "/proc") -> list:
     return [p for p in pids if os.path.exists(os.path.join(proc, str(p)))]
 
 
+def runs(pid, proc: str = "/proc") -> bool:
+    """In /proc and not a zombie: one that has ended but that its parent hasn't collected yet has nothing left to save."""
+    return os.path.exists(os.path.join(proc, str(pid))) and not in_state([pid], "Z", proc)
+
+
 def close(t: dict, tree: list, kill=os.kill, alive=None, wait_s: float = 4.0, sleep=time.sleep) -> None:
     """Close the game as Knulli's emukill does: TERM to everything under the launcher, deepest first, then kill -9 to what is still
     there after `wait_s`. The launcher itself ends when its game does."""
-    alive = alive or (lambda p: os.path.exists(f"/proc/{p}"))
+    alive = alive or runs
     under = list(reversed(tree[1:]))
     send(under, SIGCONT, kill)                 # a stopped process can't act on TERM
     send(under, SIGTERM, kill)

@@ -174,7 +174,7 @@ class Hidden:
 
     def restore(self, sys_input: str = "/sys/class/input") -> None:
         for path, rdev, mode, uid, gid in self.nodes:
-            if os.path.exists(path):
+            if not make_room(path):
                 continue
             os.mknod(path, mode, rdev)
             try:
@@ -186,6 +186,23 @@ class Hidden:
 
     def note(self) -> str:
         return "; ".join(f"mknod {p} c {os.major(r)} {os.minor(r)}; chmod {m & 0o777:o} {p}" for p, r, m, _u, _g in self.nodes)
+
+
+def make_room(path: str) -> bool:
+    """True when the pad's node has to be made again. A plain file in its place goes first: a program that opens the hidden node to
+    write to it (a test script's key press) makes one, and the pad would stay away until a reboot."""
+    import stat
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError:
+        return True
+    if not stat.S_ISREG(mode):
+        return False
+    try:
+        os.unlink(path)
+    except OSError:
+        return False
+    return True
 
 
 def announce(name: str, sys_input: str = "/sys/class/input", action: str = "add") -> None:
@@ -215,7 +232,7 @@ def restore_missing(dev: str = "/dev/input", sys_input: str = "/sys/class/input"
         if not (name.startswith("event") or name.startswith("js")):
             continue
         path = os.path.join(dev, name)
-        if os.path.exists(path):
+        if not make_room(path):
             continue
         try:
             with open(os.path.join(sys_input, name, "dev")) as f:
@@ -554,6 +571,82 @@ def end(data: str, wait_s: float = 2.0, log=lambda line: None) -> bool:
     return ran
 
 
+def in_use(data: str) -> bool:
+    """A game may still need the layer: another CartShelf runs (its lock is held) or a process with a game's mark is alive."""
+    from . import leftovers
+    try:
+        import fcntl
+        with open(os.path.join(str(data), "cartshelf.lock"), "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (OSError, ImportError):
+        return True
+    return any(not _only_ours(pid) for pid, _name in leftovers.find(leftovers.ANY))
+
+
+def _only_ours(pid: int, proc: str = "/proc") -> bool:
+    """A marked process that is no game: the button layer itself, or the game log's wrapper once the game under it has ended (it
+    writes its report for up to ~10 s more; SP 4 2026-12-24: that was taken for a running game and the pad stayed hidden)."""
+    try:
+        with open(os.path.join(proc, str(pid), "cmdline"), "rb") as f:
+            argv = [os.path.basename(a) for a in f.read().split(b"\0")[:5]]
+    except OSError:
+        return True                                      # (it has just ended)
+    if b"cartshelf.ingame.remap" in argv:
+        return True
+    if b"gamelog.py" not in argv and b"cartshelf.gamelog" not in argv:
+        return False
+    from .leftovers import _stat
+    for d in os.listdir(proc):
+        if d.isdigit():
+            f = _stat(d, proc)
+            if len(f) > 1 and f[1] == str(pid) and f[0] not in "ZX":
+                return False                             # the game still runs under it
+    return True
+
+
+def wait_unused(data: str, secs: float = 2.0) -> bool:
+    """in_use() has become False within `secs` (a game's last process may still be on its way out)."""
+    import time
+    end = time.monotonic() + secs
+    while in_use(data):
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.2)
+    return True
+
+
+IN_USE = 3               # `--end idle`: a game may still need the layer; the start loop then asks again beside CartShelf (`--end late`)
+LATE_S = 300.0
+
+
+def layer_pid(data: str):
+    """The running layer's pid by its mark, or None."""
+    try:
+        with open(os.path.join(_folder(data), PID)) as f:
+            pid = int(f.read().strip())
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return pid if b"cartshelf.ingame.remap" in f.read() else None
+    except (OSError, ValueError):
+        return None
+
+
+def end_late(data: str, secs: float = LATE_S, every: float = 1.0) -> bool:
+    """A layer that was still in use when CartShelf started: ended as soon as no game's process is left, with CartShelf running
+    (SP 4 2026-12-24: a game that closed slowly after a heat stop; nothing asked again, and the next game found no pad). Only
+    that very layer: a game started meanwhile has its own."""
+    import time
+    from . import leftovers
+    old, end_at, free = layer_pid(data), time.monotonic() + secs, 0
+    while old is not None and time.monotonic() < end_at:
+        time.sleep(every)
+        if layer_pid(data) != old:
+            return False                                     # it ended by itself, or a new game has a new one
+        free = 0 if any(not _only_ours(pid) for pid, _name in leftovers.find(leftovers.ANY)) else free + 1
+        if free >= 2:                                        # (twice: not just between two of a game's processes)
+            return end(data)
+    return False
+
+
 def main(argv=None) -> int:
     """python3 -S -m cartshelf.ingame.remap --data DIR: the layer with layer-map.json's mapping until SIGTERM."""
     import signal
@@ -562,9 +655,19 @@ def main(argv=None) -> int:
     opts = dict(zip(argv[::2], argv[1::2]))
     data = opts.get("--data")
     if not data:
-        print("usage: python3 -m cartshelf.ingame.remap --data DIR [--end now]", file=sys.stderr)
+        print("usage: python3 -m cartshelf.ingame.remap --data DIR [--end now|idle|late]", file=sys.stderr)
         return 2
     if "--end" in opts:                    # the start loop after a game: end a layer still up, put back what it couldn't
+        if opts["--end"] == "idle":        # ... or before CartShelf starts: one left by a CartShelf killed hard, never a running game's
+            if not wait_unused(data):
+                return IN_USE if layer_pid(data) is not None else 0
+            if end(data):
+                print("button layer left over from a game: ended, the pad is back")
+            return 0
+        if opts["--end"] == "late":
+            if end_late(data):
+                print("button layer left over from a game that closed slowly: ended, the pad is back")
+            return 0
         end(data)
         return 0
     logf = os.path.join(str(data), "ingame.log")     # (the watcher's log: watcher.LOG_NAME in the data folder)

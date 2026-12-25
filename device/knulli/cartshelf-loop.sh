@@ -46,6 +46,8 @@ H="$DATA/handoff"
 OFF="$DATA/handoff-off"
 SHOWN="$TMP/cartshelf_first_frame"   # CartShelf's first frame after a game (in RAM: it can be written with the card full or read-only)
 HUNG="$TMP/cartshelf_hung"           # a hang after a game since power-on (the second one turns the handoff off)
+GO="$TMP/cartshelf_go.$$"            # after a game: the CartShelf started early may go on (start_early)
+EARLY_KB=${CARTSHELF_EARLY_KB:-200000}
 LOG="$DATA/boot.log"
 
 log() {
@@ -61,6 +63,33 @@ watch_start() {   # the in-game menu's watcher beside the game (none when the ap
 		"$PY" -S -m cartshelf.ingame.watcher --data "$DATA" < /dev/null > /dev/null 2>&1 &   # -S: no site packages (less memory)
 	fi
 	wpid=$!
+}
+
+layer_wait() {   # the button layer (every game but own-controls ones, owner 12-18) up before the game opens the pad, so it finds
+	# only the copy; then run.sh / plain.sh name the copy where they name the real pad's node (hidden while the layer runs)
+	[ -n "$wpid" ] && [ -z "$WATCH" ] || return 0   # (tests' fake watchers make no layer)
+	i=0
+	while [ $i -lt 25 ]; do
+		[ -f "$DATA/ingame/layer-ready" ] && break
+		[ -f "$DATA/ingame/layer-none" ] && return 0
+		kill -0 "$wpid" 2>/dev/null || return 0
+		sleep 0.1 2>/dev/null || sleep 1
+		i=$((i + 1))
+	done
+	copy=$(cat "$DATA/ingame/layer-ready" 2>/dev/null)
+	if [ -z "$copy" ]; then
+		log "button layer not ready after 2.5 s: the game starts anyway"
+		return 0
+	fi
+	for f in "$H/run.sh" "$H/plain.sh"; do
+		[ -f "$f" ] || continue
+		for p in $(grep -o '/dev/input/event[0-9]*' "$f" | sort -u); do
+			if [ ! -e "$p" ]; then
+				sed -i "s#$p\([^0-9]\|\$\)#$copy\1#g" "$f"
+				log "launch: $p -> the layer's copy $copy"
+			fi
+		done
+	done
 }
 
 watch_stop() {   # TERM: the watcher always gives the game, the pad and the screen back first
@@ -85,6 +114,23 @@ watch_stop() {   # TERM: the watcher always gives the game, the pad and the scre
 			"$PY" -S -m cartshelf.ingame.layer --off < /dev/null > /dev/null 2>&1
 		fi
 	fi
+}
+
+layer_back() {   # CartShelf and its menu watcher killed hard during a game ("Stay open"; SP 4, 2026-12-24): the button layer, a process
+	# of its own, ran on with the real pad hidden, and nothing ended it once the game was over. Asked before CartShelf starts and
+	# after it ended; never while a game or another CartShelf runs (remap.py). Nothing starts when no layer was left.
+	[ -f "$DATA/ingame/layer.pid" ] && [ -f "$APP/cartshelf/ingame/remap.py" ] || return 0
+	local out
+	out=$("$PY" -S -m cartshelf.ingame.remap --data "$DATA" --end idle < /dev/null 2>/dev/null)
+	if [ $? = 3 ]; then      # a game is still closing (SP 4, 2026-12-24, after a heat stop): asked again beside CartShelf until it is gone
+		log "button layer left over, but a game still runs: asked again until it has ended"
+		(
+			out=$("$PY" -S -m cartshelf.ingame.remap --data "$DATA" --end late < /dev/null 2>/dev/null)
+			[ -n "$out" ] && log "$out"
+		) < /dev/null > /dev/null 2>&1 &
+	fi
+	[ -n "$out" ] && log "$out"
+	return 0
 }
 
 leftovers() {   # the game's processes still running after it ended (its own mark, CARTSHELF_GAME, in their environment):
@@ -116,6 +162,18 @@ orphans() {   # $1 = CartShelf's exit code. After it ended with an error, a game
 	return 0
 }
 
+closed_after_all() {   # CartShelf crashed (a signal of its own) after it had saved everything and noted how it was about to end
+	# (cartshelf/ending.py, 2026-12-25): `code` becomes that, so a game that was being started still starts. Once per end: the note
+	# goes at each start and here, and without the note, or with anything else in it, the crash counts as before.
+	local want
+	case "$code" in 132|134|135|136|139) ;; *) return 0 ;; esac
+	want=$(cat "$H/closing" 2>/dev/null)
+	rm -f "$H/closing"
+	case "$want" in 0|75|76|143) ;; *) return 0 ;; esac
+	log "CartShelf crashed while closing (exit $code), everything was saved: going on as after exit $want"
+	code=$want
+}
+
 clocks_back() {   # CartShelf ended without putting its CPU values back (killed, a segfault: its notes are still in TMP): done here, so
 	# EmulationStation and its games don't run on under the rest cap (cartshelf/cpu_boost.py; a new CartShelf does the same itself).
 	# Only while the value still looks like ours: a maximum at or under the rest cap's ceiling, a minimum above the noted one.
@@ -134,6 +192,28 @@ clocks_back() {   # CartShelf ended without putting its CPU values back (killed,
 		fi
 		rm -f "$TMP/cartshelf_cpu_floor"
 	fi
+	return 0
+}
+
+game_clocks_back() {   # $1 = when. After a game, however it ended: the CPU's lowest and highest speed noted just before it
+	# (cartshelf/cpu_boost.py, for_game). SP 6 2026-12-23: a port's launcher, ended by the in-game menu's Quit, left the lowest at
+	# 1008 MHz for hours. The kernel refuses a maximum under the minimum: whichever makes room goes first. No note: nothing touched.
+	local low top a b n="$TMP/cartshelf_game_clocks"
+	[ -f "$n" ] || return 0
+	read -r low top < "$n"
+	a=$(cat "$CPU/scaling_min_freq" 2>/dev/null); b=$(cat "$CPU/scaling_max_freq" 2>/dev/null)
+	if [ "$low" -gt 0 ] 2>/dev/null && [ "$top" -ge "$low" ] 2>/dev/null && [ "$a" -gt 0 ] 2>/dev/null && [ "$b" -gt 0 ] 2>/dev/null; then
+		if [ "$a $b" != "$low $top" ]; then
+			if [ "$low" -gt "$b" ]; then
+				echo "$top" > "$CPU/scaling_max_freq"; echo "$low" > "$CPU/scaling_min_freq"
+			else
+				echo "$low" > "$CPU/scaling_min_freq"; echo "$top" > "$CPU/scaling_max_freq"
+			fi 2>/dev/null
+			log "CPU clocks put back $1: $low-$top kHz (were left at $a-$b)"
+			[ "$(cat "$CPU/scaling_min_freq" "$CPU/scaling_max_freq" 2>/dev/null | tr '\n' ' ')" = "$low $top " ] || return 0   # (kept: CartShelf tries again)
+		fi
+	fi
+	rm -f "$n"
 	return 0
 }
 
@@ -165,10 +245,30 @@ kstamp() {
 after_game_note() {   # $1 = kstamp before the game, $2 = its exit code: the memory left and the kernel's out-of-memory lines since
 	local m line
 	m=$(avail)
-	log "the game ended (exit $2)${m:+: $(( m / 1024 )) MB available}"
+	log "the game ended (exit $2)${m:+: $(( m / 1024 )) MB available}${early:+, CartShelf started early}"
 	$DMESG 2>/dev/null | awk -v t0="$1" '/^\[ *[0-9]+\.[0-9]+\]/ { s = $0; sub(/^\[ */, "", s); sub(/\].*/, "", s)
 		if (s + 0 > t0 + 0 && tolower($0) ~ /out of memory|oom-kill|oom_reaper|killed process/) print }' | tail -n 4 |
 	while IFS= read -r line; do log "kernel during the game: $line"; done
+}
+
+start_early() {   # The game is over: CartShelf's program is read while the loop still cleans up (main.py, wait_for_go: imports only, until the
+	# file $GO is there; it ends by itself when this loop does). Not with little memory: a game's leftovers may still hold theirs.
+	# Sets early to its pid. Whatever goes wrong with it, start_cartshelf starts one as ever.
+	local m
+	early=""
+	rm -f "$GO"
+	[ ! -e "$TMP/shutdown.please" ] && [ ! -e "$TMP/restart.please" ] || return 0
+	m=$(avail)
+	[ -n "$m" ] && [ "$m" -ge "$EARLY_KB" ] || return 0
+	CARTSHELF_GO="$GO" CARTSHELF_READ="$DATA/cache" CARTSHELF_FIRST_FRAME="$SHOWN" CARTSHELF_HANDOFF=$handoff CARTSHELF_AFTER_GAME=1 "$PY" main.py <&0 &
+	early=$!
+}
+
+early_off() {   # it isn't wanted after all
+	[ -n "$early" ] || return 0
+	kill "$early" 2>/dev/null
+	wait "$early" 2>/dev/null
+	early=""
 }
 
 start_cartshelf() {   # $1 = handoff, $2 = after a game. Sets hung=1 when, after a game, no first frame came within FIRST_FRAME_S
@@ -178,8 +278,19 @@ start_cartshelf() {   # $1 = handoff, $2 = after a game. Sets hung=1 when, after
 		return $?
 	fi
 	rm -f "$H/first-frame" "$SHOWN"
-	CARTSHELF_FIRST_FRAME="$SHOWN" CARTSHELF_HANDOFF=$1 CARTSHELF_AFTER_GAME=1 "$PY" main.py <&0 &
-	local pid=$! waited=0 n
+	local pid="$early" waited=0 n
+	early=""
+	if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && : > "$GO"; then
+		:                                 # (started while the loop cleaned up: it goes on now)
+	else
+		if [ -n "$pid" ]; then
+			kill "$pid" 2>/dev/null
+			wait "$pid" 2>/dev/null
+			log "CartShelf's early start ended by itself (exit $?): started again"
+		fi
+		CARTSHELF_FIRST_FRAME="$SHOWN" CARTSHELF_HANDOFF=$1 CARTSHELF_AFTER_GAME=1 "$PY" main.py <&0 &
+		pid=$!
+	fi
 	while [ ! -e "$SHOWN" ] && [ ! -e "$H/first-frame" ] && kill -0 "$pid" 2>/dev/null; do
 		if [ "$waited" -ge "$FIRST_FRAME_S" ]; then
 			hung=1
@@ -191,27 +302,34 @@ start_cartshelf() {   # $1 = handoff, $2 = after a game. Sets hung=1 when, after
 			done
 			kill -9 "$pid" 2>/dev/null
 			wait "$pid" 2>/dev/null
+			rm -f "$GO"
 			return 1
 		fi
 		sleep 1
 		waited=$((waited + 1))
 	done
-	rm -f "$H/first-frame" "$SHOWN"
+	rm -f "$H/first-frame" "$SHOWN" "$GO"
 	wait "$pid"
 }
 
 [ -f "$OFF" ] && [ "$APP/main.py" -nt "$OFF" ] && rm -f "$OFF" && log "a newer CartShelf: games are handed over again"
 
 rm -f "$H/playing" "$H/exit-pressed"      # (left by a power cut during a game)
+early=""
 after=0
 cd "$APP" || exit 1
+layer_back
 while :; do
 	if [ -f "$OFF" ]; then handoff=0; else handoff=1; fi
 	began=$(up)
+	rm -f "$H/closing"
 	start_cartshelf "$handoff" "$after"
 	code=$?
-	clocks_back
+	[ "$hung" = 1 ] || closed_after_all
+	[ "$code" = 77 ] || clocks_back       # (77: another CartShelf runs, and the notes are that one's)
 	[ "$hung" = 1 ] || orphans "$code"
+	[ "$code" = 75 ] || layer_back
+	case "$code" in 75|77|137|143) ;; *) game_clocks_back "after CartShelf ended" ;; esac   # (75: the game comes now; the others: one may play on)
 	if [ "$hung" = 1 ]; then              # the old way once (no record: it may be what it hung on); later games as ever
 		mkdir -p "$H" && mv -f "$H/place.json" "$H/place.failed.json" 2>/dev/null
 		if [ -e "$HUNG" ]; then           # the second time since power-on: games stay inside CartShelf, as when it didn't come back
@@ -232,7 +350,9 @@ while :; do
 		rm -f "$H/exit-pressed"
 		echo "$$" > "$H/playing"          # game-exit-key.sh: a MENU + START press during the game leaves exit-pressed
 		tok="$$-$(secs "$(up)")-$RANDOM"   # this game's mark, inherited by everything it starts (leftovers)
+		rm -f "$DATA/ingame/layer-ready" "$DATA/ingame/layer-none"
 		watch_start
+		layer_wait
 		CARTSHELF_GAME="$tok" /bin/bash "$H/run.sh"
 		gc=$?
 		g1=$(up)
@@ -247,8 +367,10 @@ while :; do
 			gc=$?
 			g1=$(up)
 		fi
+		start_early
 		watch_stop                        # (after a Quit from the in-game menu it ends once its close sweep is done)
 		leftovers "$tok"
+		game_clocks_back "after the game"
 		rm -f "$H/playing" "$H/exit-pressed"
 		printf 'code=%s start=%s end=%s%s%s\n' "$gc" "$g0" "$g1" "${mem:+ avail=$mem}" "$forced" > "$H/result.part" && mv -f "$H/result.part" "$H/result"
 		after_game_note "$k0" "$gc"
@@ -258,6 +380,7 @@ while :; do
 		fi
 		if [ -e "$TMP/shutdown.please" ] || [ -e "$TMP/restart.please" ]; then
 			log "the game ended for a power off / restart: CartShelf isn't started again"
+			early_off
 			exit 0
 		fi
 		after=1

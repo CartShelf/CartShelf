@@ -215,7 +215,8 @@ def probe(kernel=None, fb_sys: str = FB_SYS, saved: str | None = None, disp: str
     /dev/disp must exist, the screen's own layer must read back on, at 0,0 and as big as fb0's visible mode (a rotated or scaled
     panel, e.g. a portrait panel turned in software, is not: fb0 for those), fb0 not rotated, then one real opening: ION buffer,
     a fully transparent SET on, off, freed (nothing shows). {"ok": True, "w", "h"} or {"ok": False, "why"}, plus "key" (the
-    fingerprint). Kept in `saved` (CartShelf's data folder) for this board + screen, else in /tmp for this boot; `forget` drops it
+    fingerprint). A "no" is kept only when it is about the board or the screen ("lasting"): SP 4 kept one from 2026-12-19 to 12-24
+    because the memory for the picture wasn't free that once ("ION alloc ... failed"); older saved ones are asked again. Kept in `saved` (CartShelf's data folder) for this board + screen, else in /tmp for this boot; `forget` drops it
     after a later failure, so the next opening asks again."""
     import json
     path = saved or PROBE_FILE
@@ -223,11 +224,15 @@ def probe(kernel=None, fb_sys: str = FB_SYS, saved: str | None = None, disp: str
     try:
         with open(path, encoding="utf-8") as f:
             got = json.load(f)
-        if isinstance(got, dict) and "ok" in got and got.get("key") == key:
+        if isinstance(got, dict) and got.get("key") == key and (got.get("ok") or got.get("lasting")):
             return got
     except (OSError, ValueError):
         pass
     got = dict(_probe(kernel, fb_sys, disp), key=key)
+    if not got["ok"] and not got.get("lasting"):               # no memory free just now, the layer in use ...: said, never kept
+        forget(saved)
+        log.info("layer probe (%s): fb0 this time: %s", key, got.get("why"))
+        return got
     try:
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -252,7 +257,7 @@ def forget(saved: str | None = None) -> None:
 
 def _probe(kernel, fb_sys: str, disp: str) -> dict:
     if kernel is None and not os.path.exists(disp):
-        return {"ok": False, "why": "no %s (not an Allwinner display engine)" % disp}
+        return {"ok": False, "lasting": True, "why": "no %s (not an Allwinner display engine)" % disp}
     try:
         k = kernel if kernel is not None else Kernel()
     except Exception as exc:                                 # noqa: BLE001
@@ -264,8 +269,9 @@ def _probe(kernel, fb_sys: str, disp: str) -> dict:
         return {"ok": False, "why": "the screen layer can't be read: %s" % exc}
     x, y, sw, sh = scr["screen_win"]
     fb = _fb_size(fb_sys)
-    why = None
+    why, lasting = None, True
     if not (scr["enable"] and scr["mode"] == 0):
+        lasting = False                                      # (a blank screen, a video: another time it may be)
         why = "the screen isn't on ch%d lyr%d as a buffer" % (SCREEN_CH, SCREEN_LYR)
     elif (x, y) != (0, 0):
         why = "the screen layer starts at %d,%d" % (x, y)
@@ -275,7 +281,7 @@ def _probe(kernel, fb_sys: str, disp: str) -> dict:
         why = "fb0 is rotated (%d)" % _fb_rotate(fb_sys)
     if why:
         _close_kernel(k)
-        return {"ok": False, "why": why}
+        return {"ok": False, "why": why, "lasting": lasting}
     try:
         lay = Layer.open(kernel=k)                            # (refuses if ch0 lyr0 is in use, the size is odd, ION says no ...)
     except LayerError as exc:

@@ -819,7 +819,7 @@ class PaintTests(Base):
             self.app.cfg.motion = lv
             self.app.renderer._studio_cart.clear()
             self.app.studio.action("right")
-            self.assertEqual(self.st._own()["colour"], studio.SHELL_COLOURS[self.st.grid][1])      # saved at once
+            self.assertEqual(studio.shells.resolve(self.st.theme, self.st.game)[0], studio.SHELL_COLOURS[self.st.grid][1])      # shown at once
             self.assertFalse(self.st.busy)                               # buttons go on working
             self.assertTrue(self.app._small_motion)
             first = self.draw()

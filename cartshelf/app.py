@@ -194,7 +194,7 @@ def _night_light_free(app) -> bool:
 
 START_IMPORTS = ("self_update", "whats_new", "update_check", "port_store_ui", "port_store", "fail_screen",
                  "studio", "console_editor",      # (the Systems page's hints ask console_editor: its first frame imported both)
-                 "port_origins", "scraper")       # (Download art by itself, 20 s after the start: http and ssl, on a frame of a moving shelf)
+                 "port_origins", "scraper", "gamelog")       # (Download art by itself, 20 s after the start: http and ssl, on a frame of a moving shelf)
 
 
 START_IMPORTS_AFTER_S = 0.4   # the first frames first: the imports wait this long (SP 4 2026-12-19, round 3: they took CPU from the first frames)
@@ -340,6 +340,8 @@ class App:
             self._first_frame.set()
         poster_look.after_first_frame(self._first_frame)   # (SP 6 t1: making 4 posters in the first frame's time: 234 ms vs 81)
         self._quiet_steps, self._quiet_lib = [], None   # its result swapped in a piece per update (_finish_quiet_scan)
+        from . import gone
+        self.gone = gone.Watch()                   # games whose file is gone leave the shelf on screen (gone.py)
         self.video = None          # the video snap playing (video.Player), see _update_video
         self._clip_done = None     # the game whose preview had its minute (CLIP_MAX_S): label art until another is picked
         self.last_press = time.monotonic()   # the last real press: idle heat (long_idle) and rest mode (rest.py) count from it
@@ -1223,7 +1225,12 @@ class App:
                     self._start_quiet_scan(after_first_frame=True)
                 return
         began = time.monotonic()
-        self.library = scan(roms, labels, sources=self.sources, systems=self.scan_systems)
+        from . import gone
+        new = scan(roms, labels, sources=self.sources, systems=self.scan_systems)
+        if gone.keep_old(self.library, new, roms):
+            log.warning("rescan: no game file found at all, the card? The library stays as it was")
+            return
+        self.library = new
         library_cache.save(cache, self.library, roms, labels)
         self._scan_report(self.library, time.monotonic() - began)
         self._library_changed(initial)
@@ -1385,6 +1392,11 @@ class App:
                     threading.current_thread().name = "quiet-rescan"
                 began = time.monotonic()
                 new = scan(roms, labels, sources=sources, systems=systems, breathe=self._breather(most=10.0))
+                from . import gone
+                if gone.keep_old(quiet["base"], new, roms):
+                    log.warning("background rescan: no game file found at all, the card? The library stays as it was")
+                    quiet["done"] = True
+                    return
                 library_cache.save(cache, new, roms, labels)
                 self._scan_report(new, time.monotonic() - began)
                 old_sig, new_sig = library_cache.signature(quiet["base"]), library_cache.signature(new)
@@ -2167,6 +2179,8 @@ class App:
         log.info("remote launch: %s", game.path)
         self.menu = None             # close whatever is open: the game takes the screen
         self.search = None
+        from . import poster_pick
+        poster_pick.leave(self)      # (a poster's game being picked: close_desk_editor then keeps the wall as it is)
         self.page = self.resume_prompt = self.switcher = self.filter_pick = self.combo_entry = None
         self.close_desk_editor()
         self.close_studio()
@@ -2222,6 +2236,10 @@ class App:
             log.warning("remote launch result not written: %s", exc)
 
     def launch(self, game):
+        from . import gone
+        if gone.at_start(self, game):              # its file isn't there any more: said, taken off the shelf, nothing is started or counted
+            launcher.LAST_EXIT[0] = None           # (a remote launch: "the game didn't start", never the last game's code)
+            return
         self.cpu_boost.for_game()                  # never during play (games first)
         if self.job is not None and getattr(self.job, "auto", False):
             self.job.cancel()                      # a self-started art download never runs beside a game (App._auto_art)
@@ -2371,6 +2389,8 @@ class App:
         self._foreign_hold()                # (a look running now would see our own game as one started outside CartShelf)
         self.game_running, started, began = True, time.time(), awake.now()
         watcher = ingame.start(self)        # the in-game menu beside the game ("Stay open"; the start loop does it otherwise)
+        if watcher is not None:
+            ingame.use_copy(self.cfg, cmd)  # (the layer hides the real pad's node: the launch names its copy)
         launcher.MARK[0] = mark = ingame.game_mark(self.cfg)   # (SP: the game's own mark: what outlives it is ended, leftovers.py)
         try:
             ok, message = launcher.run(cmd)
@@ -2381,6 +2401,7 @@ class App:
             ingame.end_leftovers(mark)
             if ingame.quit_asked(self.cfg):  # closed from the in-game menu: a normal quit, not an error
                 ok, message = True, ""
+            self.cpu_boost.game_over()       # the clocks as before it, whatever it (or its killed launcher) left
             self.game_running, self.last_game, secs = False, (started, time.time()), awake.since(began)
             video.reopen()                   # video snaps may play again
             self.renderer.art.paused = False
@@ -2465,6 +2486,7 @@ class App:
             log.info("launch failed: %s", message)
         self._crash_note()
         self.build_shelves()
+        self.gone.after_game()
 
     def _crash_note(self) -> None:
         """A crash's report zip (gamelog.py / crash_report.py): where it is, once, so a tester can send it."""
@@ -3246,6 +3268,7 @@ class App:
         self._timed("the rescan's result", self._finish_scan, time.monotonic())
         steps = len(getattr(self, "_quiet_steps", None) or ())      # (which piece: 4 or more = saved keys, 3 = new games, 1 = shelves)
         self._timed(f"the background rescan's result, {steps} steps left", self._finish_quiet_scan)
+        self._timed("the look for games that are gone", self.gone.tick, self, time.monotonic())
         self._timed("the art job", self._poll_art)
 
     def _poll_art(self):
@@ -3261,13 +3284,17 @@ class App:
                 if self._auto_art_found and job.progress.message != "Stopped":
                     n, self._auto_art_found = self._auto_art_found, 0
                     self.notify(f"Art for {n} {'game' if n == 1 else 'games'} downloaded", 3)
+                if job.progress.message.startswith("Memory card"):
+                    self.notify(job.progress.message, 5)
                 self._art_rescan = self._art_rescan or bool(job.progress.found)
                 return
             one = getattr(job, "one", None)
             if one is not None:                 # This game > Download art: named, and no full rescan for one picture
                 p = job.progress
-                self.notify(p.message if p.message.startswith(("ScreenScraper", "No internet", "Stopped")) else
-                            f"New art for {one.title}" if p.found else f"No art found for {one.title}", 4)
+                self.notify(p.message if p.message.startswith(("ScreenScraper", "No internet", "Stopped", "Memory card")) else
+                            self._new_art_words(one, p) if p.found else
+                            "No art found: couldn't reach the art sites" if p.errors else
+                            f"No art found: {p.why}" if p.why else f"No art found for {one.title}", 4 if p.found else 6)
                 if p.found:
                     self.renderer.art.forget(one.key)        # (same file name, new picture: the quiet scan sees no change)
                     if self._quiet is None and self.scanning is None:
@@ -3280,6 +3307,16 @@ class App:
             self._art_rescan = False                # (new art found while an earlier rescan's shelves still waited: after those)
             self._start_quiet_scan()
         self._auto_art(time.monotonic())
+
+    def _new_art_words(self, game, p) -> str:
+        """This game > Download art found something: whether the cart shows it (SP 6 2026-12-24: "New art" while it looked the same)."""
+        from .art import pick_applies
+        own = (self.theme.cart_games or {}).get(game.key) or {}
+        if not p.changed:
+            return "No better art found: try Choose a picture"
+        if own.get("label") and pick_applies(own, game, game.system.media):
+            return "New art found: the one you picked stays"
+        return f"New art for {game.title}"
 
     def _art_asked(self) -> set:
         """Games Download art by itself already asked about, found or not (owner 2026-12-19: one automatic pass when the
@@ -3321,8 +3358,8 @@ class App:
     def _forget_asked(self, keys) -> None:
         """Ask again for these games (every kind of asked key): art_asked.json rewritten. Any thread."""
         import json
-        from .scraper import PORT_ASKED, SS_ASKED
-        drop = {p + k for k in keys for p in ("", PORT_ASKED, SS_ASKED)}
+        from .scraper import PORT_ASKED, SGDB_ASKED, SS_ASKED
+        drop = {p + k for k in keys for p in ("", PORT_ASKED, SS_ASKED, SGDB_ASKED)}
         with self._asked_lock:
             asked = self._load_asked()
             if not asked & drop:
@@ -3404,8 +3441,8 @@ class App:
             return
         asked = self._asked_now()
         from .port_origins import is_candidate
-        from .scraper import PORT_ASKED, SS_ASKED
-        ss = self.accounts.ss_use
+        from .scraper import PORT_ASKED, SGDB_ASKED, SS_ASKED
+        ss, fan_made = self.accounts.ss_use, bool(self.accounts.sgdb_key)
         # asked again once signed in (ScrapeJob._todo: real scans for box-art games, the second scan for the rest; no request without);
         # a port once more, looked up as the console game it is named after (port_origins.py, owner 2026-12-22)
         # new shelves waiting for an open page to close: their games already
@@ -3413,7 +3450,8 @@ class App:
         games = [g for g in there
                  if g.key not in self._auto_art_seen and not getattr(g, "uri", "")
                  and (g.key not in asked or (ss and SS_ASKED + g.key not in asked)
-                      or (PORT_ASKED + g.key not in asked and is_candidate(g)))]
+                      or (PORT_ASKED + g.key not in asked and is_candidate(g))
+                      or (fan_made and g.label is None and SGDB_ASKED + g.key not in asked))]
         self._auto_art_at = now + AUTO_ART_DELAY
         if not games:
             return
@@ -3453,6 +3491,10 @@ class App:
         if progress.result is None:
             self.notify(f"Rescan failed (see {_log_name()})", 4)
             return
+        from . import gone
+        if gone.keep_old(self.library, progress.result, self.cfg.roms_dir) and not gone._lists(self.cfg.roms_dir):
+            self.notify("Can't read the games card right now: your shelves stay as they are", 5)
+            return                                  # (a folder that lists and holds no game: asked for by hand, so it is believed)
         self.library = progress.result
         library_cache.save(library_cache.path_for(self.cfg.data_dir), self.library,
                            self.cfg.roms_dir, self.cfg.labels_dir)
@@ -3507,6 +3549,8 @@ class App:
         self._system(self.cfg.poweroff_command, ["shutdown", "-h", "now"], "/tmp/shutdown.please",
                      "Powering off")
 
+    _off_page = None      # turning off: the page for after the window closed (power_look.prepare)
+
     def _system(self, cmd, backup, flag, doing):
         """Power off / restart. 2026-11-20: on the device Power off seemed to do nothing,
         three times. The log showed Knulli's shutdown had started (settings saved, sound
@@ -3526,28 +3570,35 @@ class App:
             self.notify("Dry run: " + " ".join(cmd))
             return
         log.info("%s: %s", doing, cmd)
-        self._tint_due = None
-        self.canvas.fill((0, 0, 0))
-        self.renderer._centered(self.canvas, doing + "...", 30, 220, (255, 255, 255))
-        self.present()
-        from . import power_safe
-        power_safe.stop_writers(self)
-        self.state.save()
-        try:
-            Path(flag).touch()
-        except OSError as exc:
-            log.warning("%s not written: %s", flag, exc)
-        power_safe.flush_card(getattr(self.state, "path", None))   # (state.json, on the card)
-        for c in (cmd, backup):
+        from . import power_look, power_safe
+        power_safe.step("asked: " + doing)
+
+        def work() -> bool:                 # on a thread, the page's ring turning meanwhile (power_look.py)
+            power_safe.stop_writers(self)
+            power_safe.step("writers ended")
+            self.state.save()
             try:
-                code = subprocess.call(c)
+                Path(flag).touch()
             except OSError as exc:
-                log.warning("%s failed: %s", c, exc)
-                continue
-            log.info("%s exit code %s", c, code)
-            if code == 0:
-                self.running = False     # out of the way, like Knulli's own menu
-                return
+                log.warning("%s not written: %s", flag, exc)
+            power_safe.step("state saved")
+            power_safe.flush_card(getattr(self.state, "path", None))   # (state.json, on the card)
+            power_safe.step("card flushed")
+            for c in (cmd, backup):
+                try:
+                    code = subprocess.call(c)
+                except OSError as exc:
+                    log.warning("%s failed: %s", c, exc)
+                    continue
+                log.info("%s exit code %s", c, code)
+                power_safe.step("command returned")
+                if code == 0:
+                    return True
+            return False
+        if power_look.run(self, doing, work):
+            self._off_page = power_look.prepare(self, doing, flag)   # (put up again once the window has closed: App.run)
+            self.running = False     # out of the way, like Knulli's own menu
+            return
         log.warning("%s didn't happen", doing)
         try:
             Path(flag).unlink()
@@ -3631,6 +3682,8 @@ class App:
         self.sounds.play("close")
 
     def _keep_desk(self, editor):
+        if getattr(editor, "held", False) and hasattr(editor, "settle"):
+            editor.settle()                     # carried over another one when the editor closed: back where it was lifted
         if editor.changed:
             if editor.field is not None:
                 self.desk_upright = editor.placements
@@ -3648,10 +3701,14 @@ class App:
     def close_studio(self, back: bool = False):
         """`back`: to the page it was opened from, if it was from one."""
         page, self.studio_back = getattr(self, "studio_back", None), None
+        if getattr(self.studio, "search", None) is not None:
+            from . import label_search
+            label_search.leave(self)
         if back and page is not None and self.studio is not None:
             self.menu = page.load()
         if self.studio and self.studio.game is not None:            # (the Console Editor has none)
             art = self.renderer.art
+            self.studio.untry()                                     # (a colour only looked at goes)
             art.forget(self.studio.game.key)
             if hasattr(art, "build_now") and self.studio.game is self.game:
                 art.build_now(self.game)     # built anew now, as each edit in the editor did: not a blank stand-in on the shelf's first frame (2026-12-02)
@@ -3875,6 +3932,7 @@ class App:
                                                     retroarch_menu.command(exe)))
         finally:
             retroarch_menu.restore(before)
+            self.cpu_boost.game_over()
             self.game_running = False
             self.renderer.art.paused = False
             self.sounds.resume()
@@ -4052,7 +4110,8 @@ class App:
             game = self.pending[0]
             self.pending = None
             self.launch(game)
-            if self.cfg.animations and self.android_game is None and self.playing is None and self._held is None:   # (_held: it starts it)
+            if (self.cfg.animations and self.android_game is None and self.playing is None and self._held is None    # (_held: it starts it)
+                    and not self.gone.just_left(game)):
                 kind = anim.kind_of(game.system.media)
                 self.fx.add("eject", self.t, anim.EJECT[kind], key=game.key)
         self.fx.prune(self.t)
@@ -4168,8 +4227,10 @@ class App:
         """The selected cart bobs: keep a modest frame rate. A selected disc rests still. After IDLE_STILL_S without a press
         the cart rests too (idle heat), until the next press."""
         game = self.game
+        from . import poster_pick
         return (self.cfg.animations and self.mode == "shelf" and not self.menu and not self.entry
                 and not self.search                              # (the L1 search covers the shelf: SP 5 2026-12-18, 65 %)
+                and not poster_pick.covers(self)                 # (the poster picker's panel covers it too: SP 5 g1)
                 and not getattr(self, "at_rest", False)          # resting (rest.py): the cart settles
                 and not (game and anim.kind_of(game.system.media) == "disc")   # dvd / gcdisc too
                 and not self.long_idle())
@@ -4206,6 +4267,10 @@ class App:
                 return
         self._render_frame()
 
+    def _tidy_logs(self):
+        from . import gamelog
+        gamelog.tidy_later(self.cfg)
+
     def _render_frame(self):
         held = getattr(self, "_held", None)
         if held is not None:                      # after a game: the picture it left stays over this frame until it is ready
@@ -4222,7 +4287,7 @@ class App:
         if self._renders == wall_scene.START_FRAMES:   # the start-up wall is drawn: its blurs are kept, no more disk for them
             wall_scene.start_done(background=True)
             from . import self_update, port_store_ui
-            self._start_chores = self_update.chores(self) + [lambda: port_store_ui.after_start(self)]
+            self._start_chores = self_update.chores(self) + [lambda: port_store_ui.after_start(self), self._tidy_logs]
             # (one a frame, below; SP 4 2026-12-19: all in one frame was 200-230 ms) this version starts here: the update's ok
             # mark, the fail screens (handheld); the private port store's quiet look for the UPDATE badge (key saved, 6 h)
         chores = getattr(self, "_start_chores", None)
@@ -4246,6 +4311,9 @@ class App:
         if self.poster_pick is not None:                          # a poster's art fetch done: its styles grow (poster_pick.py)
             from . import poster_pick
             poster_pick.poll(self)
+        if self.studio is not None and self.studio.game is not None:      # the Label page's search for more (label_search.py)
+            from . import label_search
+            label_search.follow(self)
         page = getattr(self, "page", None)
         prompt = getattr(self, "resume_prompt", None)
         ptr = getattr(self, "pointer", None)
@@ -4363,6 +4431,15 @@ class App:
             if self.idle_light is not None:
                 self.idle_light.up()             # the person's level back before anything else
                 self.idle_light.finish()
+        if self.playing is not None:       # it ended while we rested; one that still runs goes on
+            self._playing_tick()
+        self.state.save()                  # before anything else is put away: twice a handheld crashed right here (2026-12-24, exit 139)
+        from . import ending
+        ending.stop(self)                  # downloads and the cart loader: they end while the rest is put away
+        if self._warmth_save:
+            save_setting(self.cfg, "warmth", self.cfg.warmth)
+        if on_device():
+            ending.note(self.cfg.data_dir, self.exit_code)      # all is saved: a crash from here on changes nothing for the player
         self.stop_video()
         self.perf.flush()
         if frame_times.on():
@@ -4370,11 +4447,6 @@ class App:
         if self.wifi_page is not None:             # Quit meanwhile: no half-written file stays
             from .android import wifi_look
             wifi_look.close(self, wait=1.0)
-        if self.playing is not None:       # it ended while we rested; one that still runs goes on
-            self._playing_tick()
-        self.state.save()
-        if self._warmth_save:
-            save_setting(self.cfg, "warmth", self.cfg.warmth)
         if self.back is not None:
             self.back.end()
         if self.build == "pc":
@@ -4386,8 +4458,15 @@ class App:
             self.sounds.suspend()               # (waits CLOSE_WAIT_S for the mixer's close thread)
         if self.sounds.closing():
             log.warning("quitting without pygame.quit(): the sound device is stuck closing")   # (pygame.quit would wait for it for good)
+        elif on_device() and (left := ending.busy()):
+            ending.SKIP[0] = True               # (never taken down under a thread that still works: ending.py)
+            log.info("closing without pygame.quit(): still at work: %s", ", ".join(left))
         else:
             pygame.quit()
+        if self._off_page:
+            from . import power_look, power_safe
+            power_look.keep(self._off_page)
+            power_safe.step("CartShelf closed")
         return self.exit_code           # handoff.EXIT: the start loop runs the game and starts CartShelf again
 
     PC_IDLE_FPS = 5        # PC only (speed fix 2): frames a second once nothing at all has happened for 2 s
@@ -4430,6 +4509,9 @@ class App:
         video_fps = 30 if self.build == "pc" else self.VIDEO_FPS
         fps = self.cfg.fps if moving else 30 if fading else video_fps if playing else self.BOB_FPS if self.idle_motion else \
             (self.IDLE_FPS if self._quiet_long() else 15) if self.pointer is None else self._pc_idle_fps()   # PC speed fix 2
+        from . import poster_pick
+        if not moving and not fading and not playing and poster_pick.sliding(self):
+            fps = poster_pick.SPIN_FPS                        # the poster picker's spinner alone turns (pictures still coming)
         cap = self.saver.fps_cap() if getattr(self, "saver", None) is not None else None
         if cap and not lamp.moving(self):
             fps = min(fps, cap)

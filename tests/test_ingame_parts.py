@@ -165,6 +165,14 @@ class Procs(unittest.TestCase):
         self.assertIn((3, procs.SIGKILL), sent)                         # still there after the wait
         self.assertNotIn((1, procs.SIGTERM), sent)                      # the launcher ends with its game
 
+    def test_an_ended_process_its_parent_has_not_collected_is_not_waited_for(self):
+        """SP 4 2026-12-24: the Quit waited its whole 4 s for zombies."""
+        proc = self.root / "proc"
+        for pid, state in ((2, "Z"), (3, "S")):
+            (proc / str(pid)).mkdir(parents=True)
+            (proc / str(pid) / "stat").write_text(f"{pid} (a game) {state} 1 1 1 0")
+        self.assertEqual([procs.runs(p, str(proc)) for p in (2, 3, 4)], [False, True, False])
+
     def test_ports_that_keep_menu_are_skipped(self):
         for text, skip in (('guide = tab\nstart = enter\n', True), ('guide = \\"\n', True), ('start = enter\nback = esc\n', False),
                            ('guide =\n', False), ('# guide = tab\n', False)):

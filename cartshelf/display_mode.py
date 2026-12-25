@@ -298,17 +298,27 @@ def _displays() -> list:
     return [(0, 0, *desktop_size())]
 
 
+_KEPT = [None]      # the newest window object: SDL's window points at it (below)
+
+
 def _window_object():
-    """The display's SDL window (pygame-ce: pygame.Window; older: pygame._sdl2.video.Window), or None."""
+    """The display's SDL window (pygame-ce: pygame.Window; older: pygame._sdl2.video.Window), or None.
+
+    It is kept here for good. pygame 2.5 stores a bare pointer to it in SDL's window, without a reference, and puts that object
+    into every window and key event ("window"): once it was dropped, each such event wrote into memory that belonged to
+    something else by then, and any thread could crash later at a harmless line (found with valgrind, 2026-12-25)."""
     import warnings
     import pygame
     try:
         if hasattr(pygame, "Window") and hasattr(pygame.Window, "from_display_module"):
-            return pygame.Window.from_display_module()
-        from pygame._sdl2 import video
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            return video.Window.from_display_module()
+            win = pygame.Window.from_display_module()
+        else:
+            from pygame._sdl2 import video
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                win = video.Window.from_display_module()
+        _KEPT[0] = win          # (SDL's window points at the new one already: the one before may go)
+        return win
     except Exception:  # noqa: BLE001 - only the window's size depends on it
         return None
 

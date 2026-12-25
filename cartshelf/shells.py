@@ -299,15 +299,20 @@ SHELLS = ShellCache()
 
 # -- which colour a game gets -------------------------------------------------
 
-def resolve(theme, game) -> tuple:
-    """(colour value, finish) for a game: its own setting, else its system's, else the shuffle's (cart_shuffle.py)."""
+TRIED: dict = {}      # game key -> its cart_games entry with the colour the Cart Editor only shows so far (Studio.try_colour); never saved
+
+
+def resolve(theme, game, saved: bool = False) -> tuple:
+    """(colour value, finish) for a game: its own setting, else its system's, else the shuffle's (cart_shuffle.py).
+    `saved`: never one the Cart Editor only tries."""
     from . import cart_shuffle
-    own = (theme.cart_games or {}).get(game.key, {})
+    tried = None if saved else TRIED.get(game.key)
+    own = (theme.cart_games or {}).get(game.key, {}) if tried is None else tried
     sys = (theme.cart_systems or {}).get(game.system.id, {})
     shuffled = cart_shuffle.of(theme, game)
     if shuffled is not None:
         hidden = cart_shuffle.over(theme)                # picked colours the shuffle goes over: their finish with them
-        own = {k: v for k, v in own.items() if k not in ("colour", "finish")} if game.key in hidden else own
+        own = {k: v for k, v in own.items() if k not in ("colour", "finish")} if game.key in hidden and tried is None else own
         sys = {k: v for k, v in sys.items() if k not in ("colour", "finish")} if cart_shuffle.SYSTEM + game.system.id in hidden else sys
     colour = own.get("colour", "default")
     if colour == "default" and "dealt" in own:            # Shuffle's "Colours too" (cart_console.py)

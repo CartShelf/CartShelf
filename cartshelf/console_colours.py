@@ -11,6 +11,7 @@ own made-up board, chips and tracks under it, none where the clock and the batte
 from __future__ import annotations
 
 import random
+from collections import Counter
 
 import pygame
 
@@ -549,10 +550,12 @@ def ink(layer: pygame.Surface) -> tuple:
     """(text colour, the battery's fill or None = its green): the better of near-black and white on this plastic, on average."""
     from .battery_icon import GREEN, GREEN_ON_LIGHT
     px = under_text(layer)
-    seen: dict = {}
-    lums = [seen.get(p) if p in seen else seen.setdefault(p, luminance(p)) for p in px]    # (each plastic colour once)
-    mean = [sum(_ratio(lt, lp) for lp in lums) / len(px) for lt in (luminance(NEAR_BLACK), luminance(WHITE))]
+    seen = [(luminance(p), n) for p, n in Counter(px).items()]                             # (each plastic colour once)
+
+    def on_it(lt):
+        return sum(n * _ratio(lt, lp) for lp, n in seen) / len(px)
+    mean = [on_it(luminance(NEAR_BLACK)), on_it(luminance(WHITE))]
     text = NEAR_BLACK if mean[0] >= mean[1] else WHITE
     green = GREEN_ON_LIGHT if text is NEAR_BLACK else GREEN
     lg = luminance(green)
-    return text, (text if sum(_ratio(lg, lp) for lp in lums) / len(px) < DULL else None)
+    return text, (text if on_it(lg) < DULL else None)

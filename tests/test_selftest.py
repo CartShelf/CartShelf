@@ -3,6 +3,7 @@ the user's files untouched (backed up, compared, put back), report in <data>/sel
 import hashlib
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -66,6 +67,22 @@ class SelfTestRunTests(unittest.TestCase):
         self.assertEqual({n: sha(self.data / n) for n in self.before}, self.before)
         self.assertTrue((self.data / selftest.BACKUP / "config.json").is_file())
         self.assertNotIn("Quit", text)                       # actions are never pressed
+
+    def test_the_copy_sees_every_picture_folder_and_they_outlive_it(self):
+        from cartshelf import storage_view
+        for name in selftest.LINKED_DIRS:
+            (self.data / name / "nes").mkdir(parents=True)
+            (self.data / name / "nes" / "A.png").write_bytes(b"picture")
+        copy = selftest.sandbox(self.data)
+        if not (copy / "labels").is_symlink():
+            self.skipTest("no links here")
+        for name in selftest.LINKED_DIRS:
+            self.assertEqual((copy / name / "nes" / "A.png").read_bytes(), b"picture", name)
+        for name in ("labels", "boxart", "cartphotos", "altart", "shapes", "videos"):     # the game pictures storage_view counts
+            self.assertIn(name, storage_view.APP_ART)
+            self.assertIn(name, selftest.LINKED_DIRS)
+        shutil.rmtree(copy)                                  # (the links go, never what they point at)
+        self.assertTrue(all((self.data / name / "nes" / "A.png").is_file() for name in selftest.LINKED_DIRS))
 
     def test_secrets_are_never_written_out(self):
         (self.data / "batocera.conf").write_text("global.retroachievements.password=hunter2-secret\n",
