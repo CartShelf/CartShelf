@@ -3817,7 +3817,7 @@ class App:
             if code is not None:
                 return code
             now = time.monotonic()
-            for event in pygame.event.get():
+            for event in rest.take_events():
                 if event.type == pygame.QUIT:
                     self.running, stopping = False, stopping or now
                 elif "b" in self.input.actions(event, now):
@@ -4545,7 +4545,7 @@ class App:
                 inputs = getattr(self, "_input_wait", None) if resting else None    # (the device: block on the buttons, rest.InputWait)
                 rest.wait_for_event(remaining, rest.POLL_REST_S if resting else rest.POLL_S,
                                     **({"inputs": inputs} if inputs is not None else {}))
-        return events + pygame.event.get()
+        return events + rest.take_events()
 
     def _screen_key(self) -> tuple:
         """What prepared pictures depend on: the window's pixel format and the canvas size."""

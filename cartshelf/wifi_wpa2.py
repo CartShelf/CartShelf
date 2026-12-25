@@ -18,8 +18,10 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -141,25 +143,77 @@ def read_scan(text: str) -> dict:
     return out
 
 
+KNOWN: dict = {}                                  # what each network announced when it was last read (memory only)
+LOOKS = 3                                         # connman scans on its own after a failed join: a scan of ours is refused ("busy") meanwhile
+
+
+def _wlans() -> list:
+    from .device import NET
+    try:                                          # the one in use can be wlan0 or wlan1, beside an idle one
+        return sorted(d.name for d in NET.iterdir() if (d / "phy80211").exists() or (d / "wireless").exists())
+    except OSError:
+        return []
+
+
+def _read(dev, *way) -> bool:
+    """One look with iw, kept in KNOWN. False: it gave nothing (refused, or an empty list)."""
+    nets = {}
+    for wlan in _wlans():
+        for ssid, net in read_scan(dev.run("iw", "dev", wlan, *way, timeout=12) or "").items():
+            was = nets.setdefault(ssid, {"auth": set(), "signal": None})
+            was["auth"] |= net["auth"]
+            was["signal"] = max((x for x in (was["signal"], net["signal"]) if x is not None), default=None)
+    KNOWN.update(nets)
+    return bool(nets)
+
+
+def note_scan(dev) -> None:
+    """Right after the network list was made: what each one announces, kept for the join. Typing a password takes longer than the scan's
+    own list lasts (about 30 s), and 0.9.22 then didn't know that a network was mixed (SP, 2026-12-25)."""
+    if dev.live and not _read(dev, "scan", "dump"):
+        _read(dev, "scan")
+
+
 def seen(dev, ssid: str) -> dict | None:
     """What `ssid` announces, or None when it can't be told (not in range, no iw)."""
     if not dev.live:
         return None
-    from .device import NET
-    try:                                          # the one in use can be wlan0 or wlan1, beside an idle one
-        wlans = sorted(d.name for d in NET.iterdir() if (d / "phy80211").exists() or (d / "wireless").exists())
-    except OSError:
-        wlans = []
-    for way in (("scan", "dump"), ("scan",)):     # the last scan's list first; it forgets after half a minute
-        for wlan in wlans:
-            net = read_scan(dev.run("iw", "dev", wlan, *way, timeout=12) or "").get(ssid)
-            if net is not None:
-                return net
-    return None
+    _read(dev, "scan", "dump")                    # the last scan's list first; it forgets after half a minute
+    for n in range(LOOKS):
+        if ssid in KNOWN:
+            return KNOWN[ssid]
+        if n:
+            time.sleep(2)
+        if _read(dev, "scan") and n:              # (a scan that worked can miss one too: a second one, no more)
+            break
+    return KNOWN.get(ssid)
 
 
 def mixed(net) -> bool:
     return bool(net) and {"PSK", "SAE"} <= net["auth"]
+
+
+# -- how far a join got, from wpa_supplicant itself -----------------------------------------------------------------------------
+BUS = "fi.w1.wpa_supplicant1"
+
+
+def supplicant(dev) -> dict:
+    """{its interface: (state, why it was last cut off, the router's last answer to a join)} from wpa_supplicant over D-Bus; the codes are
+    those of IEEE 802.11, 0 = none. {} when it can't be asked. connman keeps these to itself: of a wrong password it said nothing at all
+    (SP test, 2026-12-25)."""
+    def ask(path, method, *args):
+        return dev.run("gdbus", "call", "--system", "--timeout", "3", "--dest", BUS, "--object-path", path,
+                       "--method", f"org.freedesktop.DBus.Properties.{method}", *args, timeout=5) or ""
+    out = {}
+    if not dev.live or not shutil.which("gdbus"):
+        return out
+    for path in re.findall(r"/fi/w1/wpa_supplicant1/Interfaces/\d+", ask("/fi/w1/wpa_supplicant1", "Get", BUS, "Interfaces")):
+        text = ask(path, "GetAll", f"{BUS}.Interface")
+        state = re.search(r"'State': <'(\w+)'>", text)
+        codes = [re.search(rf"'{name}': <-?(\d+)>", text) for name in ("DisconnectReason", "AssocStatusCode")]      # (below 0: cut off by us)
+        if state:
+            out[path] = (state.group(1), *(int(c.group(1)) if c else 0 for c in codes))
+    return out
 
 
 # -- at power-on ---------------------------------------------------------------------------------------------------------------

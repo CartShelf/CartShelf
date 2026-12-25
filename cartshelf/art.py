@@ -1698,6 +1698,8 @@ class ArtCache:
         self._prep_short = False  # some were left out: no room (keeper)
         self._born = time.time()  # (_tidy_old_files: a .part file this run's label threads may be writing is newer)
         self._labels_tidied = False   # (_tidy_labels: once a start)
+        self._prep_thread = None      # (both here from the start: a field first set on the prep thread appeared while redraw.py
+        self._breathe = None          # walked this object, 2026-12-25)
         self.drawn_last = 0    # carts drawn / scaled during the current frame (perf.log)
         self.loaded_last = 0   # labels read on the main thread during the current frame
         self.tall = base_h()      # the Games size the kept pictures were drawn for

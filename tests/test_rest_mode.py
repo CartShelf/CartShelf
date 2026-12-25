@@ -223,6 +223,49 @@ class Wait(unittest.TestCase):
         self.assertEqual(rest.drop_wakes(pygame.event.get()), [])
 
 
+class ControllerGone(unittest.TestCase):
+    """The news that a controller went away which pygame doesn't have open: get() failed and CartShelf ended (a handheld, 2026-12-24)."""
+
+    def setUp(self):
+        pygame.init()
+        pygame.event.clear()
+        self.addCleanup(pygame.quit)
+
+    def sdl_says_gone(self, number=0):
+        """What SDL itself puts in the queue (an event posted through pygame never takes the way that fails)."""
+        import ctypes
+        try:
+            lib = next(ln.split()[-1] for ln in Path("/proc/self/maps").read_text().splitlines() if "libSDL2-2" in ln)
+        except (OSError, StopIteration):
+            self.skipTest("SDL's library isn't found here")
+        raw = (ctypes.c_uint8 * 56)()
+        ctypes.c_uint32.from_buffer(raw, 0).value = pygame.JOYDEVICEREMOVED
+        ctypes.c_int32.from_buffer(raw, 8).value = number
+        self.assertEqual(ctypes.CDLL(lib).SDL_PushEvent(raw), 1)
+
+    def test_it_is_told_and_nothing_else_is_lost(self):
+        pygame.event.post(pygame.event.Event(pygame.JOYBUTTONDOWN, button=1, instance_id=5))
+        self.sdl_says_gone(0)
+        self.sdl_says_gone(3)
+        pygame.event.post(pygame.event.Event(pygame.QUIT))
+        kinds = [e.type for e in rest.take_events()]
+        self.assertEqual(kinds[-2:], [pygame.JOYBUTTONDOWN, pygame.QUIT])
+        self.assertEqual(set(kinds[:-2]), {pygame.JOYDEVICEREMOVED})      # (one for all with 2.5.2, a later pygame tells each)
+        self.assertEqual(rest.take_events(), [])
+
+    def test_an_ordinary_one_comes_once_with_its_number(self):
+        pygame.event.post(pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=7))
+        self.assertEqual([(e.type, e.instance_id) for e in rest.take_events()], [(pygame.JOYDEVICEREMOVED, 7)])
+
+    def test_the_main_loop_and_the_pc_s_pause_take_events_this_way(self):
+        import ast
+        root = Path(rest.__file__).resolve().parent
+        for name in ("app.py", "pc/pause.py"):
+            bare = [n.lineno for n in ast.walk(ast.parse((root / name).read_text(encoding="utf-8")))
+                    if isinstance(n, ast.Call) and ast.unparse(n.func) == "pygame.event.get" and not n.args]
+            self.assertEqual(bare, [], name)
+
+
 class Foreign(unittest.TestCase):
     """A game CartShelf didn't start (an SSH test run): found in a fake /proc; CartShelf's own children and ancestors are not."""
 

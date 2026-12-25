@@ -256,6 +256,8 @@ class Device:
     def wifi_scan(self) -> list:
         with self.wifi_busy():
             out = self.run(helper("wifi"), "scanlist", timeout=20)
+            from . import wifi_wpa2
+            wifi_wpa2.note_scan(self)              # (each one's security, for the join after the password page)
         if out is None:
             return [] if self.live else ["Home Network", "Cafe Guest"]
         seen = []

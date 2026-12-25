@@ -327,7 +327,7 @@ class StopTests(unittest.TestCase):
         run.poll = mock.Mock(side_effect=polls)
         run.wait = mock.Mock(return_value=-9)
         feed = iter(events)
-        with mock.patch.object(pygame.event, "get", lambda *a: next(feed, [])), mock.patch.object(app, "present") as show:
+        with mock.patch.object(pygame.event, "get", lambda *a, **k: next(feed, [])), mock.patch.object(app, "present") as show:
             code = app._follow_selftest(run, files, kill=kill)
         return code, run, files, show
 

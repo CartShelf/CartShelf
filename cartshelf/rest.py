@@ -115,6 +115,26 @@ def wait_for_event(seconds: float, poll: float = POLL_S, clock=time.monotonic, s
         sleep(min(poll, left))
 
 
+def take_events() -> list:
+    """pygame.event.get(), and a controller that went away can't end CartShelf. pygame 2.5.2 fails on the news of one that it doesn't
+    have open (any more): "SystemError: <built-in function get> returned a result with an exception set", from a KeyError, and every
+    other event of that call is lost with it (a handheld, 2026-12-24). So that news is taken first, by itself; where it can't be
+    read, an event without a controller's number stands for it (whoever gets one looks at all controllers again anyway)."""
+    import pygame
+    kind, gone = pygame.JOYDEVICEREMOVED, []
+    if pygame.event.peek(kind):
+        try:
+            gone = [e for e in pygame.event.get(kind) if e.type == kind]
+        except (SystemError, KeyError):
+            gone = [controller_gone()]
+    return gone + pygame.event.get(pump=False)      # (peek has just looked for new ones; another look here could bring the next such news)
+
+
+def controller_gone():
+    import pygame
+    return pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=-1)
+
+
 def foreign_game(proc: str = "/proc", me: int | None = None, paths=GAME_PATHS, seen: dict | None = None, own: str = OWN_APP):
     """The command line (shortened) of a running game that isn't CartShelf's own (not this process, not its children, e.g. the
     video snap's ffmpeg reading a clip under /userdata/roms), or None. ~one small read per process; never raises.

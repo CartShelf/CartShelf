@@ -31,6 +31,7 @@ import hashlib
 import logging
 import os
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -43,6 +44,12 @@ MOST = 8                                          # saved networks kept (the old
 CONNMAN = Path("/var/lib/connman")
 S20 = Path("/etc/init.d/S20connman")
 WAIT = 20.0                                       # seconds for an IP address after connman starts
+WAIT_JOIN = 45.0                                  # ... while the join is still under way: a real router can be slower than the test one
+#                                                   (10 to 12 s), or cut off the first attempt (2026-12-25)
+WAIT_JOIN_OLD = 30.0                              # ... the old way: a mixed network never gets in like that, and the WPA2 way may still come
+WAIT_ADDRESS = 40.0                               # ... once the network let us in: connman asks for an address for 30 s
+ASK_AGAIN, ASKS = 8.0, 3                          # connman leaves a network that failed alone until it is asked again
+JOINING = {"authenticating", "associating", "associated", "4way_handshake", "group_handshake"}      # wpa_supplicant's states
 
 
 def wpa_key(ssid: str, password: str) -> str:
@@ -165,19 +172,25 @@ def _services(dev) -> list:
     return out
 
 
-def _pick(dev, ssid, others) -> None:
+def _drop(dev, others) -> None:
     """On the running connman: the other saved networks forgotten (a learned copy left there is Favorite + AutoConnect and
-    took the SP back to home Wi-Fi in the owner's hotspot test, 2026-12-11), then the chosen one asked to connect."""
+    took the SP back to home Wi-Fi in the owner's hotspot test, 2026-12-11)."""
     gone = {_hex_name(n) for n in others if n}
-    want = _hex_name(ssid)
     for hx, sid in _services(dev):
         if hx in gone:
             dev.run("connmanctl", "config", sid, "--autoconnect", "no", timeout=10)
             dev.run("connmanctl", "config", sid, "--remove", timeout=10)
+
+
+def _ask(dev, ssid):
+    """connman asked to connect the chosen network, on a thread: the answer comes only when the join has ended, and how it goes is watched
+    meanwhile. None: it isn't in connman's list yet."""
     for hx, sid in _services(dev):
-        if hx == want:
-            dev.run("connmanctl", "connect", sid, timeout=25)
-            break
+        if hx == _hex_name(ssid):
+            job = threading.Thread(target=lambda: dev.run("connmanctl", "connect", sid, timeout=60), daemon=True)
+            job.start()
+            return job
+    return None
 
 
 def _restart(dev, others, ssid="", wpa2=False, told=None) -> bool:
@@ -187,6 +200,7 @@ def _restart(dev, others, ssid="", wpa2=False, told=None) -> bool:
         return True
     from .device import helper
     script = _init_script()
+    before = wifi_wpa2.supplicant(dev)             # (an answer to an earlier join isn't one to this)
     if script is not None:
         dev.run(str(script), "stop", timeout=20)
         forget_learned(others)
@@ -201,19 +215,51 @@ def _restart(dev, others, ssid="", wpa2=False, told=None) -> bool:
             dev.run(str(script), "start", timeout=30)
     else:                                          # not the Knulli we know: its own helper
         dev.run(helper("wifi"), "enable", timeout=30)
-    end = time.monotonic() + WAIT
-    picked = False
-    while time.monotonic() < end:
-        if not picked and ssid:
-            time.sleep(2)                          # connman scanning after its start
-            _pick(dev, ssid, others)
-            picked = True
+    if ssid:
+        time.sleep(2)                              # connman scanning after its start
+        _drop(dev, others)
+    return _watch(dev, ssid, wpa2, before, told if told is not None else set())
+
+
+def _watch(dev, ssid, wpa2, before, told) -> bool:
+    """The join, until there is an address (True), or it has ended or taken too long."""
+    start = time.monotonic()
+    job, asked, asks, let_in, mine = None, 0.0, 0, None, set()
+    while True:
         if dev.ip_address() != "not connected" and _on(dev, ssid):
             return True
-        if told is not None:
-            told |= _told(dev, ssid)
+        said, states = _told(dev, ssid), set()
+        for path, (state, reason, status) in wifi_wpa2.supplicant(dev).items():
+            if path in before and before[path][1:] == (reason, status):
+                reason = status = 0
+            states.add(state)
+            said |= ({state} & (JOINING | {"completed"})) | ({f"reason {reason}"} if reason else set()) \
+                | ({f"status {status}"} if status else set())
+        mine |= said
+        told |= said
+        now = time.monotonic()
+        if "configuration" in said or "completed" in states:
+            let_in = let_in or now
+            limit = let_in + WAIT_ADDRESS
+        elif ("association" in said or states & JOINING) and not refused(mine):
+            let_in, limit = None, start + (WAIT_JOIN if wpa2 else WAIT_JOIN_OLD)
+        else:
+            let_in, limit = None, start + WAIT
+            if ssid and asks < (ASKS if wpa2 else 1) and not refused(mine) and not (job and job.is_alive()) \
+                    and (not asks or now - asked >= ASK_AGAIN):
+                job = _ask(dev, ssid)
+                if job:
+                    asked, asks = now, asks + 1
+        if now >= limit:
+            return False
         time.sleep(0.5)
-    return False
+
+
+def refused(told: set) -> bool:
+    """The router turned the password down: connman says so, or the router cut us off waiting for a good answer to its password question
+    (reason 15), or the join got as far as that question and never past it."""
+    return "invalid-key" in told or "reason 15" in told or \
+        ("4way_handshake" in told and not told & {"group_handshake", "completed", "configuration"} and any(t.startswith("reason ") for t in told))
 
 
 def _told(dev, ssid) -> set:
@@ -248,18 +294,24 @@ def why_not(ssid: str, net, told: set, wpa2: bool, password: str | None = None) 
         return f"{ssid} isn't in range", "not in range"
     if wifi_wpa2.mixed(net) and not wpa2:          # before what connman said: the right password gets through and the join still ends
         return f"{ssid} mixes WPA2 and WPA3: set the router to WPA2", "mixed, WPA2 not possible"
+    if "status 31" in told:                        # 802.11: "robust management frame policy violation"
+        return f"{ssid} asks for WPA3 protection: set the router to WPA2", "protected frames required"
+    if "status 17" in told:
+        return f"{ssid} takes no more devices: disconnect one, or restart the router", "router full"
     if told & {"configuration", "dhcp-failed"}:
         return f"{ssid} gave no address: try again, or restart the router", "no address"
     if net and net["signal"] is not None and net["signal"] < WEAK:
         return f"{ssid} is too weak here: move closer to the router", "weak signal"
-    if told & {"invalid-key", "connect-failed"} and net is None:      # connman also says this of a mixed network it can't join: not known which
+    if told & {"invalid-key", "connect-failed"} and net is None and not (wpa2 and refused(told)):      # connman also says this of a mixed network it can't join: not known which
         return f"Could not connect to {ssid}: wrong password, or a WPA3 network", "refused, security unknown"
-    if "invalid-key" in told:
+    if refused(told):
         return (f"{ssid} refused the password: check capitals and symbols" if typed
                 else f"{ssid} refused the saved password: forget it (Y) and type it again"), "password refused"
     if "PSK" in auth and told & {"failure", "connect-failed"}:     # it answered and didn't let us in. A wrong password often comes back as
         return (f"{ssid} didn't let you in: check the password, or move closer" if typed      # no more than this (test, 2026-12-25)
                 else f"{ssid} didn't let you in: move closer, or forget it (Y) and type it again"), "not let in"
+    if password and (auth or net is None):         # connman may say nothing at all of a wrong password (test, 2026-12-25)
+        return f"Could not connect to {ssid}: check the password, or move closer", "unknown"
     return f"Could not connect to {ssid}: no reason given, try again", "unknown"
 
 
@@ -294,17 +346,22 @@ def switch(dev, ssid: str, password: str | None = None, keep: bool | None = None
         tries = [(key, was)] + ([(key, True)] if both and not was else [])
     else:
         key = wpa_key(ssid, password)
-        tries = [(key, True)] if both else []
+        tries = [(key, True)] if both or net is None and key else []      # not known what it is: as WPA2 first, which a plain WPA2 one takes too
         tries += [(k, False) for k in dict.fromkeys([key, password])]
     others = [n for n, _ in nets if n != ssid]
-    result, told, as_wpa2, done = "failed", set(), False, set()
-    for key, wpa2 in tries:
+    if net is None and password is None:           # a saved one the scan missed: the WPA2 way still comes, last (sooner once it is seen, below)
+        tries.append((key, True))
+    result, told, as_wpa2, done, began = "failed", set(), False, set(), time.monotonic()
+    while tries:
+        key, wpa2 = tries.pop(0)
         if (key, wpa2) in done:
             continue
         _write(conf, [(ssid, key)] + [(n, k) for n, k in nets if n != ssid])
         conf.set(f"{P}.unsaved", "")
         if conf.get("wifi.enabled") != "1":
             conf.set("wifi.enabled", "1")
+        if wpa2:
+            told.clear()                           # what an old way ran into says nothing about this one
         with dev.wifi_busy():                      # wifi-wake.sh waits meanwhile
             joined = _restart(dev, others, ssid, wpa2, told)
             real = wpa2 and wifi_wpa2.active()     # the copy may not be possible here
@@ -312,16 +369,25 @@ def switch(dev, ssid: str, password: str | None = None, keep: bool | None = None
         done.add((key, real))
         if joined:
             result = "ok" if password is None or key != password or key == wpa_key(ssid, password) else "ok-typed"
-            wifi_wpa2.note(conf, ssid, real)
+            if real and net is None:               # joined: now it is in the list
+                net = wifi_wpa2.seen(dev, ssid)
+            wifi_wpa2.note(conf, ssid, real and (net is None or wifi_wpa2.mixed(net)))
             break
-        if real:
+        if net is None and tries:                  # connman has scanned meanwhile: another look
+            with dev.wifi_busy():
+                net = wifi_wpa2.seen(dev, ssid)
+            if wifi_wpa2.mixed(net):
+                tries = [(k, True) for k, w in tries if w][:1] or ([(key, True)] if not real else [])
+            elif net is not None:
+                tries = [t for t in tries if not t[1]]
+        if real and (wifi_wpa2.mixed(net) or refused(told)):
             break                                  # such a network takes WPA2 from everyone: the other ways can't do better (a
             # wrong password took 65 s to be told, 2026-12-25)
     if result == "failed":
         text, word = why_not(ssid, net, told, as_wpa2, password)
-        log.info("Wi-Fi: not joined: %s (security %s, signal %s, as WPA2 %s, connman said %s)", word,
+        log.info("Wi-Fi: not joined: %s (security %s, signal %s, as WPA2 %s, %d s, said: %s)", word,
                  "+".join(sorted(net["auth"])) if net else "unknown", net["signal"] if net else "unknown", as_wpa2,
-                 ", ".join(sorted(told)) or "nothing")
+                 time.monotonic() - began, ", ".join(sorted(told)) or "nothing")
         if why is not None:
             why.append(text)
     if password is not None and (not keep or result == "failed"):
