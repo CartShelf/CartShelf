@@ -52,6 +52,53 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(w2.read_scan(None), {})
 
 
+class SeenTests(unittest.TestCase):
+    """What a network announces is kept from the list to the join, however long the password page is open (SP, 2026-12-25)."""
+    def setUp(self):
+        self.asked, self.says = [], {}
+
+        def run(*cmd, timeout=10):
+            self.asked.append("dump" if cmd[-1] == "dump" else "scan")
+            said = self.says.get(self.asked[-1], "")
+            return said.pop(0) if isinstance(said, list) else said
+        self.dev = SimpleNamespace(live=True, run=run)
+        for obj, name, value in ((w2, "_wlans", lambda: ["wlan1"]), (w2, "KNOWN", {}), (w2.time, "sleep", lambda s: None)):
+            p = mock.patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_known_from_the_list_when_iw_has_forgotten_it(self):
+        self.says = {"dump": SCAN}
+        w2.note_scan(self.dev)
+        self.assertEqual(self.asked, ["dump"])
+        self.says = {}                                                   # a minute later: an empty list, and scans are refused
+        self.assertTrue(w2.mixed(w2.seen(self.dev, "Mixed Net")))
+        self.assertEqual(self.asked, ["dump", "dump"])                   # nothing to wait for
+
+    def test_what_is_read_now_wins(self):
+        w2.KNOWN["Mixed Net"] = {"auth": {"PSK"}, "signal": -40.0}
+        self.says = {"dump": SCAN}
+        self.assertTrue(w2.mixed(w2.seen(self.dev, "Mixed Net")))
+
+    def test_a_refused_scan_is_asked_for_again(self):
+        self.says = {"scan": ["", "", SCAN]}
+        self.assertTrue(w2.mixed(w2.seen(self.dev, "Mixed Net")))
+        self.assertEqual(self.asked, ["dump", "scan", "scan", "scan"])
+
+    def test_not_in_range_ends_after_two_scans_that_worked(self):
+        self.says = {"scan": SCAN}
+        self.assertIsNone(w2.seen(self.dev, "Elsewhere"))
+        self.assertEqual(self.asked, ["dump", "scan", "scan"])
+
+    def test_the_network_list_reads_it(self):
+        from cartshelf import device
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(device, "WIFI_BUSY", Path(tmp) / "busy"):
+            dev = device.Device(Path(tmp), live=True)
+            with mock.patch.object(dev, "run", lambda *cmd, timeout=10: SCAN if cmd[0] == "iw" else "Mixed Net\n"):
+                self.assertEqual(dev.wifi_scan(), ["Mixed Net"])
+        self.assertTrue(w2.mixed(w2.KNOWN["Mixed Net"]))
+
+
 class CopyTests(unittest.TestCase):
     """on / off against a stand-in connmand (a shell script holding the word) and a stand-in mount."""
     def setUp(self):
@@ -173,6 +220,56 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(self.tried, [(self.key, True)])
         self.assertIn("check the password", why[0])
 
+    def looks(self, *found):
+        """What each look at the networks in range finds, in turn (the last one again after that)."""
+        found = list(found)
+        p = mock.patch.object(w2, "seen", lambda dev, ssid: found.pop(0) if len(found) > 1 else found[0])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_a_network_not_known_is_tried_as_wpa2_first(self):
+        self.looks(None, self.net)                                       # (joined: then it is in the list)
+        self.assertEqual(ws.switch(self.dev, "Mixed", PW), "ok")
+        self.assertEqual(self.tried, [(self.key, True)])
+        self.assertTrue(w2.noted(self.dev.conf, "Mixed"))
+
+    def test_a_plain_one_joined_like_that_is_not_noted_as_mixed(self):
+        self.looks(None, {"auth": {"PSK"}, "signal": -50.0})
+        self.assertEqual(ws.switch(self.dev, "Plain", PW), "ok")
+        self.assertFalse(w2.noted(self.dev.conf, "Plain"))
+
+    def test_not_known_and_not_joined_as_wpa2_the_old_ways_follow(self):
+        self.looks(None)
+        self.joins = lambda key, wpa2: key == PW                         # a WPA3-only one: the password as typed
+        self.assertEqual(ws.switch(self.dev, "Net", PW), "ok-typed")
+        self.assertEqual(self.tried, [(ws.wpa_key("Net", PW), True), (ws.wpa_key("Net", PW), False), (PW, False)])
+        self.assertFalse(w2.noted(self.dev.conf, "Net"))
+
+    def test_not_known_and_seen_as_mixed_after_it_failed_ends_it(self):
+        self.looks(None, self.net)
+        self.joins = lambda key, wpa2: False
+        self.assertEqual(ws.switch(self.dev, "Mixed", PW), "failed")
+        self.assertEqual(self.tried, [(self.key, True)])
+
+    def test_not_known_and_the_password_refused_ends_it_and_says_so(self):
+        self.looks(None)
+        self.joins, self.says, why = lambda key, wpa2: False, {"listed", "4way_handshake", "reason 15", "connect-failed"}, []
+        self.assertEqual(ws.switch(self.dev, "Mixed", PW, why=why), "failed")
+        self.assertEqual(self.tried, [(self.key, True)])
+        self.assertIn("refused the password", why[0])
+
+    def test_an_open_network_not_known_joins_as_before(self):
+        self.looks(None)
+        self.joins = lambda key, wpa2: True
+        self.assertEqual(ws.switch(self.dev, "Cafe", ""), "ok")
+        self.assertEqual(self.tried, [("", False)])
+
+    def test_a_saved_mixed_network_not_seen_at_first(self):
+        self.looks(None, self.net)
+        ws._write(self.dev.conf, [("Home", "homehomehome"), ("Mixed", self.key)])
+        self.assertEqual(ws.switch(self.dev, "Mixed"), "ok")
+        self.assertEqual(self.tried, [(self.key, False), (self.key, True)])
+
     def test_a_refused_password_ends_it_and_says_so_without_logging_it(self):
         self.joins, self.says, why = lambda key, wpa2: False, {"listed", "failure", "invalid-key"}, []
         with self.assertLogs("cartshelf", "INFO") as logs:
@@ -201,12 +298,20 @@ class WhyTests(unittest.TestCase):
                             ((net("PSK", "SAE"), listed | {"invalid-key"}, True, PW), "refused the password"),
                             ((net("PSK", "SAE"), listed | {"invalid-key"}, False, PW), "mixes WPA2 and WPA3"),
                             ((net("PSK", "SAE"), listed | {"configuration"}, False, PW), "mixes WPA2 and WPA3"),
+                            ((net("PSK", "SAE"), listed | {"4way_handshake", "reason 15"}, True, PW), "refused the password"),
+                            ((net("PSK", "SAE"), listed | {"4way_handshake", "reason 2"}, True, PW), "refused the password"),
+                            ((net("PSK", "SAE"), listed | {"4way_handshake", "completed", "reason 3"}, True, PW), "or move closer"),
+                            ((net("PSK", "SAE"), listed | {"status 31"}, True, PW), "asks for WPA3 protection"),
+                            ((net("PSK"), listed | {"status 17"}, False, PW), "no more devices"),
                             ((None, listed | {"invalid-key"}, False, PW), "or a WPA3 network"),
                             ((None, listed | {"connect-failed"}, False, PW), "or a WPA3 network"),
                             ((net("PSK", "SAE"), {"listed", "failure", "connect-failed"}, True, PW), "or move closer"),
                             ((net("PSK"), {"listed", "failure", "connect-failed"}, False, None), "forget it (Y)"),
-                            ((net("PSK"), listed, False, PW), "no reason given"),
-                            ((None, listed, False, PW), "no reason given")):
+                            ((net("PSK"), listed, False, PW), "check the password, or move closer"),
+                            ((net("PSK", "SAE"), listed, True, PW), "check the password, or move closer"),
+                            ((net("PSK"), listed, False, None), "no reason given"),
+                            ((net(), listed, False, ""), "no reason given"),
+                            ((None, listed, False, PW), "check the password, or move closer")):
             text, _word = ws.why_not("Net", *args)
             self.assertIn(words, text, args)
             if words != "refused the password" and "saved" not in words and "8 or" not in words and "or a" not in words and "move" not in words:
@@ -219,6 +324,82 @@ class WhyTests(unittest.TestCase):
         dev = SimpleNamespace(run=lambda *cmd, timeout=10: out.get(cmd, ""))
         self.assertEqual(ws._told(dev, "Net"), {"listed", "failure", "invalid-key"})
         self.assertEqual(ws._told(dev, "Gone"), set())
+
+    def test_what_wpa_supplicant_says(self):
+        paths = "(<[objectpath '/fi/w1/wpa_supplicant1/Interfaces/4', '/fi/w1/wpa_supplicant1/Interfaces/5']>,)"
+        one = "({'State': <'4way_handshake'>, 'Scanning': <false>, 'DisconnectReason': <-15>, 'AuthStatusCode': <0>, 'AssocStatusCode': <31>},)"
+
+        def run(*cmd, timeout=10):
+            path = cmd[cmd.index("--object-path") + 1]
+            return paths if path.endswith("wpa_supplicant1") else one if path.endswith("/4") else None
+        with mock.patch.object(w2.shutil, "which", lambda name: "/usr/bin/" + name):
+            self.assertEqual(w2.supplicant(SimpleNamespace(live=True, run=run)), {"/fi/w1/wpa_supplicant1/Interfaces/4": ("4way_handshake", 15, 31)})
+            self.assertEqual(w2.supplicant(SimpleNamespace(live=True, run=lambda *a, **k: None)), {})
+        with mock.patch.object(w2.shutil, "which", lambda name: None):
+            self.assertEqual(w2.supplicant(SimpleNamespace(live=True, run=run)), {})
+
+
+class WatchTests(unittest.TestCase):
+    """The wait for a join (_watch), against a router played back second by second."""
+    PATH = "/fi/w1/wpa_supplicant1/Interfaces/4"
+
+    def watch(self, play, wpa2=True, before=None):
+        """play(seconds, asked at) -> (connman's words, wpa_supplicant's (state, reason, status), an address there)."""
+        self.t, self.asked = 0.0, []
+
+        def ask(dev, ssid):
+            self.asked.append(self.t)
+            return SimpleNamespace(is_alive=lambda: False)
+
+        def sleep(s):
+            self.t += s
+        now = lambda: play(self.t, self.asked)                                                          # noqa: E731
+        told = set()
+        dev = SimpleNamespace(ip_address=lambda: "192.0.2.9" if now()[2] else "not connected")
+        with mock.patch.object(ws, "_on", lambda *a: now()[2]), mock.patch.object(ws, "_told", lambda *a: {"listed"} | now()[0]), \
+                mock.patch.object(w2, "supplicant", lambda dev: {self.PATH: now()[1]}), mock.patch.object(ws, "_ask", ask), \
+                mock.patch.object(ws.time, "sleep", sleep), mock.patch.object(ws.time, "monotonic", lambda: self.t):
+            return ws._watch(dev, "Net", wpa2, before or {}, told), told
+
+    def test_a_slow_join_and_a_slow_address_are_waited_for(self):
+        def play(t, asked):
+            if t < 18:
+                return {"association"}, ("associating", 0, 0), False
+            return ({"configuration"}, ("completed", 0, 0), False) if t < 50 else ({"ready"}, ("completed", 0, 0), True)
+        self.assertTrue(self.watch(play)[0])
+
+    def test_no_address_ends_and_is_told(self):
+        got, told = self.watch(lambda t, asked: ({"configuration"}, ("completed", 0, 0), False))
+        self.assertFalse(got)
+        self.assertLessEqual(self.t, ws.WAIT_ADDRESS + 1)
+        self.assertIn("configuration", told)
+
+    def test_a_first_attempt_that_is_cut_off_is_asked_for_again(self):
+        def play(t, asked):
+            if len(asked) < 2:
+                return {"failure"}, ("disconnected", 3, 0), False
+            return {"ready"}, ("completed", 0, 0), t > asked[1] + 5
+        self.assertTrue(self.watch(play)[0])
+        self.assertEqual(self.asked, [0.0, 8.0])
+        self.assertFalse(self.watch(play, wpa2=False)[0])                # the old way is asked for once, as before
+        self.assertEqual(self.asked, [0.0])
+
+    def test_a_refused_password_is_not_waited_for_or_asked_again(self):
+        def play(t, asked):
+            return {"association"}, ("4way_handshake", 15 if t > 4 else 0, 0), False
+        got, told = self.watch(play)
+        self.assertEqual((got, self.asked), (False, []))
+        self.assertLessEqual(self.t, ws.WAIT + 1)
+        self.assertTrue(ws.refused(told))
+
+    def test_an_answer_from_before_does_not_count(self):
+        play = lambda t, asked: ({"idle"}, ("disconnected", 15, 31), False)                              # noqa: E731
+        self.assertEqual(self.watch(play, before={self.PATH: ("completed", 15, 31)})[1], {"listed", "idle"})
+
+    def test_a_join_that_never_ends_does(self):
+        for wpa2, limit in ((True, ws.WAIT_JOIN), (False, ws.WAIT_JOIN_OLD)):
+            self.assertFalse(self.watch(lambda t, asked: ({"association"}, ("associating", 0, 0), False), wpa2)[0])
+            self.assertLessEqual(self.t, limit + 1)
 
 
 if __name__ == "__main__":

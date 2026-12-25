@@ -184,6 +184,8 @@ class RestartTests(unittest.TestCase):
         listing = f"*AO Home  wifi_00aa_{home}_managed_psk\n*A  Phone  wifi_00aa_{phone}_managed_psk\n"
 
         def run(*a, **k):
+            if a[0] == "gdbus":
+                return ""
             calls.append(a[1:] if a[0] == "connmanctl" else a[1])
             if a[:2] == ("connmanctl", "services"):
                 return listing if ("connect", f"wifi_00aa_{phone}_managed_psk") not in calls else \

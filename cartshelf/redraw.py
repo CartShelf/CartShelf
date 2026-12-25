@@ -85,6 +85,13 @@ NOISE_IN = ("app.perf.", "app.remote_cmd.", "app.nap.", "app.gpu_watch.",     # 
             "app.fx.")                          # (an effect that runs is App.animating: drawn, never a probe's find)
 
 
+def _fields(obj) -> dict:
+    """An object's fields as they are now. A copy: a background thread may give the object a new field, or fill a dict, while the
+    main loop walks it ("dictionary changed size during iteration" ended CartShelf 20 s after a start, 2026-12-25). dict.copy
+    is one step for the other threads; a loop that builds the copy itself would not be."""
+    return vars(obj).copy()
+
+
 def _val(v, full: bool = False):
     if isinstance(v, SCALARS):
         return v
@@ -92,8 +99,12 @@ def _val(v, full: bool = False):
         return v
     if isinstance(v, dict):        # its plain values (a page's "version", the SSH status); a cache of pictures filling up isn't
         if len(v) > SMALL and not full:   # a change (prefetch fills them between frames). A table (names, plays): its size, not
-            return (id(v), len(v)) if isinstance(next(iter(v.values())), SCALARS) else id(v)   # walked (full: the wide read)
-        return id(v), tuple((k, x) for k, x in v.items() if isinstance(x, SCALARS))
+            try:
+                first = next(iter(v.values()))                          # walked (full: the wide read)
+            except (RuntimeError, StopIteration):                       # (another thread filled or emptied it just now)
+                first = None
+            return (id(v), len(v)) if isinstance(first, SCALARS) else id(v)
+        return id(v), tuple((k, x) for k, x in v.copy().items() if isinstance(x, SCALARS))
     if isinstance(v, (list, set)):
         return id(v), len(v)
     return id(v)
@@ -105,9 +116,9 @@ def _ours(v) -> bool:
 
 def _add(names, values, label, obj, ignore=(), full: bool = False) -> None:
     if names is None:                # (each frame's compare: no names, nothing made but the values)
-        values.extend(_val(v) for k, v in vars(obj).items() if k not in ignore)
+        values.extend(_val(v) for k, v in _fields(obj).items() if k not in ignore)
         return
-    for k, v in vars(obj).items():
+    for k, v in _fields(obj).items():
         if k not in ignore:
             names.append(label + "." + k)
             values.append(_val(v, full))
@@ -135,7 +146,7 @@ def _read(app, names, wide: bool = False) -> list:
     _add(names, values, "renderer", r, ignore["renderer"], wide)
     for root, holder in (("app", app), ("renderer", r)):
         sk, ig = skip.get(root, ()), ignore.get(root, ())
-        for k, v in vars(holder).items():
+        for k, v in _fields(holder).items():
             if k not in sk and k not in ig and id(v) not in seen and _ours(v):
                 seen.add(id(v))      # (one object read once: app.cfg is renderer.cfg, app.renderer is the renderer)
                 _add(names, values, f"{root}.{k}", v, ignore.get(k, ()), wide)
@@ -160,7 +171,7 @@ def _status(app):
     """The SSH / SD status's values. Not _val's (id, items): remote_status makes a new dict at every check (1 s), and its id
     alone redrew the screen (state:status + 2 settles every 2 s at rest; SP 2 frame times 2026-12-10, r4)."""
     latest = getattr(getattr(app, "remote", None), "latest", None)
-    return tuple(sorted(latest.items())) if isinstance(latest, dict) else _val(latest)
+    return tuple(sorted(latest.copy().items())) if isinstance(latest, dict) else _val(latest)
 
 
 def caret_on(app):

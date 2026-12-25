@@ -184,6 +184,7 @@ class Nap:
     def step(self):
         """None: paused, this step is over. A list: go on, with these events first ([] = wait for events as always)."""
         import pygame
+        from .. import rest
         app, now = self.app, time.monotonic()
         if app.back is not None:
             app.back.tick(now)
@@ -200,10 +201,13 @@ class Nap:
             app.back.napping(now)
         if getattr(app, "gpu_watch", None) is not None:
             app.gpu_watch.poll()         # (a new renderer waits for the first frame)
-        ev = pygame.event.wait(int(WAKE * 1000))
+        try:
+            ev = pygame.event.wait(int(WAKE * 1000))
+        except (SystemError, KeyError):                # (a controller went away that isn't open: rest.take_events)
+            ev = rest.controller_gone()
         if ev.type == pygame.NOEVENT:
             return None
-        events = [ev] + pygame.event.get()
+        events = [ev] + rest.take_events()
         self.pads.look(events, now)      # (behind a game they reach us as ever; nothing is asked for)
         if any(looks(pygame, e) for e in events):
             self.watch.look_now()

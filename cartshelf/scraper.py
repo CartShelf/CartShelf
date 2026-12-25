@@ -618,6 +618,7 @@ class ScrapeJob(threading.Thread):
         self.libretro = Libretro(get)  # no account needed
         from . import label_fill
         self.sgdb = label_fill.client(accounts.sgdb_key, self.stopping)
+        self._medias: list = []         # this game's pictures at ScreenScraper (here from the start: set on the job's thread)
         self._real = False              # this game just got a scan of its real label, cart or disc
         self.progress = Progress(total=len(self.games))
         self._cancel = threading.Event()

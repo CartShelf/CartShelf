@@ -689,6 +689,63 @@ class CostTests(Base):
         self.assertEqual(b, redraw._picture(self.app.canvas))
 
 
+class OtherThreadTests(Base):
+    """A background thread gives an object a new field, or fills a dict, while the main loop walks it (a handheld, 20 s after the
+    start: "dictionary changed size during iteration", 2026-12-25)."""
+
+    class Meddler:
+        """A value that, looked at, does what the other thread did in that moment."""
+
+        def __init__(self, act):
+            self.act = act
+
+        @property
+        def __class__(self):
+            self.act()
+            return type(self)
+
+    def adds(self, d):
+        n = iter(range(10 ** 6))
+        return self.Meddler(lambda: d.__setitem__(f"late{next(n)}", 1))
+
+    def test_a_new_field_while_the_fields_are_read(self):
+        for holder in (self.app, self.app.renderer, self.app.renderer.art):
+            fields = vars(holder)
+            old = dict(fields)
+            fields["meddler"] = self.adds(fields)
+            fields["after"] = 1                    # (something still to read when the field appears)
+            try:
+                before = len(fields)
+                redraw.values(self.app)
+                redraw.snapshot(self.app)
+                redraw.snapshot(self.app, wide=True)
+                self.assertGreater(len(fields), before)      # (it did happen in the middle)
+            finally:
+                for k in set(fields) - set(old):
+                    del fields[k]
+
+    def test_a_dict_filled_while_it_is_read(self):
+        d = {}
+        d["meddler"], d["after"] = self.adds(d), 1
+        self.assertEqual(redraw._val(d), (id(d), (("after", 1),)))
+        self.assertGreater(len(d), 2)
+
+    def test_a_table_filled_just_as_it_is_read(self):
+        class Table(dict):
+            def values(self):
+                it = iter(dict.values(self))
+                self[len(self)] = 1
+                return it
+        d = Table({i: i for i in range(redraw.SMALL + 1)})
+        self.assertEqual(redraw._val(d), (id(d), len(d)))
+
+    def test_the_background_threads_fields_are_there_from_the_start(self):
+        from cartshelf.scraper import ScrapeJob
+        self.assertIn("_breathe", vars(self.app.renderer.art))
+        self.assertIn("_prep_thread", vars(self.app.renderer.art))
+        self.assertIn("_medias", vars(ScrapeJob([], Path(self.tmp.name) / "labels", self.app.accounts)))
+
+
 class FrameLogTests(Base):
     def test_the_frame_log_says_why_or_skip(self):
         self.rest()
