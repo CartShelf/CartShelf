@@ -134,7 +134,8 @@ def http_get(url: str, headers: dict, timeout: float = 25) -> tuple:
     import urllib.error                      # (here: Accounts loads this file for its row, no network code with it)
     import urllib.request
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
+        from . import net_open
+        with net_open.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
             from .scraper import read_all
             return resp.status, read_all(resp)
     except urllib.error.HTTPError as exc:

@@ -139,7 +139,6 @@ class SpTests(Base):
             self.at("gba")
             if mode == "shelf":
                 self.app.on_action("a")
-            self.app._menu_place = None                                               # (START reopens where it was left)
             self.app.open_menu()
             item = next(i for i in self.app.menu.items if i.label == add_system.THIS)
             self.app.menu.sel = self.app.menu.items.index(item)
@@ -150,7 +149,7 @@ class SpTests(Base):
             self.assertNotIn("gba", self.ids())
             self.assertEqual((self.app.mode, self.app.menu, self.saved()["shown_systems"]), ("home", None, []))
             self.frame()
-            self.app.open_menu()                                                      # on its place: the page has gone
+            self.app.open_menu()                                                      # the page has gone
             self.assertNotEqual(self.app.menu.title, add_system.THIS)
             self.app.menu = None
             add_system.set_shown(self.app, "gba", True)

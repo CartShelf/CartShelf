@@ -278,6 +278,48 @@ class DownloadTest(Base):
         self.assertEqual(list((ps.folder(self.data) / "dl").iterdir()), [])
 
 
+    def test_no_internet_leaves_the_port_alone_and_a_works_again(self):
+        """No connection: it said "<urlopen error [Errno -3] Temporary failure in name resolution>"."""
+        import socket
+        import urllib.error
+        zb = make_zip({"FTL.sh": "new"})
+        port = entry(zb)
+        ps.save_key(self.data, KEY)
+        sh = self.roms / "ports/FTL.sh"
+        sh.write_text("old")
+        gh = FakeGitHub({"format": 1, "ports": [port]}, {"ftl-1.3.zip": zb})
+        online = [False]
+
+        def opener(*a):
+            if not online[0]:
+                raise urllib.error.URLError(socket.gaierror(-3, "Temporary failure in name resolution"))
+            return gh(*a)
+        s = ps.Store(self.data, self.roms, opener=opener)
+
+        def run():
+            self.assertTrue(s.get(port))
+            s._thread.join(10)
+            return s.poll()[0]
+        self.assertEqual(run()["error"], "No internet. Connect to Wi-Fi, then try again")
+        self.assertEqual(sh.read_text(), "old")
+        self.assertEqual(ps.installed_versions(self.data), {})
+        self.assertIsNone(ps.rollback_to(self.data, "ftl"))
+        self.assertEqual(list((ps.folder(self.data) / "dl").iterdir()), [])
+        online[0] = True
+        self.assertIsNone(run()["error"])
+        self.assertEqual(sh.read_text(), "new")
+
+    def test_cut_off_download_is_a_dropped_connection(self):
+        zb = make_zip({"FTL.sh": "new"})
+        port = entry(zb)
+        ps.save_key(self.data, KEY)
+        s = ps.Store(self.data, self.roms, opener=FakeGitHub({"format": 1, "ports": [port]}, {"ftl-1.3.zip": zb[:-10]}))
+        s.get(port)
+        s._thread.join(10)
+        self.assertEqual(s.poll()[0]["error"], "The connection dropped. Try again")
+        self.assertFalse((self.roms / "ports/FTL.sh").exists())
+
+
 class RowsTest(Base):
     """The screens: nothing without a key the store accepted; one row on This game; the shelf lists only missing ports."""
 
@@ -310,6 +352,9 @@ class RowsTest(Base):
         page = menus.this_game(self.app, self.ftl)
         row = next(i for i in page.items if i.label.startswith("Version"))
         self.assertEqual(row.right, "Download update 1.3?")
+        self.assertEqual(row.label, "Version unknown")              # not from the store: never the store's own number
+        ps._set_version(self.data, "ftl", "1.2")
+        self.assertIn("Version 1.2", self.labels(menus.this_game(self.app, self.ftl)))
         self.assertLessEqual(len(page.items), menus.THIS_GAME_ROWS)
         self.assertIn("Get more ports", self.labels(menus.library_page(self.app)))
         from cartshelf import port_store_ui

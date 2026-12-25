@@ -68,7 +68,11 @@ class FakeKernel:
         if name == "alloc":
             length, align, mask, flags = struct.unpack_from("<QQII", buf, 0)
             sw, sh = getattr(self, "screen", (720, 480))
-            assert (length, align, mask, flags) == (layer.page_round(sw * sh * 4), 4096, 1 << layer.CMA_ID, 0)
+            assert (length, align, flags) == (layer.page_round(sw * sh * 4), 4096, 0) and mask in (1 << layer.CMA_ID, 1 << layer.SYS_ID)
+            self.asked = getattr(self, "asked", []) + [mask]
+            if mask in getattr(self, "full", ()):                   # no 1.4 MB in one piece
+                self.err = 1
+                return -1
             h = 7 + len(self.handles)
             self.handles.add(h)
             self.buffers[("h", h)] = bytearray(length)
@@ -205,6 +209,37 @@ class Opening(unittest.TestCase):
                 self.assertNotIn("alloc", k.names())
                 self.assertNotIn("SET", k.names())
                 self.assertTrue(k.closed)
+
+    def test_no_large_piece_free_takes_ordinary_memory_behind_an_iommu(self):
+        """After 14 hours (2026-12-25): 33 of 64 MB free, never 1.4 MB in a row, every later opening refused."""
+        import tempfile
+        from unittest import mock
+        cma, sys_ = 1 << layer.CMA_ID, 1 << layer.SYS_ID
+        with tempfile.TemporaryDirectory() as tmp:
+            state, heap = os.path.join(tmp, "sys"), os.path.join(tmp, "heap")
+            with mock.patch.object(layer, "DISP_SYS", state), mock.patch.object(layer, "HEAP_FILE", heap):
+                for text, full, forced, asked, ok in (("iommu[1]", (), "", [cma], True), ("iommu[1]", (cma,), "", [cma, sys_], True),
+                                                      ("iommu[1]", (cma, sys_), "", [cma, sys_], False), ("iommu[0]", (cma,), "", [cma], False),
+                                                      (None, (cma,), "", [cma], False), ("iommu[1]", (), "sys", [sys_], True),
+                                                      ("iommu[0]", (), "sys", [cma], True)):
+                    with self.subTest(text=text, full=full, forced=forced):
+                        for path, words in ((state, text and "mgr0: 720x480 direct_show[false] %s\n" % text), (heap, forced)):
+                            if words is None:
+                                os.path.exists(path) and os.remove(path)
+                            else:
+                                with open(path, "w", encoding="ascii") as f:
+                                    f.write(words)
+                        k = FakeKernel()
+                        k.full = full
+                        if ok:
+                            with layer.Layer.open(kernel=k) as lay:
+                                lay.show()
+                                self.assertEqual(1 << lay.heap, asked[-1])
+                        else:
+                            with self.assertRaises(layer.NoMemory):
+                                layer.Layer.open(kernel=k)
+                        self.assertEqual(k.asked, asked)
+                        self.assertTrue(k.all_back(), k.log)
 
     def test_every_failure_gives_everything_back(self):
         for step in ("alloc", "share", "map"):

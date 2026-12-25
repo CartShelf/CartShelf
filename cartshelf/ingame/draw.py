@@ -172,8 +172,8 @@ def ach_kit(game_json: str, out: str, stdout=None) -> int:
     import pygame
     from .. import art, menu_look
     from . import kit
-    pygame.font.init()
     art.reset_fonts()
+    pygame.font.init()
     menu_look.clear()
     with open(game_json, encoding="utf-8") as f:
         ach = (json.load(f) or {}).get("ach") or {}
@@ -204,8 +204,8 @@ def main(argv=None, stdin=None, stdout=None) -> int:
     os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
     import pygame
     from .. import art, menu_look
-    pygame.font.init()
     art.reset_fonts()
+    pygame.font.init()
     menu_look.clear()
     from . import screen
     with open(a.page, "rb") as f:

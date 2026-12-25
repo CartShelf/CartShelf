@@ -536,7 +536,7 @@ class AppKeys(unittest.TestCase):
         menu.on_press = lambda key: asked.append(key) or answer
         played = []
         fake = SimpleNamespace(menu=menu, renderer=SimpleNamespace(_backdrop=1), sounds=SimpleNamespace(play=played.append),
-                               _menu_place=None, cfg=SimpleNamespace(animations=False), open_submenu=lambda m: None)
+                               cfg=SimpleNamespace(animations=False), open_submenu=lambda m: None)
         App.menu_action(fake, a)
         return fake, asked, played
 

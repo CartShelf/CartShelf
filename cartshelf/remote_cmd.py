@@ -280,7 +280,8 @@ def _warmth(app, args, reply):
 
 
 @command("poster", "the poster picker for a test: (nothing) = where it is | open WORDS (on the poster shelf: the first game whose title begins "
-                   "with the words, else holds them, as A would) | nokey on|off (as if no SteamGridDB key were saved: in memory only, never saved)")
+                   "with the words, else holds them, as A would) | nokey on|off (as if no SteamGridDB key were saved: in memory only, never saved) | "
+                   "noaccounts on|off (as if no picture site's log-in were saved: an empty set that is never saved stands in)")
 def _poster(app, args, reply):
     from . import poster_pick
     flow = getattr(app, "poster_pick", None)
@@ -294,6 +295,16 @@ def _poster(app, args, reply):
         elif args[1] == "off" and _KEY:
             acc.sgdb_key = _KEY.pop()
         return reply(f"ok poster nokey {args[1]}")
+    if args[:1] == ["noaccounts"] and args[1:] in (["on"], ["off"]):
+        acc = getattr(app, "accounts", None)
+        if acc is None:
+            return reply("error poster noaccounts: no accounts")
+        if args[1] == "on" and not _ACCOUNTS:
+            _ACCOUNTS.append(acc)
+            app.accounts = type(acc)()                            # (no path: its save() writes nothing)
+        elif args[1] == "off" and _ACCOUNTS:
+            app.accounts = _ACCOUNTS.pop()
+        return reply(f"ok poster noaccounts {args[1]}")
     if args[:1] == ["open"] and len(args) > 1:
         if flow is None or flow.stage != "game":
             return reply("error poster open: no game is being picked for a poster")
@@ -306,7 +317,7 @@ def _poster(app, args, reply):
         poster_pick._open_styles(app, flow, game)
         return reply(f"ok poster open {game.key}")
     if args:
-        return reply("error poster takes nothing, open WORDS, or nokey on|off")
+        return reply("error poster takes nothing, open WORDS, nokey on|off or noaccounts on|off")
     ed = getattr(app, "desk_editor", None)
     if flow is None:
         posters = sum(1 for p in ed.placements if getattr(p, "sticker", "").startswith("poster:")) if ed is not None else -1
@@ -315,10 +326,11 @@ def _poster(app, args, reply):
     reply(f"ok poster stage={flow.stage} styles={len(flow.styles)} pictures={len(every)} cands={len(flow.cands)} sel={flow.sel} "
           f"style_sel={flow.style_sel} shapes={','.join(s or 'own' for s, _ in flow.styles) or '-'} busy={int(flow.busy)} "
           f"more={int(poster_pick.can_load_more(flow))} loading_more={int(flow.more_from is not None)} putting={int(flow.putting is not None)} "
-          f"needs={int(bool(flow.needs))}")
+          f"needs={int(bool(flow.needs))} noaccount={int(poster_pick._no_account(flow))}")
 
 
 _KEY: list = []          # the SteamGridDB key put aside by `poster nokey on`
+_ACCOUNTS: list = []     # the log-ins put aside by `poster noaccounts on`
 
 
 @command("labels", "the Cart Editor's Label page and Download art for a test, on a shelf: (nothing) = where they are | bare (moves to the first game "

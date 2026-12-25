@@ -398,6 +398,22 @@ class Tests(unittest.TestCase):
             self.turn(app)
         self.assertEqual((flow.stage, flow.game.title, len(app.fetches)), ("style", "Game", 2))
 
+    def test_without_an_account_the_styles_page_says_so_and_x_adds_one(self):
+        app, flow = self.nothing_app("")
+        self.assertEqual(flow.note, poster_pick.NO_ACCOUNT)
+        flow.styles = [("", [("Your picture", picture(self.data / "own.png", 60, 90), "")])]
+        _words, _buttons, keys = self.shown(flow)
+        self.assertIn(("X", "Add account"), keys)
+        poster_pick.action(app, "x")
+        self.assertEqual([i.label for i in app.menu.items], ["ScreenScraper", "SteamGridDB key"])
+        app.accounts.sgdb_key, app.menu = "not-a-real-key", None
+        self.turn(app)                                          # looked for again by itself
+        self.assertEqual(len(app.fetches), 2)
+        self.turn(app)
+        self.assertEqual(flow.note, "No new pictures found for this game: the ones on your SD card")
+        flow.styles = [("", [("Your picture", str(self.data / "own.png"), "")])]
+        self.assertNotIn(("X", "Add account"), self.shown(flow)[2])
+
     def test_leaving_a_game_lets_go_of_its_pictures(self):
         from cartshelf import looks, versions
         pic = Path(self.data) / "a.png"
@@ -454,7 +470,7 @@ class Tests(unittest.TestCase):
         flow = poster_pick.Flow(None, None, "shelf")
         flow.game = g
 
-        def tell(game, data_dir, stop):
+        def tell(game, data_dir, stop, rest):
             go.wait(5)
             stopped.append(stop())
             return not stop()
@@ -476,6 +492,31 @@ class Tests(unittest.TestCase):
             second.join(5)
         self.assertEqual(sorted(stopped), [False, True])       # the first one gave up, the second one sorted
         self.assertEqual(len(seen), 3)
+
+    def test_sorting_the_versions_waits_while_buttons_are_pressed(self):
+        from unittest import mock
+        g = SimpleNamespace(key="gba:Game.gba", title="Game", label=None, choices=(), system=None, path="/x/Game.gba")
+        app = SimpleNamespace(cfg=SimpleNamespace(data_dir=self.data), last_press=time.monotonic() + 60)     # (still pressing)
+        flow, rested = poster_pick.Flow(None, None, "shelf"), []
+        flow.game = g
+
+        def tell(game, data_dir, stop, rest):
+            rest()
+            rested.append(stop())
+            return False
+        with mock.patch.object(poster_pick, "survey", return_value=[]), mock.patch.object(poster_pick, "tell_versions", side_effect=tell):
+            poster_pick._look(app, flow)
+            time.sleep(0.2)
+            self.assertEqual(rested, [])
+            app.last_press = 0.0
+            flow.looking.join(5)
+            self.assertEqual(rested, [False])
+            app.last_press = time.monotonic() + 60
+            poster_pick._look(app, flow)
+            time.sleep(0.1)
+            poster_pick._stop(flow)                        # the picker closes: no more waiting
+            flow.looking.join(5)
+        self.assertEqual(rested, [False, True])
 
     def loaded(self, ended=False, cands=3):
         """The page of a style, its first pictures there; a stand-in for SteamGridDB's search."""

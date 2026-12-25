@@ -114,6 +114,8 @@ def cover(img: "pygame.Surface", size) -> "pygame.Surface":
     return big.subsurface((x, y, w, h)).copy()
 
 def reset_fonts() -> None:
+    """Before pygame.font.init(): a font of an earlier session may only go while the font module is off. pygame 2.5.2 closes it otherwise,
+    though its library is gone: a crash about every other time (tests/test_one_at_a_time.py, a new App for each test)."""
     _fonts.clear()
     _texts.clear()
 

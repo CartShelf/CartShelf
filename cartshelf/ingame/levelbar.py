@@ -113,8 +113,8 @@ def draw_pieces() -> tuple:
     import pygame
     from .. import art
     if not pygame.font.get_init():
-        pygame.font.init()
         art.reset_fonts()
+        pygame.font.init()
     r = _renderer()
     pieces = {"base_volume": (W, H, premultiplied(r._level_base("volume", 50))),
               "base_muted": (W, H, premultiplied(r._level_base("volume", 0))),

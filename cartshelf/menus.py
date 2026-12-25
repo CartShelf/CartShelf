@@ -1119,17 +1119,20 @@ def wifi_networks(app) -> Menu:
     page = Menu("Choose network", [], paragraph=("Scanning for networks...",))
     scanned = []
 
-    def joined(ssid):
+    def joined(ssid, why):
         def done(result):
-            app.notify(f"Connected to {ssid}" if result != "failed"
-                       else f"Could not connect to {ssid}: check the password and pick it again", 4)
+            if result == "failed":                # what is known, never a guess (owner 2026-12-25: it always blamed the password)
+                app.notify(why[-1] if why else f"Could not connect to {ssid}: no reason given, try again", 8)
+            else:
+                app.notify(f"Connected to {ssid}", 4)
             rebuild()
             for shown in {id(m): m for m in (app.menu, page.parent) if m is not None and m is not page}.values():
                 shown.load()                      # Controls & Wi-Fi's Network line too, open or behind this page
         return done
 
     def switch(ssid, password=None, keep=None):
-        app.background(f"Connecting to {ssid}...", lambda: ws.switch(app.device, ssid, password, keep), joined(ssid))
+        why = []                                  # filled when it fails
+        app.background(f"Connecting to {ssid}...", lambda: ws.switch(app.device, ssid, password, keep, why), joined(ssid, why))
 
     def ask(ssid):
         from .keyboard import TextEntry
@@ -2221,36 +2224,3 @@ def find_item(app, label: str, page: str | None = None):
         if item.label == label and (page is None or menu.title == page):
             return item
     raise KeyError(label)
-
-
-def place_of(menu) -> list | None:
-    """Where you are in the START menu: the chosen row's label on every page from START down,
-    or None for a page that isn't under START."""
-    chain = []
-    while menu is not None:
-        chain.insert(0, menu)
-        menu = menu.parent
-    if not chain or chain[0].title != "Main Menu":
-        return None
-    return [m.items[m.sel].label if m.items else None for m in chain]
-
-
-def reopen(app, place) -> Menu:
-    """START again: the same page and row as last time, as far as they still exist (a page whose
-    rows changed, e.g. "This game" when no game is chosen, stops there); never through NO_WALK."""
-    menu = main_menu(app).load()
-    for i, label in enumerate(place or []):
-        labels = [it.label for it in menu.items]
-        if label not in labels:
-            break
-        menu.sel = labels.index(label)
-        item = menu.items[menu.sel]
-        if i == len(place) - 1 or item.kind != "submenu" or label in NO_WALK:
-            break
-        sub = item.action()
-        if sub is None:
-            break
-        sub.parent = menu
-        menu = sub.load()
-    return menu
-

@@ -18,6 +18,9 @@ from the copy Knulli keeps in /boot. A WPA3-only (SAE) network can't use that ke
 as typed is tried once and kept only if it works. knulli.conf is made owner-only (0600) where the file system can.
 Nothing here logs a password or a key.
 
+A network with both WPA2 and WPA3 is joined as WPA2 (wifi_wpa2.py). A join that fails says why, as far as the handheld can tell
+(why_not): it used to blame the password every time (owner, 2026-12-25).
+
 Switching also forgets connman's learned copy of the other saved networks
 (/var/lib/connman/wifi_*_<ssid hex>_*, a tmpfs) while connman is stopped: that copy (Favorite, AutoConnect) is what
 pulled the SPs back to home Wi-Fi during the hotspot test (2026-12-10).
@@ -30,6 +33,8 @@ import os
 import shutil
 import time
 from pathlib import Path
+
+from . import wifi_wpa2
 
 log = logging.getLogger(__name__)
 
@@ -116,6 +121,7 @@ def forget(conf, ssid: str) -> None:
         conf.set(f"{P}.unsaved", ssid)
     else:
         nets = [n for n in nets if n[0] != ssid]
+        wifi_wpa2.note(conf, ssid, False)
     _write(conf, nets)
 
 
@@ -174,8 +180,9 @@ def _pick(dev, ssid, others) -> None:
             break
 
 
-def _restart(dev, others, ssid="") -> bool:
-    """Connman reloaded with the settings as they are now, the others forgotten; True = an IP address came."""
+def _restart(dev, others, ssid="", wpa2=False, told=None) -> bool:
+    """Connman reloaded with the settings as they are now, the others forgotten; True = an IP address came. `wpa2`: a network with
+    WPA2 and WPA3 is joined as WPA2. `told` (a set) collects what connman said on the way: "listed", its states and errors."""
     if not dev.live:
         return True
     from .device import helper
@@ -183,7 +190,15 @@ def _restart(dev, others, ssid="") -> bool:
     if script is not None:
         dev.run(str(script), "stop", timeout=20)
         forget_learned(others)
+        if wpa2:
+            wifi_wpa2.on()
+        else:
+            wifi_wpa2.off()
         dev.run(str(script), "start", timeout=30)
+        if wpa2 and "State" not in (dev.run("connmanctl", "state", timeout=10) or ""):      # it didn't start: the device's own again
+            log.warning("Wi-Fi: connman didn't start as WPA2")
+            wifi_wpa2.off()
+            dev.run(str(script), "start", timeout=30)
     else:                                          # not the Knulli we know: its own helper
         dev.run(helper("wifi"), "enable", timeout=30)
     end = time.monotonic() + WAIT
@@ -195,8 +210,57 @@ def _restart(dev, others, ssid="") -> bool:
             picked = True
         if dev.ip_address() != "not connected" and _on(dev, ssid):
             return True
+        if told is not None:
+            told |= _told(dev, ssid)
         time.sleep(0.5)
     return False
+
+
+def _told(dev, ssid) -> set:
+    """What connman says about this network now: "listed", its state ("configuration" = let in, no address yet) and its error
+    ("invalid-key", "dhcp-failed", "connect-failed" ...)."""
+    out = set()
+    for hx, sid in _services(dev):
+        if hx != _hex_name(ssid):
+            continue
+        out.add("listed")
+        for line in (dev.run("connmanctl", "services", sid, timeout=10) or "").splitlines():
+            name, _, value = line.strip().partition(" = ")
+            if name in ("State", "Error") and value.strip():
+                out.add(value.strip())
+    return out
+
+
+WEAK = -80                                         # dBm: below this a join often fails with the right password
+
+
+def why_not(ssid: str, net, told: set, wpa2: bool, password: str | None = None) -> tuple:
+    """(what to say, a word for the log) after a failed join. Only what the network or connman said; else that it isn't known."""
+    auth = net["auth"] if net else set()
+    typed = password is not None
+    if auth == {"SAE"}:
+        return f"{ssid} is WPA3 only: this device needs WPA2", "WPA3 only"
+    if auth == {"802.1X"}:
+        return f"{ssid} needs a user name: not supported here", "802.1X"
+    if typed and "PSK" in auth and len(password) < 8:
+        return "Wrong password: a Wi-Fi password has 8 or more characters", "password too short"
+    if net is None and "listed" not in told:
+        return f"{ssid} isn't in range", "not in range"
+    if wifi_wpa2.mixed(net) and not wpa2:          # before what connman said: the right password gets through and the join still ends
+        return f"{ssid} mixes WPA2 and WPA3: set the router to WPA2", "mixed, WPA2 not possible"
+    if told & {"configuration", "dhcp-failed"}:
+        return f"{ssid} gave no address: try again, or restart the router", "no address"
+    if net and net["signal"] is not None and net["signal"] < WEAK:
+        return f"{ssid} is too weak here: move closer to the router", "weak signal"
+    if told & {"invalid-key", "connect-failed"} and net is None:      # connman also says this of a mixed network it can't join: not known which
+        return f"Could not connect to {ssid}: wrong password, or a WPA3 network", "refused, security unknown"
+    if "invalid-key" in told:
+        return (f"{ssid} refused the password: check capitals and symbols" if typed
+                else f"{ssid} refused the saved password: forget it (Y) and type it again"), "password refused"
+    if "PSK" in auth and told & {"failure", "connect-failed"}:     # it answered and didn't let us in. A wrong password often comes back as
+        return (f"{ssid} didn't let you in: check the password, or move closer" if typed      # no more than this (test, 2026-12-25)
+                else f"{ssid} didn't let you in: move closer, or forget it (Y) and type it again"), "not let in"
+    return f"Could not connect to {ssid}: no reason given, try again", "unknown"
 
 
 def _on(dev, ssid) -> bool:
@@ -210,10 +274,10 @@ def _on(dev, ssid) -> bool:
     return False
 
 
-def switch(dev, ssid: str, password: str | None = None, keep: bool | None = None) -> str:
+def switch(dev, ssid: str, password: str | None = None, keep: bool | None = None, why: list | None = None) -> str:
     """Join `ssid`: with `password` (just typed) or with its saved key. Runs on a thread (App.background).
     `keep` = the password screen's Save key (None: the last choice). Returns "ok", "ok-typed" (joined with the password
-    as typed: a WPA3-only network) or "failed"."""
+    as typed: a WPA3-only network) or "failed"; then `why` gets the text to show."""
     conf = dev.conf
     nets = saved(conf)
     keys = dict(nets)
@@ -221,19 +285,45 @@ def switch(dev, ssid: str, password: str | None = None, keep: bool | None = None
     if old and old == conf.get(f"{P}.unsaved") and old != ssid:
         nets = nets[1:]                            # its password was never kept: off the list now
     keep = remember(conf) if keep is None else keep
-    tries = [keys.get(ssid, "")] if password is None else list(dict.fromkeys([wpa_key(ssid, password), password]))
+    with dev.wifi_busy():
+        net = wifi_wpa2.seen(dev, ssid)            # before connman stops: that empties the list
+    both = wifi_wpa2.mixed(net)
+    was = wifi_wpa2.noted(conf, ssid)
+    if password is None:                           # (key, as WPA2): a saved network as it joined last time first
+        key = keys.get(ssid, "")
+        tries = [(key, was)] + ([(key, True)] if both and not was else [])
+    else:
+        key = wpa_key(ssid, password)
+        tries = [(key, True)] if both else []
+        tries += [(k, False) for k in dict.fromkeys([key, password])]
     others = [n for n, _ in nets if n != ssid]
-    result = "failed"
-    for i, key in enumerate(tries):
+    result, told, as_wpa2, done = "failed", set(), False, set()
+    for key, wpa2 in tries:
+        if (key, wpa2) in done:
+            continue
         _write(conf, [(ssid, key)] + [(n, k) for n, k in nets if n != ssid])
         conf.set(f"{P}.unsaved", "")
         if conf.get("wifi.enabled") != "1":
             conf.set("wifi.enabled", "1")
         with dev.wifi_busy():                      # wifi-wake.sh waits meanwhile
-            joined = _restart(dev, others, ssid)
+            joined = _restart(dev, others, ssid, wpa2, told)
+            real = wpa2 and wifi_wpa2.active()     # the copy may not be possible here
+        as_wpa2 = as_wpa2 or real
+        done.add((key, real))
         if joined:
-            result = "ok" if i == 0 else "ok-typed"
+            result = "ok" if password is None or key != password or key == wpa_key(ssid, password) else "ok-typed"
+            wifi_wpa2.note(conf, ssid, real)
             break
+        if real:
+            break                                  # such a network takes WPA2 from everyone: the other ways can't do better (a
+            # wrong password took 65 s to be told, 2026-12-25)
+    if result == "failed":
+        text, word = why_not(ssid, net, told, as_wpa2, password)
+        log.info("Wi-Fi: not joined: %s (security %s, signal %s, as WPA2 %s, connman said %s)", word,
+                 "+".join(sorted(net["auth"])) if net else "unknown", net["signal"] if net else "unknown", as_wpa2,
+                 ", ".join(sorted(told)) or "nothing")
+        if why is not None:
+            why.append(text)
     if password is not None and (not keep or result == "failed"):
         # not kept (connman holds it until its next restart; the card never does), or it didn't work: a wrong password
         # is never saved, and picking the network again asks for it
@@ -242,6 +332,8 @@ def switch(dev, ssid: str, password: str | None = None, keep: bool | None = None
     owner_only(conf.path)
     if result == "ok-typed":
         log.info("Wi-Fi: joined with the password as typed (a WPA3-only network)")
+    elif result == "ok" and as_wpa2:
+        log.info("Wi-Fi: a network with WPA2 and WPA3, joined as WPA2")
     return result
 
 

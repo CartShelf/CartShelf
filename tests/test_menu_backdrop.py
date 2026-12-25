@@ -31,7 +31,6 @@ class MenuBackdropTests(unittest.TestCase):
         for i in range(10):
             self.app.update(1 / 60, time.monotonic() + i / 60)
         self.app.mode = "home"
-        self.app._menu_place = None
         self.app.open_menu()
         self.app.toast = None
         self.app.render()

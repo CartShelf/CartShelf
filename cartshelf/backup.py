@@ -81,6 +81,8 @@ LEFT_OUT = {
     "cartshelf-backup.json": "the backup's own list of what is in it",
     "store.json": "port_store.py: the private port store's list as last fetched (port_store/); fetched again with the key",
     "installed.json": "port_store.py: which store version of each port is on this handheld's card (port_store/): this card's own",
+    "needs.json": "port_store.py: which of the user's own game files each installed port needs (port_store/): written at each install",
+    "cartshelf-files.json": "port_files.py: the same, in a hand-copied port's own folder under roms/ports: comes with the port, only read",
     "journal.json": "port_store.py: the last port update's roll-back list, beside the backed-up files it names (port_store/backup/)",
     "retroshelf-backup.json": "a backup's own list, in one made before the rename (2026-11-28): read, never made",  # RENAME-STEP2
     # this device's own: wrong or harmful on another one

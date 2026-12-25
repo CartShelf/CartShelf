@@ -77,7 +77,7 @@ def tick(app) -> None:
             if not err and not job.get("quiet"):
                 s.told = True                       # the row says "X is the latest" from now on (until a newer one shows)
             if err and not job.get("quiet"):
-                app.notify("The store didn't accept the key" if "said 40" in err else "Can't reach the store: Wi-Fi on?", 4)
+                app.notify("The store didn't accept the key" if job.get("refused") else "Can't reach the store: Wi-Fi on?", 4)
             if getattr(app, "store_shelf", None) is not None:
                 refill(app)
             _reload_menu(app)
@@ -180,7 +180,7 @@ def game_rows(app, game) -> list:
     newer = port_store.newer(port["version"], have)
     if not newer and job is None and not files:
         alt = dict(alt=lambda: (s.undo(port["id"], port["title"]), _reload_menu(app)), alt_words=f"Go back to {back}") if back else {}
-        return [Item("Game files needed", "submenu", action=lambda: files_page(port), right="How to add",
+        return [Item("Game files needed", "submenu", action=lambda: _need_page(app, port, game), right="How to add",
                      help=f"This port needs your own copy of the game: A shows how.{undo}", **alt)]
 
     def words():
@@ -207,7 +207,8 @@ def game_rows(app, game) -> list:
         else:
             s.check(quiet=False)
 
-    row = LiveRow(f"Version {have or port['version']}", words, press)
+    # not from the store: which version it is isn't known (it said the store's own number, "Version X  Download update X?")
+    row = LiveRow(f"Version {have}" if have else "Version unknown", words, press)
     row.live = True                     # words read each frame while something runs (tick)
     if job is not None and job["kind"] != "rollback":
         row.alt, row.alt_words = s.cancel, "Stop"
@@ -230,20 +231,23 @@ def _files_popup(app, job) -> bool:
     port = next((p for p in port_store.cached(app.cfg.data_dir) if p["id"] == job["id"]), None)
     if port is None or not port.get("game_files") or port_store.has_game_files(port, app.cfg.roms_dir):
         return False
-    page = files_page(port, installed=job.get("version") or port["version"])
+    page = _need_page(app, port, installed=job.get("version") or port["version"])
     page.parent = getattr(app, "menu", None)
     app.menu = page.load()
     return True
 
 
-def files_page(port, installed: str = ""):
+def _need_page(app, port, game=None, installed: str = ""):
+    from . import port_files
+    return port_files.page(app, port_files.from_entry(port), game, installed)
+
+
+def files_page(port):
+    """X on the store's shelf, before the port is here: what it will need, in the store's words."""
     from .menus import Menu
     steps = tuple(port.get("instructions") or ()) or ("Copy your own game files into roms/ports/" + (port.get("folder") or "")
                                                       + " as the port's README says.",)
-    if installed:
-        return Menu(f"{port['title']} {installed} installed", [],
-                    paragraph=("To play it, add your own game files:",) + steps)
-    return Menu(f"{port['title']}: game files", [], paragraph=steps)
+    return Menu(f"{port['title']}: game files", [], paragraph=steps + ("Install it first: CartShelf then helps you add them.",))
 
 
 # -- the shelf --------------------------------------------------------------------------------------------------------------------

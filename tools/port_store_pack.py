@@ -48,7 +48,7 @@ def scan(src: Path, port: dict, allow=()) -> tuple[list, list]:
         if not port_store._rel_ok(rel):
             problems.append(f"{rel}: name not allowed")
             continue
-        why = (_hit(rel, port["game_files"]) and "the port's game files"
+        why = (_hit(rel, [p for g in port["game_files"] for p in g.split("|")]) and "the port's game files"
                or _hit(rel, port_store.GAME_DATA + SCAN_REFUSE) and "game data / ROM / archive"
                or _hit(rel, port_store.keep_patterns(port)) and "a save or settings file (never shipped)"
                or (_hit(rel, SCAN_ASK) and rel not in allow and "looks like engine game data (--allow it if it is ours)")
@@ -88,6 +88,7 @@ def main(argv=None) -> int:
     ap.add_argument("--notes", default="")
     ap.add_argument("--folder", default="")
     ap.add_argument("--game-files", nargs="*", default=[])
+    ap.add_argument("--what", default="", help='those files in words, for the pop-up: "My Game (USA) disc image (.iso)"')
     ap.add_argument("--instructions", nargs="*", default=[])
     ap.add_argument("--keep", nargs="*", default=[])
     ap.add_argument("--allow", nargs="*", default=[])
@@ -98,7 +99,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     tag = f"{a.id}-{a.version}"
     port = {"id": a.id, "title": a.title, "version": a.version, "sh": a.sh, "folder": a.folder, "release": tag,
-            "asset": f"{tag}.zip", "notes": a.notes, "game_files": a.game_files, "instructions": a.instructions,
+            "asset": f"{tag}.zip", "notes": a.notes, "game_files": a.game_files, "what": a.what, "instructions": a.instructions,
             "keep": a.keep, "sha256": "0" * 64, "size": 0}
     if a.steam_appid or a.pc_copy:
         copy = [dict(zip(("from", "to"), (x.strip() for x in c.split("=>", 1)))) for c in a.pc_copy if "=>" in c]

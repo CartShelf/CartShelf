@@ -204,7 +204,7 @@ class CrashLog(unittest.TestCase):
     def test_http_get_says_only_the_kind(self):
         from cartshelf import scraper
         import http.client
-        with mock.patch("urllib.request.urlopen", side_effect=http.client.InvalidURL("/x?sspassword=hunter2")):
+        with mock.patch("cartshelf.net_open.urlopen", side_effect=http.client.InvalidURL("/x?sspassword=hunter2")):
             with self.assertRaises(scraper.ScrapeError) as got:
                 scraper.http_get("https://api.test/x?sspassword=hunter2")
         self.assertNotIn("hunter2", str(got.exception))

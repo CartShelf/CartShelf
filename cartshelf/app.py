@@ -251,8 +251,8 @@ class App:
         if not pygame.display.get_init():
             fb_layout.before_display(on_device())   # (config.load_config has usually done it already)
         pygame.display.init()
+        art.reset_fonts()  # fonts from an earlier pygame session are invalid (before the init: art.reset_fonts)
         pygame.font.init()
-        art.reset_fonts()  # fonts from an earlier pygame session are invalid
         self.window = None
         self.gpu_watch = None      # PC: does the GPU's picture still arrive? (pc/gpu_watch.py)
         self._gpu_history, self._gpu_changes, self._gpu_off, self._keep_window, self._same_window = [], [], False, None, False
@@ -296,7 +296,6 @@ class App:
         self.shelf_dir = 0
         self.menu: Menu | None = None
         self.loading = None        # the loading screen (loading_look.py): {game, start, error, wait}
-        self._menu_place = None    # where START reopens (menus.place_of; owner 2026-11-21), None after a game
         self.toast = None
         self.bin_drop = None       # a game on its way into the bin (bin_drop.py)
         self.waking = None         # the console waking up as its shelf opens (wake.py)
@@ -2096,6 +2095,17 @@ class App:
                     return
             except Exception:  # noqa: BLE001 - a page must never stop a game from starting
                 log.exception("a found emulator was not asked about")
+        if self.build not in ("pc", "android"):      # a port without the user's game files: how to add them (owner, 2026-12-25)
+            try:
+                from . import port_files
+                if port_files.before_start(self, game):
+                    return
+            except Exception:  # noqa: BLE001 - a page must never stop a game from starting
+                log.exception("port files not looked for")
+        self.start_anyway(game)
+
+    def start_anyway(self, game):
+        """The rest of start_launch (Y on port_files' page comes in here)."""
         from . import resume
         try:
             prompt = resume.check(self.cfg, self.device.conf, game)
@@ -2264,7 +2274,6 @@ class App:
             ra_menus.cancel(self)      # no RetroAchievements hashing I/O while the emulator runs
         except Exception:  # noqa: BLE001
             log.exception("RetroAchievements job not cancelled")
-        self._menu_place = None      # START opens at the top again after a game
         part = self.perf.part if self.build == "android" else (lambda name: None)      # perf.log names what takes the time
         part("")
         cmd = launcher.plan(self.cfg, game, launcher.pad_info(self.input.joysticks))
@@ -2568,9 +2577,9 @@ class App:
     # -- menu ---------------------------------------------------------------
 
     def open_menu(self):
-        """START: reopens the page and row you left (owner, 2026-11-21), else the tiles."""
+        """START: always the tiles, the first one chosen (owner, 2026-12-25; until then the page last left came back)."""
         self.sounds.play("open")
-        self.menu = menus.reopen(self, self._menu_place)
+        self.menu = menus.main_menu(self).load()
 
     def open_submenu(self, menu: Menu):
         menu.parent = self.menu
@@ -2596,7 +2605,6 @@ class App:
         if played is not None:
             if played:
                 snd(played)
-            self._menu_place = menus.place_of(menu)
             return
         was = menu.sel
         menu.step = None             # a press ends it
@@ -2656,12 +2664,11 @@ class App:
             menu.glide = motion.glide(self.cfg, menu, was, a, COLS if menu.tiles else 1, motion.now())
         if self.menu is not None:
             menus.steady(self.menu)                  # (its own action may have taken rows away)
-            self._menu_place = menus.place_of(self.menu)
 
     def _idle_closes_menu(self) -> None:
         """Idle with the START menu (or a page of it) open (owner 2026-12-21: the spotlight on a menu row "looked kind of weird"):
-        it closes as START would, and the shelf or Systems page it was opened on idles, its selection as it was. START opens
-        it again where it was (_menu_place). Not the in-game menu (its own process)."""
+        it closes as START would, and the shelf or Systems page it was opened on idles, its selection as it was.
+        Not the in-game menu (its own process)."""
         log.info("idle: the menu closes, back to the %s", "Systems page" if self.mode == "home" else "shelf")
         self.menu = None
         self.page = None
@@ -4152,6 +4159,9 @@ class App:
         if self.t > 5.0:                          # (not during start-up)
             from . import drop_sort
             drop_sort.tick(self, now)             # the drop folder over File sharing (drop_sort.py; the handheld only)
+        if self.menu is not None and getattr(self.menu, "files", None) is not None:
+            from . import port_files
+            port_files.tick(self)
         self._update_video(now)
         if self.ffmpeg_line is not None:
             self.ffmpeg_line.tick(self)

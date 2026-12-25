@@ -163,7 +163,8 @@ def http_get(url: str, timeout: float = 25) -> tuple:
     """Returns (status, body bytes). Never raises for HTTP error codes."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        from . import net_open
+        with net_open.urlopen(req, timeout=timeout) as resp:
             return resp.status, read_all(resp)
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read() or b""
