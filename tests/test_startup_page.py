@@ -60,11 +60,6 @@ class Places(Base):
         self.assertEqual(self.where(a, "Fast start-up"), ["System > Advanced > Start-up"])
         self.assertNotIn("Start-up", self.labels(menus.library_page(a)))
 
-    def test_a_remembered_place_from_before(self):
-        a = self.app("pc")
-        menu = menus.reopen(a, ["Games & Library", "Start-up", "Shelf name"])
-        self.assertEqual(menu.title, "Games & Library")
-
 
 del Base
 

@@ -32,6 +32,9 @@ class Dev:
     def wifi_enabled(self):
         return self.conf.get("wifi.enabled") == "1"
 
+    def run(self, *cmd, timeout=10):
+        return ""                                  # no iw, no connman: nothing is known about the network
+
     @contextlib.contextmanager
     def wifi_busy(self):
         self.busy += 1
@@ -46,7 +49,7 @@ class WifiSavedTests(unittest.TestCase):
         self.dev = Dev(self.path, joins=lambda ssid, key: True)
         self.forgotten = []
 
-        def restart(dev, others, ssid=""):
+        def restart(dev, others, ssid="", wpa2=False, told=None):
             self.forgotten.append(list(others))
             dev.tried.append((dev.conf.get("wifi.ssid"), dev.conf.get("wifi.key")))
             return dev.joins(*dev.tried[-1])
@@ -76,7 +79,7 @@ class WifiSavedTests(unittest.TestCase):
         self.assertEqual(ws.saved(self.dev.conf)[1], ("Home", PW))      # Knulli's old entry moves to the list as it was
         self.assertNotIn("wifi2.ssid", text)                             # only the chosen network joins by itself
         self.assertEqual(self.forgotten, [["Home"]])                     # connman's learned copy of home Wi-Fi goes
-        self.assertEqual(self.dev.busy, 1)                               # wifi-wake.sh keeps its hands off meanwhile
+        self.assertEqual(self.dev.busy, 2)                               # wifi-wake.sh keeps its hands off meanwhile
         self.assertIn("audio.volume=60", text)                           # the rest of the file as it was
 
     def test_switching_back_needs_no_password(self):

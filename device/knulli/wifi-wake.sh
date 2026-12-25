@@ -368,6 +368,21 @@ lost() {
 	log "not back: the next try in $next s or later"
 }
 
+as_wpa2() {   # the chosen network mixes WPA2 and WPA3 and was joined as WPA2 (cartshelf/wifi_wpa2.py): connman forgot that at power-on
+	local f app
+	app=$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd) || return
+	for f in $CONFS; do
+		[ -f "$f" ] || continue
+		grep -q '^[ \t]*cartshelf\.wifi\.wpa2=.' "$f" || return
+		busy && return
+		if (cd "$app" && python3 -m cartshelf.wifi_wpa2 boot "$f") > /dev/null 2>&1 < /dev/null; then
+			log "the chosen network has WPA2 and WPA3: joining it as WPA2"
+			restart_connman
+		fi
+		return
+	done
+}
+
 run() {
 	if [ -f "$PIDFILE" ]; then
 		read -r old < "$PIDFILE"
@@ -376,6 +391,7 @@ run() {
 		fi
 	fi
 	echo $$ > "$PIDFILE"
+	as_wpa2
 	due=$(( $(date +%s) + SETTLE ))   # the boot counts as a wake
 	last=$(date +%s)
 	lost_due=                         # no way out: when to look closer (empty: connected)

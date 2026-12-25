@@ -10,13 +10,13 @@ random) were found; 5 of 900 pairs of different covers were taken for one (two o
 the same title pasted at the same place. The game's eight posters came out right. A wrong one is only moved to the end."""
 from __future__ import annotations
 
-import array
 import math
 import os
 from operator import mul
 
 import pygame
 
+from . import give_way
 from . import one_pixel  # noqa: F401 - the guard round pygame's smoothscale
 
 WIDE, HIGH, PATCH, REACH = 24, 36, 6, 4
@@ -28,6 +28,12 @@ FLAT = 5.0                   # a patch that varies less than this (0-255) shows 
 FEWEST = 8                   # patches with something on them, else there is nothing to go by
 KEPT = 64                    # pictures remembered
 
+if hasattr(math, "sumprod"):    # (Python 3.12: a third of the time)
+    _dot = math.sumprod
+else:
+    def _dot(a, b):
+        return sum(map(mul, a, b))
+
 _grids: dict = {}            # (path, size, time) -> (every patch by its place, [the patches to look for, for each of SIZES])
 _pairs: dict = {}
 
@@ -38,7 +44,7 @@ def _patch(grey: list, w: int, x: int, y: int):
     mean = sum(v) / len(v)
     v = [g - mean for g in v]
     size = math.sqrt(sum(map(mul, v, v)))
-    return array.array("f", [g / size for g in v]) if size > PATCH * FLAT else None
+    return [g / size for g in v] if size > PATCH * FLAT else None
 
 
 def _grey(img, w: int, h: int) -> list:
@@ -63,8 +69,8 @@ def _grid(img):
     return places, wanted
 
 
-def same_art(a, b) -> bool:
-    """`a`, `b`: _grid's."""
+def same_art(a, b, rest=lambda: None) -> bool:
+    """`a`, `b`: _grid's. `rest()`: called often, it may wait (groups)."""
     places = b[0]
     moves = [(x, y) for x in range(-REACH, REACH + 1) for y in range(-REACH, REACH + 1)]
     for patches in a[1]:
@@ -73,11 +79,12 @@ def same_art(a, b) -> bool:
         moved = {}                              # a move -> the rows of the patches found with it
         most, need = 0, SHARE * len(patches)
         for n, (x, y, patch) in enumerate(patches):
+            rest()
             if 2 * most + len(patches) - n < need:                      # (two moves count together: can't be reached any more)
                 break
             for dx, dy in moves:
                 other = places.get((x + dx, y + dy))
-                if other is not None and sum(map(mul, patch, other)) >= ALIKE:
+                if other is not None and _dot(patch, other) >= ALIKE:
                     rows = moved.setdefault((dx, dy), [])
                     rows.append(y)
                     most = max(most, len(rows))
@@ -102,7 +109,7 @@ def _of(key: tuple):
     return _grids[key]
 
 
-def same_files(a, b, look: bool = True) -> bool:
+def same_files(a, b, look: bool = True, rest=lambda: None) -> bool:
     """The two pictures show one painting; False when it can't be told. Remembered: asking again costs nothing. Not `look`: only what is
     remembered."""
     try:
@@ -110,22 +117,27 @@ def same_files(a, b, look: bool = True) -> bool:
         if (ka, kb) not in _pairs:
             if not look:
                 return False
-            ga, gb = _of(ka), _of(kb)
-            _pairs[ka, kb] = _pairs[kb, ka] = same_art(ga, gb) or same_art(gb, ga)     # (a title may hide the art from one side only)
+            with give_way.working():
+                ga = _of(ka)
+                rest()
+                gb = _of(kb)
+                _pairs[ka, kb] = _pairs[kb, ka] = same_art(ga, gb, rest) or same_art(gb, ga, rest)
+                # (both ways: a title may hide the art from one side only)
         return _pairs[ka, kb]
     except (OSError, pygame.error, ValueError, KeyError, MemoryError):
         return False
 
 
-def groups(paths, look: bool = True, stop=lambda: False) -> list:
+def groups(paths, look: bool = True, stop=lambda: False, rest=lambda: None) -> list:
     """For each picture the place in the list of the first one that shows its painting. Links count: a blue copy may only be told by way of a
-    third one that is like both. `stop()` true: no more pairs are looked at (some ms each on a PC, several times that on a handheld)."""
+    third one that is like both. `stop()` true: no more pairs are looked at (some ms each on a PC, several times that on a handheld).
+    `rest()`: called often while pairs are looked at, it may wait: until nobody presses anything (background_work.Breather)."""
     at = list(range(len(paths)))
     for i in range(len(paths)):
         for j in range(i):
             if stop():
                 return at
-            if at[i] != at[j] and same_files(paths[j], paths[i], look):
+            if at[i] != at[j] and same_files(paths[j], paths[i], look, rest):
                 low, high = sorted((at[i], at[j]))
                 at = [low if g == high else g for g in at]
     return at

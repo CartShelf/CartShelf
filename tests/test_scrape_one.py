@@ -117,7 +117,7 @@ class MoreArtTests(unittest.TestCase):
     def test_a_site_that_does_not_answer_is_named_without_its_address(self):
         from unittest import mock
         from cartshelf import scraper
-        with mock.patch("urllib.request.urlopen", side_effect=OSError("no route")):
+        with mock.patch("cartshelf.net_open.urlopen", side_effect=OSError("no route")):
             with self.assertRaises(scraper.ScrapeError) as got:
                 scraper.http_get("https://pictures.example/some/game.png?user=someone")
         self.assertEqual(str(got.exception), "network error at pictures.example: no route")

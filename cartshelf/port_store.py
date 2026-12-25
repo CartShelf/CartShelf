@@ -18,7 +18,7 @@ itself: the store's list is fetched when the user opens it or presses A, and at 
 badge); a download only ever starts on A.
 
 store.json: {"format": 1, "ports": [{"id", "title", "version", "sh", "release", "asset", "sha256", "size", "notes",
-"folder", "game_files": [globs under roms/ports], "instructions": [paragraphs], "keep": [globs]}]}.
+"folder", "game_files": [globs under roms/ports], "what": those files in words, "instructions": [paragraphs], "keep": [globs]}]}.
 A port zip mirrors roms/ports (e.g. "FTL.sh", "ftl/ftl.aarch64"). Installing (install()):
   - only names inside roms/ports; never a name matching the port's game_files or a save / settings pattern (KEEP + its keep):
     those that already exist are left as they are, so an update replaces program files only;
@@ -278,6 +278,7 @@ def check_store(data) -> dict:
                       "asset": str(p["asset"]), "sha256": p["sha256"].lower(), "size": int(p.get("size") or 0),
                       "notes": str(p.get("notes") or "")[:300],
                       "game_files": [str(g) for g in p.get("game_files") or [] if _rel_ok(str(g))],
+                      "what": str(p.get("what") or "")[:120],
                       "instructions": [str(t)[:400] for t in p.get("instructions") or []][:8],
                       "keep": [str(g) for g in p.get("keep") or [] if _rel_ok(str(g))]})
         pc = _pc_source(p.get("pc_source"))
@@ -385,14 +386,41 @@ def is_installed(port: dict, roms_dir) -> bool:
 
 def has_game_files(port: dict, roms_dir) -> bool:
     """Every game_files pattern matches a file under roms/ports (none listed: nothing needed)."""
-    base = ports_dir(roms_dir)
-    for pattern in port.get("game_files") or ():
+    from . import port_files
+    return not port_files.missing(port.get("game_files") or (), roms_dir)
+
+
+NEEDS = "needs.json"
+
+
+def kept_need(data_dir, sh: str) -> dict | None:
+    """What an installed port needs from the user, as the store said when it was installed: port_files.py still knows it without the key
+    or once the store no longer lists the port."""
+    def read():
         try:
-            if not any(p.is_file() for p in base.glob(pattern)):
-                return False
+            v = json.loads((folder(data_dir) / NEEDS).read_text(encoding="utf-8"))
+            return v if isinstance(v, dict) else {}
         except (OSError, ValueError):
-            return False
-    return True
+            return {}
+    got = _memoised("needs", data_dir, read).get(sh)
+    return got if isinstance(got, dict) else None
+
+
+def _keep_need(data_dir, port: dict) -> None:
+    f = folder(data_dir) / NEEDS
+    try:
+        v = json.loads(f.read_text(encoding="utf-8"))
+        v = v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        v = {}
+    v[port["sh"]] = {k: port.get(k) for k in ("title", "sh", "game_files", "what", "instructions")}
+    try:
+        tmp = f.with_name(NEEDS + ".tmp")
+        tmp.write_text(json.dumps(v, indent=1, sort_keys=True), encoding="utf-8")
+        safe_fs.replace(tmp, f)
+    except OSError as exc:                       # (the port is installed all the same)
+        log.warning("port store: %s not kept: %s", NEEDS, type(exc).__name__)
+    _changed()
 
 
 def for_game(game, data_dir) -> dict | None:
@@ -462,7 +490,7 @@ def install(zip_path: Path, port: dict, data_dir, roms_dir) -> dict:
     """The port's zip into roms/ports (rules in the module docstring). Returns the journal. Raises ValueError for a zip that isn't
     right (nothing changed then); any failure while writing puts every file back as it was."""
     base = ports_dir(roms_dir).resolve()
-    keep, game = keep_patterns(port), tuple(port.get("game_files") or ()) + GAME_DATA
+    keep, game = keep_patterns(port), tuple(a for g in port.get("game_files") or () for a in g.split("|")) + GAME_DATA
     with zipfile.ZipFile(zip_path) as z:
         entries = []
         for info in z.infolist():
@@ -515,6 +543,7 @@ def install(zip_path: Path, port: dict, data_dir, roms_dir) -> dict:
     journal["done"] = True
     note()
     _set_version(data_dir, port["id"], port["version"])
+    _keep_need(data_dir, port)
     log.info("port store: %s %s installed (%d replaced, %d added, %d kept)", port["id"], port["version"],
              len(journal["replaced"]), len(journal["added"]), len(journal["kept"]))
     return journal
@@ -572,6 +601,8 @@ def download(port: dict, data_dir, client: Client, progress=lambda f: None, canc
                 done += len(block)
                 if size:
                     progress(min(0.99, done / size))
+        if done < size:                          # (urllib ends a cut-off answer like a whole one)
+            raise ConnectionError("cut off")
         if h.hexdigest() != port["sha256"]:
             raise ValueError("the download isn't the store's file (SHA-256 differs): nothing changed")
         safe_fs.replace(part, out)
@@ -611,8 +642,10 @@ class Store:
             try:
                 work()
             except Exception as exc:  # noqa: BLE001 - said on the row / in a note
-                job["error"] = str(exc) if isinstance(exc, (OSError, ValueError)) else "it didn't work"
-                log.warning("port store: %s %s: %s", job["kind"], job["id"], job["error"])
+                from .net_open import why
+                job["error"] = "the store didn't accept the key" if isinstance(exc, KeyRefused) else why(exc)
+                job["refused"] = isinstance(exc, KeyRefused)
+                log.warning("port store: %s %s: %s (%s)", job["kind"], job["id"], job["error"], type(exc).__name__)
             finally:
                 self.finished.append(job)
         self._thread = threading.Thread(target=run, name="port-store", daemon=True)

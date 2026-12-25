@@ -36,7 +36,6 @@ class MenuStickerTests(unittest.TestCase):
 
     def menu_frame(self):
         app = self.app
-        app._menu_place = None                # START opens on the tiles (it remembers the last page)
         app.open_menu()
         app.menu.sel = [i.label for i in app.menu.items].index("Games & Library")
         app.menu_action("a")

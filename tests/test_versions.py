@@ -46,7 +46,7 @@ class Tests(unittest.TestCase):
 
     def test_links_count(self):
         alike = {("a", "c"), ("b", "c"), ("d", "e")}
-        with mock.patch.object(versions, "same_files", side_effect=lambda x, y, look: (x, y) in alike):
+        with mock.patch.object(versions, "same_files", side_effect=lambda x, y, look, rest: (x, y) in alike):
             self.assertEqual(versions.groups(["a", "b", "c", "d", "e"]), [0, 0, 0, 3, 3])
 
     def test_only_what_is_remembered_and_stopping(self):

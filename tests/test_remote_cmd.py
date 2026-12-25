@@ -108,6 +108,19 @@ class ChannelTests(unittest.TestCase):
         self.assertIn("error", self.send("labels best"))                 # the Cart Editor is open
         self.app.studio.search = None
 
+    def test_no_accounts_stand_in_is_never_saved(self):
+        from cartshelf.accounts import Accounts
+        path = Path(self.app.cfg.data_dir) / "accounts.json"
+        self.app.accounts = mine = Accounts(sgdb_key="abc", path=path)
+        for _ in range(2):                                               # (twice: the first ones are still kept)
+            self.assertEqual(self.send("poster noaccounts on"), "ok poster noaccounts on")
+        self.assertEqual((self.app.accounts.sgdb_key, self.app.accounts.ss_use), ("", False))
+        self.assertTrue(self.app.accounts.save())
+        self.assertFalse(path.exists())
+        self.send("poster noaccounts off")
+        self.assertIs(self.app.accounts, mine)
+        self.assertEqual(mine.sgdb_key, "abc")
+
     def test_poster_reports_opens_and_puts_the_key_aside_in_memory_only(self):
         from types import SimpleNamespace
         from cartshelf import poster_pick

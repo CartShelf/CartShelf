@@ -93,7 +93,7 @@ class AutostartTests(unittest.TestCase):
             for _ in range(5):
                 app.step()
             from cartshelf import menus
-            seen, todo = set(), [menus.reopen(app, None)]
+            seen, todo = set(), [menus.main_menu(app).load()]
             while todo:                      # open every page the PC START menu has, read every value
                 page = todo.pop()
                 if id(page) in seen or page is None:

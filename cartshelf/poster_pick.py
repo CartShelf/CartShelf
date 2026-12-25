@@ -50,6 +50,7 @@ FOLDER = "posters"
 SMALL = 240             # pixels: a fetched picture with no side this long goes last
 EMPTY = 0.02            # bytes for each pixel: with less there is next to nothing on it
 FETCHED = "Kept only if you pick it"       # (just fetched)
+NO_ACCOUNT = "Nothing new without an account. X: add ScreenScraper or SteamGridDB"
 COMPARED = 16           # of each fan-made type, the first this many are told apart as versions of one painting (every pair is looked at)
 ENOUGH = 6              # Load more goes on until this many more fit the style (or there are no more)
 
@@ -190,9 +191,9 @@ def _versions_last(pics: list, every: list) -> list:
     return first + others
 
 
-def tell_versions(game, data_dir, stop) -> bool:
+def tell_versions(game, data_dir, stop, rest=lambda: None) -> bool:
     """Find out which of the game's fetched fan-made pictures show one painting; True when some do. A second or more on the handheld with
-    many pictures, so it is done once they are shown."""
+    many pictures, so it is done once they are shown, and `rest()` waits while the person goes through them."""
     from . import versions
     got = fetch_dir(data_dir, game.key) if data_dir else None
     pics = [p for p in sorted(got.iterdir(), key=lambda p: art_kinds.order(p.stem)) if p.suffix.lower() in EXTS] if got and got.is_dir() else []
@@ -200,7 +201,7 @@ def tell_versions(game, data_dir, stop) -> bool:
     for made in art_kinds.FAN_MADE:
         paths = [str(p) for p in pics if art_kinds.base(p.stem) == made]
         paths = paths[:COMPARED]
-        some |= versions.groups(paths, stop=stop) != list(range(len(paths)))
+        some |= versions.groups(paths, stop=stop, rest=rest) != list(range(len(paths)))
     return some
 
 
@@ -494,6 +495,15 @@ def survey(game, data_dir, shapes=None, later_batches: dict | None = None, new_o
     return out
 
 
+PRESS_QUIET_S = 0.6        # no press for this long: the person has stopped going through the pictures
+
+
+def _pressing(app) -> bool:
+    """A press just now: sorting the versions took the drawing's turns, 9 ms of each press (2026-12-24)."""
+    import time
+    return time.monotonic() - getattr(app, "last_press", 0.0) < PRESS_QUIET_S
+
+
 def _look(app, flow) -> None:
     """Which styles the game's pictures fill, worked out on a thread of its own (pictures opened and looked at: never on a frame)."""
     import threading
@@ -502,11 +512,16 @@ def _look(app, flow) -> None:
     only = {"shapes": (flow.shape,), "new_only": True} if flow.cart else {}
     only["gone"] = getattr(flow.job or flow.fetched, "gone", frozenset())
 
+    def old():
+        return gen != flow._gen
+
     def work():
+        from .background_work import Breather
         try:
             with give_way.working():
                 show(survey(game, data_dir, later_batches=later, **only))
-                if tell_versions(game, data_dir, lambda: gen != flow._gen):
+            if tell_versions(game, data_dir, old, Breather(lambda: _pressing(app), old)):
+                with give_way.working():
                     show(survey(game, data_dir, later_batches=later, **only))  # (one painting's other versions now at the end)
         except Exception:                    # (a broken picture: no styles from it, the picker stays usable)
             log.exception("poster styles not worked out")
@@ -583,6 +598,11 @@ def _accounts(app) -> tuple:
     return bool(getattr(acc, "ss_use", False)), bool(getattr(acc, "sgdb_key", ""))
 
 
+def _no_account(flow) -> bool:
+    """The last search had neither a ScreenScraper sign-in nor a SteamGridDB key (only libretro's box art, or nothing, was asked)."""
+    return flow.asked_with == (False, False)
+
+
 def _over(app) -> bool:
     """Accounts (or its keyboard) is open over the picker: the presses and the screen are its own."""
     return getattr(app, "menu", None) is not None or bool(getattr(app, "entry", None))
@@ -614,7 +634,7 @@ def poll_flow(app, flow) -> None:
             flow.more_from = None
             flow.sel = min(flow.sel, max(0, len(flow.cands) - 1))
     if flow.job is None:
-        if flow.needs and (flow.stage == "style" or flow.cart) and not _over(app) and _accounts(app) != flow.asked_with:
+        if (flow.needs or _no_account(flow)) and (flow.stage == "style" or flow.cart) and not _over(app) and _accounts(app) != flow.asked_with:
             _get_more(app, flow)               # an account or a key was added (typed, or from a key file)
         return
     if not flow.job.finished:                              # shown as they come in (one look at a time)
@@ -637,6 +657,8 @@ def poll_flow(app, flow) -> None:
         flow.note = f"Fetched for this game only: {n} more picture{'s' if n != 1 else ''}"
     elif not said or said.startswith("No pictures found"):   # (the fetch's own words name nothing new, not nothing at all)
         flow.note = "No new pictures found for this game: the ones on your SD card"
+        if _no_account(flow):                                # (the two sites with the most art weren't asked)
+            flow.note = "No new pictures: add an account in Accounts" if flow.cart else NO_ACCOUNT
     elif said.startswith("network error"):                   # (the whole reason, with the site's address, is in the log)
         flow.note = "No new pictures: no answer from the internet"
     else:
@@ -762,6 +784,8 @@ def action(app, a: str) -> bool:
                 _put(app, flow, pics[0][1])
             else:
                 flow.stage, flow.cands, flow.fit, flow.sel, flow.top = "art", list(pics), True, 0, 0
+        elif a == "x" and n and _no_account(flow) and not flow.busy:
+            _open_accounts(app)
         elif a == "a" and flow.needs and not flow.busy:   # no site can be asked yet: to where that is changed
             _open_accounts(app)
         elif a in ("a", "x") and not n and not flow.needs and not flow.busy:   # nothing fits: the fetch once more (Wi-Fi back)
@@ -1088,7 +1112,8 @@ def _styles_page(c, flow, background, title, note, corner, hints) -> None:
     sel = min(flow.style_sel, n - 1)
     tiles = [(partial(lambda side, p, s: poster_look.preview(p, s, side), p=pics[0][1], s=shape), poster_look.SHAPE_NAMES.get(shape, ""))
              for shape, pics in flow.styles]
-    _page(c, flow, background, _title(c, title), note, tiles, sel, 0, hints, [("D-pad", "Choose"), ("A", "This style"), ("B", "Another game")])
+    _page(c, flow, background, _title(c, title), note, tiles, sel, 0, hints,
+          [("D-pad", "Choose"), ("A", "This style")] + [("X", "Add account")] * (_no_account(flow) and not flow.busy) + [("B", "Another game")])
     _working(c, _content(c), working(flow))
     _corner(c, corner)
 

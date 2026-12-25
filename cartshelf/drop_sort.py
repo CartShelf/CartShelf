@@ -27,7 +27,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import rom_sniff, safe_fs
+from . import port_files, rom_sniff, safe_fs
 
 log = logging.getLogger(__name__)
 
@@ -282,11 +282,13 @@ def title_of(name: str) -> str:
 class Result:
     def __init__(self):
         self.added, self.asks, self.lines, self.later, self.leftover = [], [], [], False, {}
+        self.ports = []                 # ports that got a game file they lacked
 
 
 def look(base: Path, roms: Path, state: dict, now: float, answers: dict | None = None, bios: dict | None = None,
-         held: set | None = None) -> Result:
-    """One pass over the drop folder. answers = {rel: system or ""} from the handheld's question."""
+         held: set | None = None, waiting=None) -> Result:
+    """One pass over the drop folder. answers = {rel: system or ""} from the handheld's question. waiting = the port whose files the
+    user was just shown how to add (port_files.claim): a new file it lacks goes there, not to a shelf."""
     res, answers = Result(), answers or {}
     told = state.setdefault("told", {})
     pending = {p["rel"]: p for p in state.get("pending", [])}
@@ -309,6 +311,16 @@ def look(base: Path, roms: Path, state: dict, now: float, answers: dict | None =
             _place(u, base, roms, sid, rel, res, told, sig)
             continue
         if told.get(rel) == sig or (rel in pending and pending[rel].get("sig") == sig):
+            continue
+        port = port_files.claim(waiting, u.top.name, roms) if len(u.files) == 1 and not u.whole else None
+        if port is not None:
+            kind, where = move(u, base, port[0])
+            if kind == "moved":
+                res.ports.append(port[1])
+                res.lines.append(f"{u.top.name}  -> {port[1]} (a port's game file)")
+            else:
+                told[rel] = sig
+                res.lines.append(f"{u.top.name}  couldn't be moved to {port[1]} ({where}): left here")
             continue
         g = rom_sniff.guess(u.main, u.hint)
         to_bios = _bios_place(u, bios) if bios and len(u.files) == 1 and not g.system else None
@@ -409,6 +421,7 @@ class Watcher:
         self.snooze_until = 0.0
         self.asking = None              # the question menu on screen (drop_ask.py)
         self._bios = None
+        self.waiting = None             # (port_files.Need, until): its files may come in here
 
     def _load(self) -> dict:
         try:
@@ -475,7 +488,7 @@ class Watcher:
         try:
             if self._bios is None:
                 self._bios = bios_table()
-            res = look(self.base, self.roms, self.state, time.time(), answers, self._bios)
+            res = look(self.base, self.roms, self.state, time.time(), answers, self._bios, waiting=self.waiting)
             write_log(self.base, res.lines)
             self._save()
             self.result = res
@@ -492,6 +505,8 @@ class Watcher:
             self.last_sig = None              # something was still copying: look again
         for line in res.lines:
             log.info("drop folder: %s", line)
+        if res.ports and getattr(app.menu, "files", None) is None:      # (its page says it itself)
+            app.notify(f"{res.ports[0]}: your game file is in", 6, whole=True)
         if res.added:
             names = ", ".join(t for t, _ in res.added[:3]) + (f" and {len(res.added) - 3} more" if len(res.added) > 3 else "")
             n = len(res.added)

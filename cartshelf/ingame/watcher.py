@@ -248,7 +248,7 @@ def keep_running(data_dir) -> bool:
 # The menu on the hardware layer (layer.py): each opening that the layer refuses uses fb0 instead; after LAYER_FAILS_MAX of them
 # since power-on (a mark in /tmp, gone at reboot) every opening uses fb0. Hidden setting: config.json "ingame_layer": false = fb0.
 LAYER_KEY = "ingame_layer"
-LAYER_FAILS = "/tmp/cartshelf-ingame-layer-fails"
+LAYER_FAILS = "/tmp/cartshelf-ingame-layer-refused"      # (not the name up to 0.9.21: that one also counted openings without memory)
 LAYER_FAILS_MAX = 2
 
 # The volume / brightness card over a game (levelbar.py). While this watcher can show it, its pid is in LEVEL_BAR_MARK and
@@ -1155,6 +1155,9 @@ class Watcher:
         from . import layer
         layer.forget(os.path.join(str(self.data), layer.SAVED_NAME))   # (the probe asks again at the next opening)
         self._said_no_layer = False
+        if isinstance(exc, layer.NoMemory):        # (another time there may be: not one of the refusals that switch the layer off till power-on)
+            log.warning("layer: %s: fb0 for this opening (%s)", exc, cma_kb(self.meminfo))
+            return
         n = self._layer_fails() + 1
         try:
             with open(self.layer_fails, "w", encoding="ascii") as f:

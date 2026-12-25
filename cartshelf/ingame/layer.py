@@ -17,6 +17,8 @@ Safety:
 - `Layer.open` refuses (LayerError, so the watcher uses fb0 instead) if the screen layer doesn't read back as expected or
   ch 0 lyr 0 is already on (never fight another user of it);
 - `close()` is idempotent and never raises: off first, then unmap, close the dma-buf, free;
+- the display driver keeps its last few buffers after a close (2 or 3 on both SPs after 20 hours, listed as "orphaned" by ION, held by
+  1000000.disp). That is its own cache: closing and freeing here is complete, and the number doesn't grow with the openings;
 - `python3 -m cartshelf.ingame.layer --off` switches a layer left by a killed watcher off (cartshelf-loop.sh and CartShelf's start).
 
 No pygame and nothing at import time but the stdlib: ctypes is only loaded by `Kernel()`, at an opening.
@@ -48,11 +50,42 @@ def _iowr(nr: int, size: int) -> int:
 
 
 ION_ALLOC, ION_FREE, ION_SHARE = _iowr(0, 32), _iowr(1, 4), _iowr(4, 8)       # legacy ION (H616 BSP uapi/ion.h)
-CMA_ID = 4
+CMA_ID = 4                           # memory in one piece, from the 64 MB the kernel shares with programs' ordinary pages
+SYS_ID = 0                           # ordinary memory in any pieces ("sys_user"), where the screen's own picture is too: only for a display
+#                                      engine that sees memory through its IOMMU (iommu())
+DISP_SYS = "/sys/class/disp/disp/attr/sys"    # the display driver's own state: "... iommu[1]"
+HEAP_FILE = "/tmp/cartshelf-layer-heap"       # tests: "sys" in it = as if no large piece were ever free
 
 
 class LayerError(OSError):
     """The layer can't be used for this opening: the caller falls back to fb0."""
+
+
+class NoMemory(LayerError):
+    """No memory for the picture just now: says nothing about the layer itself, so it isn't counted against it (watcher.py)."""
+
+
+def iommu(path: str | None = None) -> bool:
+    """The display engine reads memory through its IOMMU, so a picture needn't lie in one piece (both SPs, 2026-12-25)."""
+    try:
+        with open(path or DISP_SYS, encoding="ascii", errors="replace") as f:
+            return "iommu[1]" in f.read()
+    except OSError:
+        return False
+
+
+def heaps(iommu_path: str | None = None, heap_file: str | None = None) -> list:
+    """The ION heaps to ask, in this order. One piece first, as proven since 2026-12-03. An SP that was up for 14 hours had 33 of the
+    64 MB free but not 1.4 MB of it in a row, and every later opening was refused (2026-12-25): then ordinary memory."""
+    if not iommu(iommu_path):
+        return [CMA_ID]
+    try:
+        with open(heap_file or HEAP_FILE, encoding="ascii", errors="replace") as f:
+            if f.read().strip() == "sys":
+                return [SYS_ID]
+    except OSError:
+        pass
+    return [CMA_ID, SYS_ID]
 
 
 def page_round(n: int) -> int:
@@ -312,6 +345,7 @@ class Layer:
         self.k = kernel
         self._size(w, h)
         self.handle = self.fd = self.buf = None
+        self.heap = None                                     # which one the memory came from (_alloc)
         self.on = self.closed = False
 
     def _size(self, w, h) -> None:
@@ -348,10 +382,16 @@ class Layer:
             raise LayerError(0, "ch%d lyr%d is already on" % (CH, LYR))
 
     def _alloc(self) -> None:
-        a = bytearray(32)
-        struct.pack_into("<QQII", a, 0, self.size, 4096, 1 << CMA_ID, 0)
-        if self.k.ion(ION_ALLOC, a) < 0:
-            raise LayerError(self.k.errno(), "ION alloc of %d bytes failed" % self.size)
+        for heap in heaps():
+            a = bytearray(32)
+            struct.pack_into("<QQII", a, 0, self.size, 4096, 1 << heap, 0)
+            if self.k.ion(ION_ALLOC, a) >= 0:
+                break
+        else:
+            raise NoMemory(self.k.errno(), "ION alloc of %d bytes failed" % self.size)
+        self.heap = heap
+        if heap == SYS_ID:
+            log.info("layer: the picture is in ordinary memory (no large piece free)")
         self.handle = struct.unpack_from("<i", a, 24)[0]
         d = bytearray(8)
         struct.pack_into("<ii", d, 0, self.handle, -1)

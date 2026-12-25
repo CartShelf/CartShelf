@@ -181,51 +181,35 @@ class LayoutTests(unittest.TestCase):
         app.menu = None
         self.assertIsNotNone(menu_look)
 
-    def test_start_reopens_where_you_left_off_until_a_game(self):
+    def test_start_always_opens_at_the_top(self):
         app = self.app("rg34xx-sp")
 
         def go(label):
             app.menu.sel = [i.label for i in app.menu.items].index(label)
             app.on_action("a")
+
+        def at_the_top():
+            app.open_menu()
+            self.assertEqual((app.menu.title, app.menu.sel, app.menu.parent), ("Main Menu", 0, None))
         app.open_menu()
         go("Look")
         go("Theme")
         go("Background")
-        app.menu.sel = [i.label for i in app.menu.items].index("Glow")
         app.on_action("down")
-        app.on_action("up")
-        app.on_action("start")                       # close
+        app.on_action("start")                       # closed from a page
         self.assertIsNone(app.menu)
-        app.open_menu()
-        self.assertEqual(app.menu.title, "Background")
-        self.assertEqual(app.menu.items[app.menu.sel].label, "Glow")
-        self.assertTrue(app.menu.preview)
-        app.on_action("b")
-        self.assertEqual(app.menu.title, "Theme")    # the way back is there too
-        app.on_action("b")
+        at_the_top()
+        go("Look")
+        go("Theme")
+        app.on_action("b")                           # B goes back one page, its row as it was
+        self.assertEqual((app.menu.title, app.menu.items[app.menu.sel].label), ("Look", "Theme"))
         app.on_action("b")
         self.assertEqual((app.menu.title, app.menu.items[app.menu.sel].label), ("Main Menu", "Look"))
         app.on_action("b")                           # closed from START itself
-        app.open_menu()
-        self.assertEqual((app.menu.title, app.menu.items[app.menu.sel].label), ("Main Menu", "Look"))
-        app.on_action("start")
-        with mock.patch("cartshelf.launcher.run", return_value=(True, "")):
-            app.launch(app.game)                     # a game: back to the top
-        app.open_menu()
-        self.assertEqual((app.menu.title, app.menu.sel), ("Main Menu", 0))
-
-    def test_reopen_stops_where_the_page_changed(self):
-        app = self.app("rg34xx-sp")
-        menu = menus.reopen(app, ["This game", "Settings", "Emulator", "Emulator"])     # (Emulator is on Settings, 2026-12-19)
-        self.assertEqual((menu.title, menu.items[menu.sel].label), ("Emulator", "Emulator"))   # (This game lost Cart colour, 2026-11-28)
-        app.mode = "home"                            # no game chosen: no "This game" tile
-        app.state.positions.clear()
-        with mock.patch.object(type(app), "game", new_callable=mock.PropertyMock, return_value=None):
-            menu = menus.reopen(app, ["This game", "Emulator", "Emulator"])
-        self.assertEqual((menu.title, menu.sel), ("Main Menu", 0))
-        menu = menus.reopen(app, ["Wi-Fi", "Choose network", "x"])   # never scans by itself
-        self.assertEqual((menu.title, menu.items[menu.sel].label), ("Wi-Fi", "Choose network"))
-        self.assertEqual(menus.reopen(app, None).title, "Main Menu")
+        at_the_top()
+        go("Look")
+        app._idle_closes_menu()
+        at_the_top()
 
 
 if __name__ == "__main__":

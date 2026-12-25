@@ -265,8 +265,8 @@ def draw_pieces() -> dict:
     import pygame
     from .. import art, logo, hint_keys, menu_look as ml
     if not pygame.font.get_init():
-        pygame.font.init()
         art.reset_fonts()                               # fonts made before a font.quit are dead
+        pygame.font.init()
     from ..art import text
     from . import screen
     panel = screen.PANEL

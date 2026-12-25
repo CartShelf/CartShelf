@@ -145,6 +145,8 @@ def download(info: dict, data_dir, progress=lambda f: None, opener=_opener, canc
                 done += len(block)
                 if size:
                     progress(min(1.0, done / size))
+        if done < size:                          # (urllib ends a cut-off answer like a whole one)
+            raise ConnectionError("cut off")
         if h.hexdigest() != want:
             raise ValueError("the download isn't the release's file (SHA-256 differs): nothing changed")
         safe_fs.replace(part, out)
@@ -372,7 +374,9 @@ class Updater:
         except Exception as exc:  # noqa: BLE001
             log.warning("update: %s", exc)
             self.state = "error"
-            self.error = str(exc) if isinstance(exc, (OSError, ValueError)) else "The update didn't download. A tries again."
+            from .net_open import why
+            words = why(exc, "the update didn't download. A tries again")
+            self.error = words[:1].upper() + words[1:]
             return
         self.state = "ready"
 
