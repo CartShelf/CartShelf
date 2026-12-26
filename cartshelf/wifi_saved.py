@@ -27,10 +27,12 @@ pulled the SPs back to home Wi-Fi during the hotspot test (2026-12-10).
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import os
 import shutil
+import sys
 import threading
 import time
 from pathlib import Path
@@ -326,7 +328,63 @@ def _on(dev, ssid) -> bool:
     return False
 
 
+LOCK = Path("/var/run/cartshelf-wifi.lock")
+
+
+@contextlib.contextmanager
+def _alone(dev):
+    """One join at a time: the user's (CartShelf) and the one wifi-wake.sh asks for (other, below) are two programs. The second waits for the
+    first to end, two and a half minutes at most."""
+    if not dev.live or os.name != "posix":
+        yield
+        return
+    import fcntl
+    try:
+        lock = open(LOCK, "a")
+    except OSError as exc:
+        log.warning("Wi-Fi: no lock file (%s): going on without", exc)
+        lock = open(os.devnull, "a")
+    with lock as f:
+        end = time.monotonic() + 150
+        while time.monotonic() < end:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                time.sleep(0.5)
+        yield                                      # (closing the file, or the program's end, lets go)
+
+
 def switch(dev, ssid: str, password: str | None = None, keep: bool | None = None, why: list | None = None) -> str:
+    """_switch, one at a time."""
+    with _alone(dev):
+        return _switch(dev, ssid, password, keep, why)
+
+
+def other(dev) -> int:
+    """The chosen network is gone (wifi-wake.sh looked twice): join the first other saved one in range, newest first. 0 = joined, 1 = nothing
+    to do, 2 = it didn't work and the chosen one is the chosen one again."""
+    conf = dev.conf
+    with _alone(dev):
+        nets, kept = saved(conf), unsaved(conf)
+        there = {hx for hx, _ in _services(dev)}
+        if conf.get("wifi.enabled") != "1" or not nets or _hex_name(nets[0][0]) in there or dev.ip_address() != "not connected":
+            return 1                               # (or the user was quicker)
+        for ssid, key in nets[1:]:
+            if key and _hex_name(ssid) in there:
+                break
+        else:
+            return 1
+        if _switch(dev, ssid) != "failed":
+            return 0
+        _write(conf, nets)
+        conf.set(f"{P}.unsaved", kept)
+        with dev.wifi_busy():
+            _restart(dev, [], wpa2=wifi_wpa2.noted(conf, nets[0][0]))
+        return 2
+
+
+def _switch(dev, ssid: str, password: str | None = None, keep: bool | None = None, why: list | None = None) -> str:
     """Join `ssid`: with `password` (just typed) or with its saved key. Runs on a thread (App.background).
     `keep` = the password screen's Save key (None: the last choice). Returns "ok", "ok-typed" (joined with the password
     as typed: a WPA3-only network) or "failed"; then `why` gets the text to show."""
@@ -371,7 +429,8 @@ def switch(dev, ssid: str, password: str | None = None, keep: bool | None = None
             result = "ok" if password is None or key != password or key == wpa_key(ssid, password) else "ok-typed"
             if real and net is None:               # joined: now it is in the list
                 net = wifi_wpa2.seen(dev, ssid)
-            wifi_wpa2.note(conf, ssid, real and (net is None or wifi_wpa2.mixed(net)))
+            wifi_wpa2.note(conf, ssid, real and (was or net is None or wifi_wpa2.mixed(net)))      # (a scan
+            # may show only one band of it, WPA2 alone: that doesn't take the note away)
             break
         if net is None and tries:                  # connman has scanned meanwhile: another look
             with dev.wifi_busy():
@@ -407,3 +466,8 @@ def needs_password(conf, ssid: str, key: str) -> bool:
     """Picking this saved row asks for the password: it isn't kept (or never worked), or there is none (an open network
     takes an empty one)."""
     return not key or ssid == unsaved(conf)
+
+
+if __name__ == "__main__":                         # wifi-wake.sh: python3 -m cartshelf.wifi_saved other DATA_DIR
+    from .device import Device
+    sys.exit(other(Device(Path(sys.argv[2]), live=True)) if sys.argv[1:2] == ["other"] and len(sys.argv) == 3 else 1)

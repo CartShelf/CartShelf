@@ -163,7 +163,8 @@ def _read(dev, *way) -> bool:
             was = nets.setdefault(ssid, {"auth": set(), "signal": None})
             was["auth"] |= net["auth"]
             was["signal"] = max((x for x in (was["signal"], net["signal"]) if x is not None), default=None)
-    KNOWN.update(nets)
+    for ssid, net in nets.items():                # (one band can announce less than the other, and a scan can miss one of them)
+        KNOWN[ssid] = {"auth": net["auth"] | KNOWN.get(ssid, {"auth": set()})["auth"], "signal": net["signal"]}
     return bool(nets)
 
 

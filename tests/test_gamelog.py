@@ -199,6 +199,39 @@ class RunTest(Base):
         info = json.load(open(os.path.join(self.runs()[-1], "run.json")))
         self.assertEqual(info["core_files"], [core])      # waited for the .part, the same name counts as new
 
+    def left_over(self, age):
+        """core-save.sh cut off: an empty .part, `age` seconds old"""
+        with open(self.pattern, "w") as f:
+            f.write(f"|/bin/sh /app/device/knulli/core-save.sh %p %e {self.data}\n")
+        part = os.path.join(self.data, "cores", "core.python3.part")
+        open(part, "w").close()
+        t = time.time() - age
+        os.utime(part, (t, t))
+        return part
+
+    def test_a_left_over_unfinished_core_is_not_waited_for(self):
+        for age in (7 * 86400, 60, -86400):              # (the last one: the clock was wrong then)
+            with self.subTest(age=age):
+                part = self.left_over(age)
+                t = time.monotonic()
+                self.assertEqual(gamelog._cores_since(time.time()), [])
+                self.assertLess(time.monotonic() - t, 2.0)
+                self.assertTrue(os.path.exists(part))
+
+    def test_a_core_being_saved_is_waited_for_but_not_for_ever(self):
+        part = self.left_over(0)
+        t = time.monotonic()
+        gamelog._cores_since(time.time() - 5, wait_s=0.6)
+        self.assertGreaterEqual(time.monotonic() - t, 0.6)
+        self.assertTrue(os.path.exists(part))
+
+    def test_a_game_starts_and_the_left_over_core_is_gone(self):
+        part = self.left_over(7 * 86400)
+        t = time.monotonic()
+        self.run_game("exit 0")
+        self.assertLess(time.monotonic() - t, 8.0)
+        self.assertFalse(os.path.exists(part))
+
     def test_output_cap_keeps_head_and_newest(self):
         with mock.patch.object(gamelog, "OUTPUT_CAP", 64 * 1024), mock.patch.object(gamelog, "HEAD_KEEP", 1000):
             self.run_game("echo FIRSTLINE; i=0; while [ $i -lt 4000 ]; do echo line $i padding padding padding; i=$((i+1)); done; "
@@ -267,6 +300,17 @@ class PruneTest(Base):
         self.assertTrue(os.path.exists(keep_core))
         self.assertTrue(os.path.exists(other))
         self.assertIn("1 core", line)
+
+    def test_unfinished_cores_go_once_they_are_old(self):
+        with open(self.pattern, "w") as f:
+            f.write(f"|/bin/sh /app/device/knulli/core-save.sh %p %e {self.data}\n")
+        paths = [os.path.join(self.data, "cores", n) for n in ("core.python3.part", "core.game.part", "notes.part")]
+        for path, age in zip(paths, (7 * 86400, 5, 7 * 86400)):
+            open(path, "w").close()
+            t = time.time() - age
+            os.utime(path, (t, t))
+        self.assertIn("1 core", gamelog.prune(self.data, 7))
+        self.assertEqual([os.path.exists(p) for p in paths], [False, True, True])      # one being saved now, and a file that isn't ours
 
     def test_total_cap_oldest_first(self):
         a = self.make(gamelog.FOLDER, "20261219-120000-A", 1, 600 * 1024)
