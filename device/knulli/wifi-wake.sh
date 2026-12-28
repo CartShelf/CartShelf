@@ -25,6 +25,10 @@
 #     wifi_back_soon), else it comes within a minute,
 #   - while CartShelf itself scans, joins or switches Wi-Fi off (its BUSY file; cartshelf/device.py, wifi_busy),
 #   - while connman is joining.
+# Another saved network (2026-12-25): when the chosen one is out of connman's list and another saved one, with its password, is in it, that
+# one is joined (cartshelf/wifi_saved.py, other) and is the chosen one from then on. After two looks OTHER s apart when the chosen one was
+# never there since the start or the wake; after two tries when it was (a router's restart). Never while the chosen one is in the list, during
+# a game, or twice within FAR s when it failed. It costs no scan of its own: connman's list is read as before.
 # A way out over a link that is down counts as none: connman can go on saying "online" (SP 4, 2026-12-16, after the link was cut).
 # So does a connection without an address (2026-12-18): connman says connected, but the network never gave one.
 # A test handheld can have the tries during games too: an empty file system/cartshelf/wifi-wake.games.
@@ -54,6 +58,7 @@ LOST=${CARTSHELF_WW_LOST:-40}          # s without a way out before the first tr
 NET=${CARTSHELF_WW_NET:-/sys/class/net}
 GAPS=${CARTSHELF_WW_GAPS:-60 60 120 180 300 300 600 900}   # s until the next try; the last one repeats
 FAR=${CARTSHELF_WW_FAR:-900}           # the network isn't in range: s between tries
+OTHER=${CARTSHELF_WW_OTHER:-30}        # ... when another saved network is there: s until the second look
 GAME_LOOK=${CARTSHELF_WW_GAME_LOOK:-60} # s between looks while a game runs
 BUSY=${CARTSHELF_WIFI_BUSY:-/var/run/cartshelf-wifi-busy}   # CartShelf is using Wi-Fi's switch (cartshelf/device.py)
 NOW=${CARTSHELF_WIFI_NOW:-/var/run/cartshelf-wifi-now}      # ... and asks for a try now: a game has ended
@@ -281,6 +286,7 @@ restart_connman() {   # Knulli's own network service, as after a boot (wifi_save
 # From the third try on the network service is restarted instead.
 try() {
 	log "Wi-Fi lost its connection ($1): try $tries"
+	as_wpa2 && join && return 0                # (it couldn't be done at power-on: it would never get in)
 	if [ -z "$stale" ]; then                   # (connman thinks it is connected: asking would do nothing)
 		join && return 0
 		theirs && return 1
@@ -350,6 +356,17 @@ lost() {
 	[ "$net" = "far" ] || seen=1
 	if [ -z "$seen" ]; then                    # never there since the start or the wake. (Else, a router that went dark drops out of
 		# the list within a minute, and the list is empty after our own off / on: the network is tried all the same)
+		if other_there; then
+			if [ -n "$gone" ]; then
+				gone=
+				join_other && return
+			elif [ -z "$other_at" ] || [ $((now - other_at)) -ge "$FAR" ]; then
+				gone=1 next=$OTHER                  # once more before leaving it
+				return
+			fi
+		else
+			gone=
+		fi
 		[ -n "$far_at" ] || far_at=$now
 		if [ $((now - far_at)) -lt "$FAR" ]; then
 			next=60                             # (connman keeps scanning by itself: only its list is read)
@@ -357,6 +374,7 @@ lost() {
 			return
 		fi
 	fi
+	[ "$net" = "far" ] && [ "${tries:-0}" -ge 2 ] && other_there && join_other && return
 	tries=$((${tries:-0} + 1))
 	noted=
 	if try "$net"; then
@@ -368,19 +386,55 @@ lost() {
 	log "not back: the next try in $next s or later"
 }
 
-as_wpa2() {   # the chosen network mixes WPA2 and WPA3 and was joined as WPA2 (cartshelf/wifi_wpa2.py): connman forgot that at power-on
-	local f app
-	app=$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd) || return
+other_there() {   # another saved network (its password kept) is in connman's list, the chosen one ($hex) isn't. No Python for this
+	local f list name h
+	list=$(connmanctl services 2>/dev/null | tr 'A-F' 'a-f')
+	case "$list" in *"_${hex}_"*) return 1 ;; esac
 	for f in $CONFS; do
 		[ -f "$f" ] || continue
-		grep -q '^[ \t]*cartshelf\.wifi\.wpa2=.' "$f" || return
-		busy && return
+		while IFS= read -r name; do
+			h=$(printf '%s' "$name" | od -An -v -tx1 | tr -d ' \n')
+			[ -n "$h" ] && case "$list" in *"_${h}_"*) return 0 ;; esac
+		done < <(awk '
+			{ line = $0; sub(/\r$/, "", line); p = index(line, "="); if (!p) next
+			  key = substr(line, 1, p - 1); gsub(/^[ \t]+|[ \t]+$/, "", key)
+			  if (key ~ /^(cartshelf\.wifi\.[1-8]|wifi[23])\.(ssid|key)$/) {
+				v = substr(line, p + 1); gsub(/^[ \t]+|[ \t]+$/, "", v)
+				n = key; sub(/\.[a-z]*$/, "", n)
+				if (key ~ /ssid$/) name[n] = v; else pass[n] = v } }
+			END { for (n in name) if (name[n] != "" && pass[n] != "") print name[n] }' "$f")
+		break
+	done
+	return 1
+}
+
+join_other() {   # true = connected over another saved network
+	local app
+	[ -n "$other_at" ] && [ $(($(date +%s) - other_at)) -lt "$FAR" ] && return 1
+	app=$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd) || return 1
+	log "the chosen network is gone and another saved one is here: joining that one"
+	other_at=$(date +%s)
+	(cd "$app" && python3 -m cartshelf.wifi_saved other "$DATA") > /dev/null 2>&1 < /dev/null || { log "  not joined"; return 1; }
+	other_at= seen=1 hex=
+	log "  joined"
+}
+
+as_wpa2() {   # the chosen network mixes WPA2 and WPA3 and was joined as WPA2 (cartshelf/wifi_wpa2.py): connman forgot that at power-on
+	# true = put in place now, and connman started again
+	local f app
+	app=$(cd "$(dirname "$0")/../.." 2>/dev/null && pwd) || return 1
+	for f in $CONFS; do
+		[ -f "$f" ] || continue
+		grep -q '^[ \t]*cartshelf\.wifi\.wpa2=.' "$f" || return 1
+		busy && return 1
 		if (cd "$app" && python3 -m cartshelf.wifi_wpa2 boot "$f") > /dev/null 2>&1 < /dev/null; then
 			log "the chosen network has WPA2 and WPA3: joining it as WPA2"
 			restart_connman
+			return
 		fi
-		return
+		return 1
 	done
+	return 1
 }
 
 run() {
@@ -400,7 +454,7 @@ run() {
 		now=$(date +%s)
 		if [ $((now - last)) -gt $((TICK + JUMP)) ]; then
 			due=$((now + SETTLE))       # it slept: check again (once) for this wake
-			lost_due=                   # ... and connman reconnects first
+			lost_due= gone= other_at=   # ... and connman reconnects first
 			seen=                       # ... and it may have woken up somewhere else
 		fi
 		[ "$now" -lt "$last" ] && lost_due=   # the clock was set back: count again
@@ -418,7 +472,7 @@ run() {
 		if has_route; then
 			[ -e "$NOW" ] && rm -f "$NOW"
 			[ -n "$noted" ] && log "Wi-Fi is connected again"
-			lost_due= tries=0 joins=0 seen=1 far_at= noway=0 noted=
+			lost_due= tries=0 joins=0 seen=1 far_at= noway=0 noted= gone=
 		elif [ -e "$NOW" ]; then               # CartShelf is back from a game and there is no connection
 			rm -f "$NOW"
 			asked=1 seen=1 noted=

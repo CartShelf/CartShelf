@@ -80,6 +80,12 @@ class SeenTests(unittest.TestCase):
         self.says = {"dump": SCAN}
         self.assertTrue(w2.mixed(w2.seen(self.dev, "Mixed Net")))
 
+    def test_a_scan_that_misses_a_band_does_not_make_it_a_plain_one(self):
+        w2.KNOWN["Mixed Net"] = {"auth": {"PSK", "SAE"}, "signal": -40.0}
+        self.says = {"dump": "BSS 02:00:00:00:00:01(on wlan0)\n\tsignal: -61.00 dBm\n\tSSID: Mixed Net\n\tRSN:\t * Version: 1\n"
+                             "\t\t * Authentication suites: PSK\n"}
+        self.assertEqual(w2.seen(self.dev, "Mixed Net"), {"auth": {"PSK", "SAE"}, "signal": -61.0})
+
     def test_a_refused_scan_is_asked_for_again(self):
         self.says = {"scan": ["", "", SCAN]}
         self.assertTrue(w2.mixed(w2.seen(self.dev, "Mixed Net")))
@@ -177,7 +183,8 @@ class SwitchTests(unittest.TestCase):
         def restart(dev, others, ssid="", wpa2=False, told=None):
             self.now = wpa2 and self.possible
             self.tried.append((dev.conf.get("wifi.key"), self.now))
-            told |= self.says
+            if told is not None:
+                told |= self.says
             return self.joins(self.tried[-1][0], self.now)
         for obj, name, value in ((ws, "_restart", restart), (w2, "seen", lambda dev, ssid: self.net), (w2, "active", lambda: self.now)):
             p = mock.patch.object(obj, name, value)
@@ -195,6 +202,13 @@ class SwitchTests(unittest.TestCase):
         ws.switch(self.dev, "Home", "homehomehome")
         ws.forget(self.dev.conf, "Mixed")
         self.assertFalse(w2.noted(self.dev.conf, "Mixed"))
+
+    def test_a_look_that_shows_one_band_only_does_not_take_the_note_away(self):
+        ws.switch(self.dev, "Mixed", PW)
+        self.net = {"auth": {"PSK"}, "signal": -50.0}
+        self.assertEqual(ws.switch(self.dev, "Mixed"), "ok")
+        self.assertEqual(self.tried[-1], (self.key, True))
+        self.assertTrue(w2.noted(self.dev.conf, "Mixed"))
 
     def test_other_networks_join_exactly_as_before(self):
         self.net, self.joins = {"auth": {"PSK"}, "signal": -50.0}, lambda key, wpa2: True
@@ -280,6 +294,33 @@ class SwitchTests(unittest.TestCase):
         self.assertIn("password refused", said)
         for secret in (PW, self.key, "Mixed"):
             self.assertNotIn(secret, said)
+
+    def away(self, *listed, ip="not connected"):
+        """Home chosen, two others saved; `listed` = what connman lists"""
+        ws._write(self.dev.conf, [("Home", "homehomehome"), ("Phone", "p" * 64), ("Mixed", self.key), ("Bare", "")])
+        self.dev.live, self.dev.ip_address = False, lambda: ip            # (live only matters to the lock: a file on the device)
+        self.net = {"auth": {"PSK"}, "signal": -50.0}
+        p = mock.patch.object(ws, "_services", lambda dev: [(ws._hex_name(n), n) for n in listed])
+        p.start()
+        self.addCleanup(p.stop)
+        return ws.other(self.dev)
+
+    def test_another_saved_one_is_joined_when_the_chosen_one_is_gone(self):
+        self.joins = lambda key, wpa2: True
+        self.assertEqual(self.away("Stranger", "Mixed", "Phone"), 0)
+        self.assertEqual([n for n, _ in ws.saved(self.dev.conf)], ["Phone", "Home", "Mixed", "Bare"])       # nothing lost
+
+    def test_nothing_is_done_when_the_chosen_one_is_there_or_none_is(self):
+        self.assertEqual(self.away("Home", "Phone"), 1)
+        self.assertEqual(self.away("Bare", "Stranger"), 1)
+        self.assertEqual(self.away("Phone", ip="192.0.2.5"), 1)
+        self.assertEqual(self.tried, [])
+
+    def test_another_one_that_fails_gives_the_choice_back(self):
+        self.joins = lambda key, wpa2: False
+        self.assertEqual(self.away("Phone"), 2)
+        self.assertEqual(ws.saved(self.dev.conf)[:2], [("Home", "homehomehome"), ("Phone", "p" * 64)])
+        self.assertEqual(self.tried[-1][0], "homehomehome")               # connman has the chosen one again
 
 
 class WhyTests(unittest.TestCase):

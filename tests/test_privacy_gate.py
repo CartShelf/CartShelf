@@ -97,6 +97,9 @@ class PrivacyGateTests(unittest.TestCase):
             (repo / "b.txt").write_text("clean\n")
             (repo / "android").mkdir()
             (repo / "android" / "stage.py").write_text("x = 1\n")        # an excluded path: refused
+            (repo / "project-notes").mkdir()
+            (repo / "project-notes" / "a.md").write_text("clean\n")     # ... and the working notes, however clean
+            (repo / "START-HERE.md").write_text("clean\n")
             run("add", "-A")
             run("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "t")
             old_repo, old_words = gate.REPO, gate.WORDS_FILE
@@ -119,7 +122,8 @@ class PrivacyGateTests(unittest.TestCase):
         self.assertIn("missing or empty", text)
         self.assertEqual(code, 1)
         self.assertIn("a.bin: LAN IP", text)
-        self.assertIn("android/stage.py: not public", text)
+        for name in ("android/stage.py", "project-notes/a.md", "START-HERE.md"):
+            self.assertIn(f"{name}: not public", text)
         self.assertNotIn("b.txt", text)
 
 

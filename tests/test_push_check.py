@@ -114,6 +114,17 @@ class PushCheckTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Windows user path", out.getvalue())
 
+    def test_public_refuses_the_working_notes(self):
+        for path in ("project-notes/notes/a.md", "project-notes/START-HERE.md", "START-HERE.md"):
+            base = self.git("rev-parse", "HEAD").strip()
+            self.commit({path: "clean\n"})
+            for public, want in ((True, 1), (False, 0)):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = push_check.main([f"{base}..HEAD", "--no-art"] + (["--public"] if public else []))
+                self.assertEqual(code, want, (path, out.getvalue()))
+                self.assertEqual(f"public_exclude.txt): {path}" in out.getvalue(), public, path)
+
     def test_public_hits_placeholders_example_ips_and_dll_imports(self):
         hits = push_check.public_hits
         examples = {"192.168.1.50"}

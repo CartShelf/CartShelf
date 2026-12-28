@@ -181,21 +181,34 @@ def _core_files(pattern_file: str | None = None) -> list:
         return []
 
 
-def _cores_since(start: float, wait_s: float = 10.0) -> list:
-    """The core files written since `start` (core-save.sh keeps one name per program, so a path seen before can be new again);
-    waits up to wait_s while a core is still being saved (a .part file)."""
+PART_OLD_S = 600                # a core still being saved is never this old: the save was cut off (power-off, a full card)
+
+
+def _parts(pattern_file: str | None = None) -> list:
+    """(mtime, path) of the unfinished core files: core-save.sh writes core.<program>.part and renames it at the end."""
     try:
         from cartshelf import core_dump
-        where = core_dump.core_files(PATTERN_FILE or core_dump.PATTERN)
+        where = core_dump.core_files(pattern_file or PATTERN_FILE or core_dump.PATTERN)
+        names = os.listdir(where[0]) if where else []
     except Exception:  # noqa: BLE001
-        where = None
-    end = time.monotonic() + wait_s
-    while where is not None and time.monotonic() < end:
+        return []
+    out = []
+    for name in names:
+        path = os.path.join(where[0], name)
         try:
-            if not any(n.endswith(".part") for n in os.listdir(where[0])):
-                break
-        except OSError:
-            break
+            if name.startswith(where[1]) and name.endswith(".part") and os.path.isfile(path) and not os.path.islink(path):
+                out.append((os.path.getmtime(path), path))
+        except OSError:                          # finished meanwhile
+            pass
+    return out
+
+
+def _cores_since(start: float, wait_s: float = 10.0) -> list:
+    """The core files written since `start` (core-save.sh keeps one name per program, so a path seen before can be new again);
+    waits up to wait_s while a core of this run is still being saved. A left-over .part from before counts for nothing: one from an
+    earlier crash kept the screen black for these 10 s after every game (SP, 2026-12-28)."""
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end and any(start - 2 <= t <= time.time() + PART_OLD_S for t, _p in _parts()):
         time.sleep(0.2)
     return [p for t, p in _core_files() if t >= start - 1]
 
@@ -226,6 +239,10 @@ def prune(data_dir, keep_days: int, now: float | None = None, total_cap_mb: int 
         cores = 0
         for mtime, path in _core_files(pattern_file):
             if mtime < limit:
+                _remove(path)
+                cores += 1
+        for mtime, path in _parts(pattern_file):
+            if abs(now - mtime) > PART_OLD_S:
                 _remove(path)
                 cores += 1
         root = os.path.join(str(data_dir), FOLDER)

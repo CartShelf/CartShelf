@@ -215,7 +215,7 @@ class WifiWakeTests(unittest.TestCase):
         """The router dropped it: connman on, not connected, no way out. `fixed_by` = which request to join brings it back (None: none)"""
         self.wifi(True, False)
         self.route(False)
-        (self.fake / "services").write_text(services, newline="\n")
+        (self.fake / "services").write_text(services, encoding="utf-8", newline="\n")
         (self.fake / "good_route").write_text(ROUTE_HEAD + ROUTE_OUT, newline="\n")
         (self.fake / "good_tech").write_text(TECH.format(powered=True, connected=True), newline="\n")
         if fixed_by:
@@ -270,6 +270,88 @@ class WifiWakeTests(unittest.TestCase):
         self.assertEqual(self.tries(), 3)
         self.assertEqual((self.fake / "init.calls").read_text().split(), ["stop", "start"])
         self.assertEqual(len(self.toggles()), 8)                       # the first two tries only
+
+    def test_a_mixed_network_not_joined_as_wpa2_at_power_on_is_by_the_first_try(self):
+        """cartshelf/wifi_wpa2.py couldn't run then (CartShelf was using Wi-Fi): only its copy of connman gets in"""
+        fix = 'cp "$FAKE/good_route" "$FAKE/route"; cp "$FAKE/good_tech" "$FAKE/tech"\n'
+        for name, body in (("S20connman", '#!/bin/bash\necho "$1" >> "$FAKE/init.calls"\n[ "$1" = start ] && [ -f "$FAKE/copy" ] && { ' + fix.strip() + "; }\ntrue\n"),
+                           ("../bin/python3", '#!/bin/bash\necho "$*" >> "$FAKE/py.calls"\n[ -f "$FAKE/copy" ] && exit 1\n'
+                                              '[ "$(wc -l < "$FAKE/py.calls")" -gt 1 ] || exit 1\n: > "$FAKE/copy"\n')):
+            (self.fake / name).write_text(body, newline="\n")
+            (self.fake / name).chmod(0o755)
+        self.drop()
+        with open(self.fake / "knulli.conf", "a") as f:
+            f.write(f"cartshelf.wifi.wpa2={HOME}\n")
+        self.run_for(300)
+        self.assertEqual((self.tries(), self.toggles()), (1, []))
+        self.assertEqual((self.fake / "init.calls").read_text().split(), ["stop", "start"])
+        self.assertIn("-m cartshelf.wifi_wpa2 boot", (self.fake / "py.calls").read_text())
+        self.assertIn("connected again", self.log())
+
+    OTHER = "Phone\u2019s Net".encode().hex()
+
+    def others(self, listed=True, key="k2", code=0):
+        """another saved network, and a python3 that joins it (code 0) or not"""
+        with open(self.fake / "knulli.conf", "a", encoding="utf-8") as f:
+            f.write(f"cartshelf.wifi.1.ssid=Phone\u2019s Net\ncartshelf.wifi.1.key={key}\n")
+        body = '#!/bin/bash\nread -r t < "$FAKE/clock"; echo "$t $*" >> "$FAKE/py.calls"\n' \
+               + ('cp "$FAKE/good_route" "$FAKE/route"; cp "$FAKE/good_tech" "$FAKE/tech"\n' if code == 0 else f"exit {code}\n")
+        (self.bin / "python3").write_text(body, newline="\n")
+        (self.bin / "python3").chmod(0o755)
+        return f"    Phone\u2019s Net     wifi_00aa_{self.OTHER}_managed_psk\n" if listed else ""
+
+    def joins(self):
+        f = self.fake / "py.calls"
+        return [int(c.split()[0]) - 1000000 for c in f.read_text().splitlines() if "cartshelf.wifi_saved other" in c] if f.exists() else []
+
+    def test_another_saved_network_when_the_chosen_one_is_not_there(self):
+        self.drop(services=self.others())
+        self.run_for(1200)
+        self.assertEqual(len(self.joins()), 1)
+        self.assertTrue(60 <= self.joins()[0] <= 130, self.joins())
+        self.assertEqual((self.tries(), self.toggles()), (0, []))
+        self.assertIn("  joined", self.log())
+        self.assertNotIn("Phone", self.log())
+
+    def test_the_chosen_one_is_never_left_while_it_is_there(self):
+        self.drop(services=f"*A  Home Net   wifi_00aa_{HOME}_managed_psk\n" + self.others())
+        self.run_for(1500)
+        self.assertEqual(self.joins(), [])
+        self.assertGreater(self.tries(), 3)
+
+    def test_no_other_one_here_or_its_password_not_kept(self):
+        for listed, key in ((False, "k2"), (True, "")):
+            with self.subTest(listed=listed, key=key):
+                self.setUp()
+                self.drop(services=self.others(listed, key))
+                self.run_for(600)
+                self.assertEqual(self.joins(), [])
+
+    def test_another_one_that_fails_is_left_alone_for_a_while(self):
+        self.drop(services=self.others(code=2))
+        self.run_for(1500)
+        self.assertEqual(len(self.joins()), 2)
+        self.assertGreaterEqual(self.joins()[1] - self.joins()[0], 900)
+
+    def test_never_another_one_during_a_game(self):
+        self.drop(services=self.others())
+        self.running("/usr/bin/retroarch", "-L", "core.so", "/userdata/roms/snes/A.sfc")
+        self.run_for(900)
+        self.assertEqual(self.joins(), [])
+
+    def test_a_router_that_restarts_gets_its_two_tries_first(self):
+        self.ping_ok(True)
+        line = self.others()
+        (self.fake / "good_route").write_text(ROUTE_HEAD + ROUTE_OUT, newline="\n")
+        (self.fake / "good_tech").write_text(TECH.format(powered=True, connected=True), newline="\n")
+        (self.fake / "gone_tech").write_text(TECH.format(powered=True, connected=False), newline="\n")
+        (self.fake / "gone_route").write_text(ROUTE_HEAD, newline="\n")
+        (self.fake / "services").write_text(line, encoding="utf-8", newline="\n")
+        (self.fake / "at").write_text("1000100")
+        (self.fake / "at_do").write_text('cp "$FAKE/gone_tech" "$FAKE/tech"; cp "$FAKE/gone_route" "$FAKE/route"\n', newline="\n")
+        self.run_for(1500)
+        self.assertEqual((self.tries(), len(self.joins())), (2, 1))
+        self.assertGreater(self.joins()[0], 100 + 150)
 
     def test_an_empty_list_after_the_switch_is_not_out_of_range(self):
         """the network was there at the drop and is missing from the list after the off / on: tried again soon, not in 15 minutes"""
