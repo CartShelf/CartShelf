@@ -20,10 +20,14 @@ import json
 import logging
 import math
 import struct
+import sys
+import time
 from array import array
 from pathlib import Path
 
 import pygame
+
+from . import sound_guard
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +39,20 @@ def stuck() -> bool:
     """A mixer close still running: SDL's audio thread is stuck, and anything that ends SDL (pygame.quit, pygame's own exit
     handler) would wait for it for good (SP 4 2026-12-19, rc4: TERM logged exit 143, then the process never ended)."""
     return any(t.is_alive() for t in _CLOSERS)
+
+
+def let_go(wait: float = 2.0) -> bool:
+    """The mixer, if it is still open, closed on a thread of its own before the exit handlers run (main.quick_exit, after an error too).
+    False = it doesn't close: without WirePlumber pygame's own clean-up waited for good (SP 4 2026-12-29, TERM ignored)."""
+    if stuck():
+        return False
+    if sys.modules.get("pygame.mixer") is not None and pygame.mixer.get_init():
+        import threading
+        t = threading.Thread(target=Sounds._close, name="sound-close", daemon=True)
+        t.start()
+        _CLOSERS.append(t)
+        t.join(wait)
+    return not stuck()
 
 
 MENU_SOUNDS = {"move", "change", "select", "back", "open", "close", "toggle"}
@@ -175,16 +193,20 @@ class Sounds:
         self.ok = False
         self._closer = None       # the thread closing the mixer (suspend); alive past its wait = the sound device is stuck
         self._reopen = False      # an open was skipped while it closed: the next sound tries again
+        self._asked = 0.0         # when that was tried last while it was still closing
         if mode != "off":
-            self._open()
+            self._open(sound_guard.START_WAIT)
 
     def closing(self) -> bool:
         """The mixer is still closing on its thread (normally done within the suspend's wait; alive after it = stuck in ALSA).
         Nothing touches pygame.mixer meanwhile: a second call into SDL's audio would wait on the same stuck thread."""
         return self._closer is not None and self._closer.is_alive()
 
-    def _open(self) -> None:
-        if self.closing():
+    def _open(self, wait: float = 0.0) -> None:
+        # (a sound system that doesn't answer would hold the whole program here for good: sound_guard.py, SP 4 2026-12-29)
+        # The guard is asked first: a mixer that can't close waits for WirePlumber too, and ends once it runs again (SP 4 2026-12-29: silent
+        # after a game until CartShelf's next start, because nobody asked while it was closing)
+        if not sound_guard.ready(wait) or self.closing():
             self.ok, self._reopen = False, True
             return
         self._reopen = False
@@ -240,7 +262,11 @@ class Sounds:
 
     def _ready(self) -> bool:
         """Open, or opened now if an earlier open was skipped while the mixer was still closing."""
-        if not self.ok and self._reopen and self.mode != "off" and not self.closing():
+        if not self.ok and self._reopen and self.mode != "off":
+            if self.closing():                 # (stuck: every press would look through the running programs)
+                if time.monotonic() - self._asked < self.ASK_AGAIN_S:
+                    return False
+                self._asked = time.monotonic()
             self._open()
         return self.ok
 
@@ -273,6 +299,7 @@ class Sounds:
                 return
         snd.play()
 
+    ASK_AGAIN_S = 1.0     # between two tries to open while the mixer is still closing
     CLOSE_WAIT_S = 2.0    # how long suspend waits for the mixer to close (normally ~0.2 s on the SP)
 
     def suspend(self, wait: float | None = None) -> None:

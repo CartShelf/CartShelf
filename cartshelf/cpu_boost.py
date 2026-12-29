@@ -44,21 +44,40 @@ line that puts it back; it stayed for hours, and no rest cap could go under it).
   right. The resting menu puts them back (_settle: 30 s without a press, no game, nothing else working);
 - NORMAL holds the values of the first start since power-on. A minimum above that one, found by the resting menu or before a game, was
   left by something that ended (a game started outside CartShelf): it goes back too. /tmp: all of this is gone at a reboot.
+
+Warm cap (2026-12-28, SP 4 on the charger: a long game ended at 65 C, and loading the shelf on every core at 1512 MHz took it to over
+68 C within five seconds). Loading while the chip is at WARM_C or more: the maximum is lowered to WARM_TOP_KHZ's step (1008 MHz, the
+clock the floor calls quick enough for a moving shelf) until the shelf is up and the chip is under COOL_C, or WARM_MOST_S after the shelf came up.
+A shelf that is only scrolled never gets it, however warm. Same rules as the rest cap: noted in WARM_MARK first (the maximum before it,
+and ours), lifted before a game, at exit and before a sleep, by the start loop after a crash, and only while the value is still ours.
+The rest cap goes on top of it and comes off to it. For tests: WARM_TEST holds "off", or another ceiling in kHz (/tmp: gone at a reboot).
 """
 from __future__ import annotations
 
 import atexit
 import logging
 import os
+import time
 from pathlib import Path
+
+from .speed_note import GPUS, Speeds
 
 log = logging.getLogger(__name__)
 
 POLICY = "/sys/devices/system/cpu/cpufreq/policy0"
 MARK = "/tmp/cartshelf_cpu_floor"        # the min it had, while ours is set
 TOP_MARK = "/tmp/cartshelf_cpu_top"      # the max it had, while the rest cap is set
+SPEEDS = "/tmp/cartshelf_game_speeds"     # the graphics chip's speeds and the governors before the game (speed_note.py)
+SPEEDS_NORMAL = "/tmp/cartshelf_speeds_normal"
 GAME_NOTE = "/tmp/cartshelf_game_clocks" # "min max" before the game that runs (or ran and hasn't been cleaned up after)
 NORMAL = "/tmp/cartshelf_cpu_normal"     # "min max" at the first start since power-on
+WARM_MARK = "/tmp/cartshelf_cpu_warm"    # "max-before ours", while the warm cap is set
+WARM_TEST = "/tmp/cartshelf_warm_cap"    # (tests on a device: "off", or the ceiling in kHz)
+WARM_C = 62.0                            # loading at this or more: the warm cap
+COOL_C = 60.0                            # under this, with the shelf up: off again
+WARM_TOP_KHZ = 1008000
+WARM_LOOK_S = 1.0                        # the chip's temperature read this often, only while loading or capped
+WARM_MOST_S = 60.0                       # the longest it stays once the shelf is up (a warm room, the charger: scrolling isn't held back for good)
 REST_TOP_KHZ = 816000                    # the rest cap's ceiling: the highest listed step at or under it (792000 on the RG SP)
 STOCK_TOP_KHZ = 1512000                  # the RG SP's normal maximum (its table also lists 1600 / 1704, over stock); less where the CPU's own is
 FLOOR_KHZ = 1008000
@@ -74,9 +93,21 @@ ENV = "CARTSHELF_CPU_BOOST"
 
 class Boost:
     def __init__(self, enabled: bool, policy=POLICY, mark=MARK, floor: int = FLOOR_KHZ, top_mark=TOP_MARK,
-                 rest_top: int = REST_TOP_KHZ, stat=STAT, self_stat=SELF_STAT, game_note=None, normal=None):
+                 rest_top: int = REST_TOP_KHZ, stat=STAT, self_stat=SELF_STAT, game_note=None, normal=None,
+                 warm_mark=None, warm_test=None, read_temp=None, gpus=None):
         self.game_note = Path(game_note or (GAME_NOTE if str(mark) == MARK else f"{mark}-game"))     # (tests: beside their mark)
         self.normal = Path(normal or (NORMAL if str(mark) == MARK else f"{mark}-normal"))
+        self.warm_mark = Path(warm_mark or (WARM_MARK if str(mark) == MARK else f"{mark}-warm"))
+        self.warm_test = Path(warm_test or (WARM_TEST if str(mark) == MARK else f"{mark}-warm-test"))
+        self.read_temp = read_temp or _chip_temp
+        real = str(mark) == MARK                     # (tests: beside their mark, and no graphics chip unless they give one)
+        self.speeds = Speeds(SPEEDS if real else f"{mark}-speeds", SPEEDS_NORMAL if real else f"{mark}-speeds-normal",
+                             gpus or (GPUS if real else f"{mark}-no-gpus"), policy)
+        self.warm_saved: int | None = None  # the max it had before the warm cap; None = not set
+        self.warm_set: int | None = None    # the cap we wrote
+        self._warm_up_at: float | None = None        # the shelf has been up under it since then
+        self._warm_look = float("-inf")
+        self._loading_at = float("-inf")             # the last loading(): a frame's time from before it isn't "the shelf is up"
         self.enabled = bool(enabled) and os.environ.get(ENV, "").strip().lower() != "off"
         self.min_path = Path(policy) / "scaling_min_freq"
         self.max_path = Path(policy) / "scaling_max_freq"
@@ -106,7 +137,9 @@ class Boost:
                 self.top_seen = int(self.max_path.read_text().strip())
             except (OSError, ValueError):
                 pass
+            self._recover_warm()
             self._note_normal()
+            self.speeds.first_start()
 
     @property
     def raised(self) -> bool:
@@ -133,11 +166,13 @@ class Boost:
         if self.in_game:
             return
         if self.raised and not busy and now - self.last_input >= HOLD_S:
-            self.drop()
+            self._drop()
+        if self.warm_saved is not None:
+            self._warm_tick(now)
         if not (self.enabled or self.cap_on):
             return
         if self.others_busy(now) and (self.raised or self.top_saved is not None):   # (samples every LOAD_EVERY s)
-            self.drop()                      # a program started working beside CartShelf (one rest.py can't see): ours goes back
+            self._drop()                     # a program started working beside CartShelf (one rest.py can't see): ours goes back
 
     def rest(self, on: bool, game: bool = False) -> None:
         """Every frame: `on` = the menu rests (no press for rest.REST_S, no game): the rest cap goes on; off lifts it.
@@ -168,7 +203,12 @@ class Boost:
             self._cap_off(f"lifting the CPU top clock failed: {exc}")
 
     def drop(self) -> None:
-        """Puts the min back (a game starts, exit, sleep, idle), and the max (the rest cap). Safe to call any time, any number of times."""
+        """Everything of ours goes back (a game starts, exit, sleep). Safe to call any time, any number of times."""
+        self._drop()
+        self._lift_warm("")
+
+    def _drop(self) -> None:
+        """Puts the min back, and the max (the rest cap); the warm cap stays."""
         self.lift()
         if self.saved is None:
             return
@@ -191,6 +231,95 @@ class Boost:
             return
         self._lift_leftover_cap()
         self._note_game()
+        self.speeds.before_game()
+
+    def loading(self, now: float | None = None) -> None:
+        """While the shelves load (any number of times): the warm cap goes on once the chip is at WARM_C."""
+        now = time.monotonic() if now is None else now
+        self._warm_up_at, self._loading_at = None, now
+        if not self.cap_on or self.in_game or self.warm_saved is not None or now - self._warm_look < WARM_LOOK_S:
+            return
+        self._warm_look = now
+        temp = self.read_temp()
+        if temp is None or temp < WARM_C:
+            return
+        try:
+            ceiling = self._warm_ceiling()
+            target = self._step(ceiling) if ceiling else None
+            low, top = self._now()
+            if target is None or top <= target or target < low:      # (already that low, or a raised minimum: someone's setting)
+                return
+            self.warm_mark.write_text(f"{top} {target}")             # first: a crash after the write below can still be undone
+            self.warm_saved, self.warm_set = top, target
+            self.max_path.write_text(str(target))
+        except (OSError, ValueError) as exc:
+            log.warning("CPU warm cap not set: %s", exc)
+            self._lift_warm("")
+            return
+        log.info("CPU top clock %d MHz while the shelves load: the chip is at %.1f C", target // 1000, temp)
+        if not self._exit_hooked:
+            atexit.register(self.drop)
+            self._exit_hooked = True
+
+    def _warm_ceiling(self) -> int:
+        try:
+            word = self.warm_test.read_text().strip()
+        except OSError:
+            return WARM_TOP_KHZ
+        return 0 if word == "off" else int(word)
+
+    def _warm_tick(self, now: float) -> None:
+        """The shelf is up, the cap still on: off once it has cooled, or after WARM_MOST_S."""
+        if now < self._loading_at:                   # the frame a game was started in ends after it, with its time from before the game
+            return                                   # (12-28, SP 4: the cap came off at once, the game's length counted as the shelf's)
+        if self._warm_up_at is None:
+            self._warm_up_at = now
+        if now - self._warm_look < WARM_LOOK_S:
+            return
+        self._warm_look = now
+        temp, held = self.read_temp(), now - self._warm_up_at
+        if temp is None or temp < COOL_C or held >= WARM_MOST_S:
+            self._lift_warm(f"{held:.0f} s after the shelf came up, the chip at {'?' if temp is None else f'{temp:.1f}'} C")
+
+    def _lift_warm(self, when: str) -> None:
+        """The warm cap off, if the value is still ours; under a rest cap, that one comes off to the old maximum later."""
+        if self.warm_saved is None:
+            return
+        saved, ours, self.warm_saved, self.warm_set = self.warm_saved, self.warm_set, None, None
+        try:
+            if self.top_saved is not None and self.top_saved == ours:
+                self.top_mark.write_text(str(saved))
+                self.top_saved = saved
+            elif int(self.max_path.read_text().strip()) == ours:
+                self.max_path.write_text(str(saved))
+            self.warm_mark.unlink(missing_ok=True)
+        except (OSError, ValueError) as exc:
+            log.warning("CPU warm cap not lifted: %s", exc)
+            return
+        if when:
+            log.info("CPU top clock back to %d MHz %s", saved // 1000, when)
+
+    def _recover_warm(self) -> None:
+        """A warm cap left by a CartShelf that ended without lifting it: taken over, so it ends the usual way."""
+        want = self._pair_of(self.warm_mark)
+        if want is None:
+            return
+        saved, ours = want
+        if ours < saved and self.top_seen == ours:
+            self.warm_saved, self.warm_set, self.top_seen = saved, ours, saved
+            if not self._exit_hooked:
+                atexit.register(self.drop)
+                self._exit_hooked = True
+        else:
+            self.warm_mark.unlink(missing_ok=True)
+
+    @staticmethod
+    def _pair_of(path) -> tuple | None:
+        try:
+            a, b = (int(x) for x in path.read_text().split())
+            return a, b
+        except (OSError, ValueError):
+            return None
 
     def _lift_leftover_cap(self) -> None:
         try:
@@ -208,6 +337,7 @@ class Boost:
 
     def game_over(self) -> None:
         """A game CartShelf stayed open for has ended, however: the minimum and maximum from before it. (Handed over: the start loop.)"""
+        self.speeds.after_game("after the game")     # (first: a governor put back may set the speeds itself)
         self._put_back(self._pair(self.game_note), "after the game")
 
     def others_busy(self, now: float | None = None) -> bool:
@@ -268,7 +398,7 @@ class Boost:
         """The maximum is under the highest this run has seen (not our rest cap): someone (a port's heat step) lowered it.
         (Not the hardware's cpuinfo_max_freq: SP 6 2026-12-20, the device's normal maximum sits under it, so no press ever raised
         the floor.)"""
-        if top == self.top_set:
+        if top in (self.top_set, self.warm_set):
             return False
         if self.top_seen is None or top > self.top_seen:
             self.top_seen = top
@@ -321,6 +451,7 @@ class Boost:
         try:
             if not self.normal.exists():
                 low, top = self._pair(self.game_note) or self._now()
+                top = self.warm_saved or top
                 self.normal.write_text(f"{low} {top}")
         except (OSError, ValueError) as exc:
             log.warning("CPU clocks: the normal ones not noted: %s", exc)
@@ -359,6 +490,7 @@ class Boost:
 
     def _settle(self) -> None:
         """The menu begins to rest, no game, nothing working: what an earlier game left behind goes back, so the rest cap fits."""
+        self.speeds.at_rest()
         self._put_back(self._pair(self.game_note), "at rest, after a game that wasn't cleaned up after")
         normal = self._pair(self.normal)
         try:
@@ -373,11 +505,15 @@ class Boost:
             log.warning("CPU minimum not checked at rest: %s", exc)
 
     def _rest_step(self) -> int | None:
-        """The rest cap's value on this device: the highest listed step at or under rest_top (None: every step is higher)."""
+        """The rest cap's value on this device (None: every step is higher)."""
+        return self._step(self.rest_top)
+
+    def _step(self, ceiling: int) -> int | None:
+        """The highest listed step at or under `ceiling` (None: every step is higher)."""
         listed = self.max_path.with_name("scaling_available_frequencies")
         freqs = sorted(int(f) for f in listed.read_text().split()) if listed.is_file() else []
-        fits = [f for f in freqs if f <= self.rest_top]
-        return fits[-1] if fits else (self.rest_top if not freqs else None)
+        fits = [f for f in freqs if f <= ceiling]
+        return fits[-1] if fits else (ceiling if not freqs else None)
 
     def _cap(self) -> None:
         try:
@@ -443,6 +579,11 @@ class Boost:
             except OSError:
                 pass
         self.enabled = False
+
+
+def _chip_temp() -> float | None:
+    from .heat_guard import soc_temp
+    return soc_temp()
 
 
 def for_app(cfg) -> Boost:

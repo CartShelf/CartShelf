@@ -57,7 +57,8 @@ KINDS = {"retroarch": tuple(r.key for r in _menu.rows("retroarch")), "other": tu
 def menu_words() -> dict:
     """The menu's rows and words the kit was drawn for (meta "words"). When they change (a row shown or hidden, a help line
     reworded), CartShelf draws base.kit again before the next game, and the watcher won't use an older kit."""
-    return {"rows": {k: list(v) for k, v in KINDS.items()}, "help": dict(_menu.HELP), "again": _menu.AGAIN}
+    return {"rows": {k: list(v) for k, v in KINDS.items()}, "help": dict(_menu.HELP), "again": _menu.AGAIN,
+            "closing": _menu.CLOSING}
 TOKENS = tuple("0123456789%-") + (" seconds", "Off", "Just now", " min ago", " h ago", " day ago", " days ago", "Slot ", "New slot", "< ", " >",
                                    "  ·  ", " / ", "Earned ", "Locked", "Updated", "Updated ")
 SPIN_FRAMES = 8
@@ -324,6 +325,7 @@ def draw_menu_pieces() -> tuple:
             fill[kind][key] = list(ml.colour(i))
             if key == "quit":
                 out[f"row_on_{kind}_quit_again"] = _bytes(ml._row(_row_item(key, right=menu.AGAIN), i, True, ROW_W, h=h), panel)
+                out[f"row_on_{kind}_quit_closing"] = _bytes(ml._row(_row_item(key, right=menu.CLOSING), i, True, ROW_W, h=h), panel)
     for key, words in menu.HELP.items():
         lines = ml.wrap(words, font(15), screen.PANEL_W - 70)
         s = pygame.Surface((screen.PANEL_W - HELP_X - 4, 18 * len(lines) + 4), pygame.SRCALPHA)
@@ -1319,7 +1321,8 @@ def _menu_tab(buf, stride, view, kind, pieces, meta) -> bytearray:
         if off:
             name = "row_off_load_none" if key == "load" else f"row_off_{key}"
         elif chosen:
-            name = f"row_on_{kind}_{key}" + ("_again" if key == "quit" and view.get("armed") else "")
+            name = f"row_on_{kind}_{key}" + ("" if key != "quit" else "_closing" if view.get("closing") else
+                                                   "_again" if view.get("armed") else "")
         else:
             name = f"row_off_{key}"
         _paste(buf, stride, name, x, y, pieces)

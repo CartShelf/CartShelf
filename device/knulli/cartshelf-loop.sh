@@ -47,6 +47,7 @@ OFF="$DATA/handoff-off"
 SHOWN="$TMP/cartshelf_first_frame"   # CartShelf's first frame after a game (in RAM: it can be written with the card full or read-only)
 HUNG="$TMP/cartshelf_hung"           # a hang after a game since power-on (the second one turns the handoff off)
 GO="$TMP/cartshelf_go.$$"            # after a game: the CartShelf started early may go on (start_early)
+SWAPNOTE="$TMP/cartshelf_swaps"      # the swaps on before the game (swaps_note)
 EARLY_KB=${CARTSHELF_EARLY_KB:-200000}
 LOG="$DATA/boot.log"
 
@@ -146,6 +147,37 @@ leftovers() {   # the game's processes still running after it ended (its own mar
 	return 0
 }
 
+swaps_note() {   # Before a game: which swaps are on (cartshelf/ingame/swaps.py). First whatever an earlier game left on and
+	# couldn't be turned off yet; the note from before that game then stays the one to go by.
+	[ -f "$APP/cartshelf/ingame/swaps.py" ] && [ -r "$PROC/swaps" ] || return 0
+	if [ -f "$SWAPNOTE" ]; then
+		[ -n "$swpid" ] && kill "$swpid" 2>/dev/null      # (its python goes by itself: the note is a new one then)
+		swaps_back --now
+	fi
+	swpid=""
+	if [ -f "$SWAPNOTE" ]; then
+		cp "$SWAPNOTE" "$SWAPNOTE.part" && mv -f "$SWAPNOTE.part" "$SWAPNOTE"      # (a new file: a round still at the game before sees it and ends)
+	else
+		cat "$PROC/swaps" > "$SWAPNOTE" 2>/dev/null
+	fi
+}
+
+swaps_back() {   # After a game: compressed swap it turned on and left on goes off (a launcher that was killed; SP 4, 2026-12-28).
+	# Nothing starts when there is none.
+	[ -f "$SWAPNOTE" ] || return 0
+	local name out more=""
+	while read -r name _; do
+		case "$name" in /dev/zram[0-9]*) grep -q "^$name[[:space:]]" "$SWAPNOTE" || more=1 ;; esac
+	done < "$PROC/swaps"
+	if [ -z "$more" ]; then
+		log "swap after the game: its own still on: none"
+		rm -f "$SWAPNOTE"
+		return 0
+	fi
+	"$PY" -S -m cartshelf.ingame.swaps "$SWAPNOTE" "$@" < /dev/null 2>/dev/null | while IFS= read -r out; do log "$out"; done
+	return 0
+}
+
 orphans() {   # $1 = CartShelf's exit code. After it ended with an error, a game it had started itself ("Stay open") may still run
 	# with no parent (gift SP 3, 2026-12-14: a crash during a RetroArch game left RetroArch running, then EmulationStation drew
 	# into the same screen: both mixed in blocks). Every process with a game mark (leftovers.py --any) is ended before anything
@@ -185,6 +217,14 @@ clocks_back() {   # CartShelf ended without putting its CPU values back (killed,
 		fi
 		rm -f "$TMP/cartshelf_cpu_top"
 	fi
+	if [ -f "$TMP/cartshelf_cpu_warm" ]; then      # ("max-before ours": the gentler clock while a warm handheld loads)
+		local ours
+		read -r old ours < "$TMP/cartshelf_cpu_warm"; now=$(cat "$CPU/scaling_max_freq" 2>/dev/null)
+		if [ -n "$ours" ] && [ "$now" = "$ours" ] && [ "$old" -gt "$now" ] 2>/dev/null; then
+			echo "$old" > "$CPU/scaling_max_freq" && log "CPU top clock put back to $old kHz (CartShelf ended while warm)"
+		fi
+		rm -f "$TMP/cartshelf_cpu_warm"
+	fi
 	if [ -f "$TMP/cartshelf_cpu_floor" ]; then
 		old=$(cat "$TMP/cartshelf_cpu_floor" 2>/dev/null); now=$(cat "$CPU/scaling_min_freq" 2>/dev/null)
 		if [ "$old" -lt "$now" ] 2>/dev/null; then
@@ -214,6 +254,30 @@ game_clocks_back() {   # $1 = when. After a game, however it ended: the CPU's lo
 		fi
 	fi
 	rm -f "$n"
+	return 0
+}
+
+game_speeds_back() {   # $1 = when. The graphics chip's speeds and the governors as noted before the game (cartshelf/speed_note.py), one
+	# "path value" a line. Twice: a lowest speed over the highest is refused until the other one has moved. No note: nothing touched.
+	local p v now left="" n="$TMP/cartshelf_game_speeds" turn
+	[ -f "$n" ] || return 0
+	for turn in 1 2; do
+		left=""
+		while read -r p v; do
+			[ -n "$v" ] && [ -w "$p" ] || continue
+			case "$p" in */governor|*/scaling_governor|*/min_freq|*/max_freq) ;; *) continue ;; esac
+			now=$(cat "$p" 2>/dev/null)
+			[ "$now" != "$v" ] || continue
+			echo "$v" 2>/dev/null > "$p"
+			if [ "$(cat "$p" 2>/dev/null)" = "$v" ]; then
+				log "speed put back $1: ${p##*/devfreq/} $v (was left at $now)"
+			else
+				left=1
+			fi
+		done < "$n"
+		[ -n "$left" ] || break
+	done
+	[ -n "$left" ] || rm -f "$n"      # (kept: CartShelf tries again)
 	return 0
 }
 
@@ -316,6 +380,7 @@ start_cartshelf() {   # $1 = handoff, $2 = after a game. Sets hung=1 when, after
 
 rm -f "$H/playing" "$H/exit-pressed"      # (left by a power cut during a game)
 early=""
+swpid=""
 after=0
 cd "$APP" || exit 1
 layer_back
@@ -329,7 +394,7 @@ while :; do
 	[ "$code" = 77 ] || clocks_back       # (77: another CartShelf runs, and the notes are that one's)
 	[ "$hung" = 1 ] || orphans "$code"
 	[ "$code" = 75 ] || layer_back
-	case "$code" in 75|77|137|143) ;; *) game_clocks_back "after CartShelf ended" ;; esac   # (75: the game comes now; the others: one may play on)
+	case "$code" in 75|77|137|143) ;; *) game_speeds_back "after CartShelf ended"; game_clocks_back "after CartShelf ended" ;; esac   # (75: the game comes now; the others: one may play on)
 	if [ "$hung" = 1 ]; then              # the old way once (no record: it may be what it hung on); later games as ever
 		mkdir -p "$H" && mv -f "$H/place.json" "$H/place.failed.json" 2>/dev/null
 		if [ -e "$HUNG" ]; then           # the second time since power-on: games stay inside CartShelf, as when it didn't come back
@@ -351,6 +416,7 @@ while :; do
 		echo "$$" > "$H/playing"          # game-exit-key.sh: a MENU + START press during the game leaves exit-pressed
 		tok="$$-$(secs "$(up)")-$RANDOM"   # this game's mark, inherited by everything it starts (leftovers)
 		rm -f "$DATA/ingame/layer-ready" "$DATA/ingame/layer-none"
+		swaps_note
 		watch_start
 		layer_wait
 		CARTSHELF_GAME="$tok" /bin/bash "$H/run.sh"
@@ -370,7 +436,10 @@ while :; do
 		start_early
 		watch_stop                        # (after a Quit from the in-game menu it ends once its close sweep is done)
 		leftovers "$tok"
+		game_speeds_back "after the game"      # (first: a governor put back may set the speeds itself)
 		game_clocks_back "after the game"
+		swaps_back < /dev/null > /dev/null 2>&1 &      # (beside CartShelf's start: it may wait for the port's own clean-up)
+		swpid=$!
 		rm -f "$H/playing" "$H/exit-pressed"
 		printf 'code=%s start=%s end=%s%s%s\n' "$gc" "$g0" "$g1" "${mem:+ avail=$mem}" "$forced" > "$H/result.part" && mv -f "$H/result.part" "$H/result"
 		after_game_note "$k0" "$gc"

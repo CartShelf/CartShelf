@@ -887,10 +887,43 @@ def _veil(c, flow, background, title, note):
     return _content(c)
 
 
+BIG = 0.42       # the share of the panel's width for the hovered tile shown large at its right (owner 12-28)
+
+
 def _content(c) -> pygame.Rect:
-    """Where the tiles go in the panel (P(22): the chosen tile's words under the grid, _corner)."""
+    """Where the tiles go in the panel: its left part; the right part shows the hovered one large (_big_rect)."""
     rect = panel_rect(c)
-    return pygame.Rect(rect.x + P(14), rect.y + P(58), rect.w - P(28), rect.h - P(58) - P(10) - P(22))
+    big = round(rect.w * BIG)
+    return pygame.Rect(rect.x + P(14), rect.y + P(58), rect.w - P(28) - big - P(10), rect.h - P(58) - P(12))
+
+
+def _big_rect(c) -> pygame.Rect:
+    """The panel's right part: the hovered tile's picture large, and what it is under it."""
+    grid = _content(c)
+    full = panel_rect(c)
+    return pygame.Rect(grid.right + P(10), grid.y, full.right - P(14) - grid.right - P(10), grid.h)
+
+
+def _big(c, pic, name, words) -> None:
+    """The hovered tile, large (owner 12-28):
+    its picture as it will look in this style, its name and where it is from under it."""
+    r = _big_rect(c)
+    pygame.draw.rect(c, ml.TILE, r, border_radius=P(14))
+    lines = ml.wrap(words, ml.font(P(12)), r.w - P(16), 2) if words else []
+    below = P(24) + len(lines) * P(16) + P(8)
+    side = max(P(24), min(r.w - P(20), r.h - below - P(14)))
+    s = pic(side) if callable(pic) else pic
+    if s is not None:
+        c.blit(s, (r.centerx - s.get_width() // 2, r.y + P(10) + (r.h - below - P(14) - s.get_height()) // 2))
+    from .art import ellipsize
+    t = text(P(15), ellipsize(name, ml.font(P(15)), r.w - P(16)), ml.CREAM)
+    y = r.bottom - below + P(4)
+    c.blit(t, (r.centerx - t.get_width() // 2, y))
+    y += P(22)
+    for line in lines:
+        t = text(P(12), line, (190, 190, 198))
+        c.blit(t, (r.centerx - t.get_width() // 2, y))
+        y += P(16)
 
 
 SPIN_FPS = 12      # the spinner's turns a second: it moves alone, the grid is drawn again only on a press
@@ -947,14 +980,21 @@ _PAGE: dict = {}       # "page": (what's on it, the whole page drawn without the
 
 
 def _tile(c, t, pic, cap, on, tw, th) -> None:
+    """A tile: its picture, and its caption under it (None: no caption, the picture in the middle; the large preview names it)."""
     pygame.draw.rect(c, ml.CREAM if on else ml.TILE, t, border_radius=P(12))
+    if cap is None:
+        c.blit(pic, (t.centerx - pic.get_width() // 2, t.centery - pic.get_height() // 2))
+        return
     c.blit(pic, (t.centerx - pic.get_width() // 2, t.y + P(6) + (th - P(30) - pic.get_height()) // 2))
     size = next((n for n in (12, 11, 10, 9) if text(P(n), cap, ml.CREAM).get_width() <= tw - P(6)), 8)
     s = text(P(size), cap, (24, 24, 30) if on else (200, 200, 206))
     c.blit(s, (t.centerx - s.get_width() // 2, t.bottom - P(21)))
 
 
-def _layout(tiles, rect, top=0, cols=COLS, rows=ROWS):
+TILE_ASPECT = {"tall": 2 / 3, "frame_tall": 2 / 3, "wide": 3 / 2, "frame_wide": 3 / 2}   # width / height of a style's picture
+
+
+def _layout(tiles, rect, top=0, cols=COLS, rows=ROWS, captions=True, aspect=1.0):
     """Where the tiles on this page go: ([(tile's rect, picture, caption, index)], tile w, tile h, scroll bar or None). A picture
     can be a function of the room it has: asked only when it shows; a short last row is centred when it all fits on one page."""
     gap = P(8)
@@ -963,7 +1003,11 @@ def _layout(tiles, rect, top=0, cols=COLS, rows=ROWS):
     scroll = all_rows > rows
     w = rect.w - (P(14) if scroll else 0)
     tw, th = (w - (cols - 1) * gap) // cols, (rect.h - (rows - 1) * gap) // rows
-    room = (min(tw - P(12), th - P(30)))
+    if captions:
+        room = min(tw - P(12), th - P(30))
+    else:                                       # no caption: the picture as large as the tile lets its shape be (its longer side)
+        w_in, h_in = tw - P(12), th - P(12)
+        room = min(h_in, round(w_in / aspect)) if aspect < 1 else min(w_in, round(h_in * aspect))
     shown = []
     for k in range(cols * rows):
         i = top * cols + k
@@ -974,7 +1018,7 @@ def _layout(tiles, rect, top=0, cols=COLS, rows=ROWS):
         if not scroll and r == all_rows - 1:                       # the last, short row: in the middle
             x += (cols - (count - r * cols)) * (tw + gap) // 2
         pic, cap = tiles[i]
-        shown.append((pygame.Rect(x, rect.y + r * (th + gap), tw, th), pic(room) if callable(pic) else pic, cap, i))
+        shown.append((pygame.Rect(x, rect.y + r * (th + gap), tw, th), pic(room) if callable(pic) else pic, cap if captions else None, i))
     bar = None
     if scroll:
         bx, bh = rect.right - P(6), rows * th + (rows - 1) * gap
@@ -998,12 +1042,12 @@ def _bar_right(c, bar) -> None:
         pygame.draw.rect(c, ml.CREAM, bar[1], border_radius=P(3))
 
 
-def _page(c, flow, background, title, note, tiles, chosen, top, hints, pairs) -> None:
+def _page(c, flow, background, title, note, tiles, chosen, top, hints, pairs, captions=True, aspect=1.0) -> None:
     """The panel, its words and the grid are kept as one picture: a press draws that, then the chosen tile and the button hints
     (SP 5 g3: 12 tiles and the words drawn again were 17 ms a press). Made again when anything on it changes:
     a picture finished, a scroll, new tiles, other words."""
     rect = _content(c)
-    shown, tw, th, bar = _layout(tiles, rect, top)
+    shown, tw, th, bar = _layout(tiles, rect, top, captions=captions, aspect=aspect)
     key = (id(background), c.get_size(), title, note, top, bar,
            tuple((tuple(t), id(pic), cap) for t, pic, cap, _i in shown))
     kept = _PAGE.get("page")
@@ -1114,8 +1158,8 @@ def _styles_page(c, flow, background, title, note, corner, hints) -> None:
              for shape, pics in flow.styles]
     _page(c, flow, background, _title(c, title), note, tiles, sel, 0, hints,
           [("D-pad", "Choose"), ("A", "This style")] + [("X", "Add account")] * (_no_account(flow) and not flow.busy) + [("B", "Another game")])
+    _big(c, tiles[sel][0], tiles[sel][1], corner)
     _working(c, _content(c), working(flow))
-    _corner(c, corner)
 
 
 def _corner(c, words) -> None:
@@ -1161,9 +1205,13 @@ def draw_art(c, flow, background, hints) -> None:
         flow.top = top_row(sel, len(tiles), getattr(flow, "top", 0))
         pairs = [("B", "Not this one")] if flow.putting is not None else \
             [("D-pad", "Choose"), ("L1 R1", "A page"), ("A", "Load more" if sel >= n else "Put it on the cart" if flow.cart else "Put it on the wall"), back]
-        _page(c, flow, background, title, note, tiles, sel, flow.top, hints, pairs)
+        _page(c, flow, background, title, note, tiles, sel, flow.top, hints, pairs, captions=False,   # (the preview names it)
+              aspect=TILE_ASPECT.get(flow.shape, 1.0))
+        pic, name = tiles[min(sel, len(tiles) - 1)]
+        if pic in (_spinner, _plus):                  # (Load more: its sign, a little smaller than a picture)
+            pic = partial(lambda side, f: f(side * 2 // 3), f=pic)
+        _big(c, pic, name, what)
         _working(c, _content(c), working(flow))
-        _corner(c, what)
         return
     rect = _veil(c, flow, background, title, note) or panel_rect(c)
     _working(c, rect, working(flow))

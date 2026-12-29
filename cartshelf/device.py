@@ -180,6 +180,8 @@ class Device:
     def set_volume(self, value: int) -> None:
         self.run(helper("audio"), "setSystemVolume", str(value))
         self.conf.set("audio.volume", value)
+        from . import sound_guard
+        sound_guard.note(value)
 
     def brightness(self) -> int:
         live = self.live_brightness()

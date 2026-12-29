@@ -342,6 +342,61 @@ class Watcher(tw.Base):
             self.layer_final(keys)
         self.assertEqual(sorted(p.name for p in folder.iterdir()), names)
 
+    PORT = {20: (1, 5, tw.LAUNCHER + ["-system", "ports", "-rom", "/r/A Port.sh"]), 21: (20, 6, ["/bin/bash", "/r/A Port.sh"]),
+            22: (21, 7, ["./game"])}
+
+    def quit(self, batches, fails=False):
+        """Quit for a port: what the layer said while the game was being closed. The launcher's end is noted in the kernel's log."""
+        self.prepare()
+        seen, views = [], []
+
+        def close_port(t, tree, **kw):
+            seen.append((self.k.all_back(), len(self.k.log)))
+            self.k.log.append(("closing",))
+            if fails:
+                raise OSError("no")
+            import shutil
+            shutil.rmtree(self.proc)
+        real = kit.compose
+
+        def compose(base, stride, view, *a, **k):
+            views.append(view)
+            return real(base, stride, view, *a, **k)
+        with mock.patch.object(procs, "close_port", close_port), mock.patch.object(kit, "compose", compose), self.pinned():
+            w = self.watcher(tw.FakePad(batches), tree=self.PORT)
+            if fails:
+                with self.assertRaises(OSError):
+                    w.open(time.time())
+            else:
+                self.assertEqual(w.open(time.time()), "quit")
+        self.assertIsNone(w.closing)
+        return seen, views
+
+    def test_a_quit_says_closing_until_the_game_is_gone(self):
+        """2026-12-28: a port's launcher gets time for its clean-up, so the menu stays up and says so from the press on."""
+        for name, keys in (("the row", [[(pad.UP, 1)], [(pad.A, 1)], [(pad.A, 1)]]),
+                           ("MENU + START from another tab", [[(pad.R1, 1), (pad.R1, 0)], [], [(pad.MENU, 1), (pad.START, 1)]])):
+            with self.subTest(name):
+                seen, views = self.quit(keys)
+                self.assertEqual([b for b, _ in seen], [False])                  # still on the screen when the closing starts
+                last = views[-1]
+                self.assertEqual((last["closing"], last["tab"], last["rows"][last["sel"]]["key"]), (True, geom.TAB_MENU, "quit"))
+                self.assertEqual(last["rows"][last["sel"]]["right"], menu_mod.CLOSING)
+                self.assertGreater(self.k.log.index(("SET", 0)), self.k.log.index(("closing",)))
+                self.assertTrue(self.k.all_back(), self.k.log)                   # and off, freed, once it is gone
+                conts = [i for i, e in enumerate(self.k.log) if e[0] == "kill" and e[2] == procs.SIGCONT]
+                self.assertLess(max(conts), self.k.log.index(("closing",)))      # the game runs again: it can act on TERM
+
+    def test_the_layer_goes_off_when_the_closing_fails(self):
+        self.quit([[(pad.UP, 1)], [(pad.A, 1)], [(pad.A, 1)]], fails=True)
+        self.assertTrue(self.k.all_back(), self.k.log)
+
+    def test_a_quit_on_fb0_says_closing_too(self):
+        (self.data / "config.json").write_text(json.dumps({"ingame_layer": False}))
+        self.quit([[(pad.UP, 1)], [(pad.A, 1)], [(pad.A, 1)]])
+        self.assertEqual(self.opened, 0)
+        self.assertNotEqual(self.fb.read_bytes(), self.page0 + self.page1)       # the menu stays; the game's old picture isn't put back
+
     def test_themed_with_the_sweep_and_a_new_minute(self):
         self.prepare("themed")
         keys = [[]] * 8 + [[(pad.B, 1)]]

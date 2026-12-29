@@ -51,12 +51,18 @@ def game_tree(t: dict, me: int | None = None) -> list:
     """The newest emulatorlauncher and everything under it, parents first; never this process."""
     me = os.getpid() if me is None else me
     roots = [p for p, (_, _, argv) in t.items() if p != me and any(os.path.basename(a) == LAUNCHER for a in argv[:2])]
-    if not roots:
+    return game_tree_of(t, max(roots, key=lambda p: (t[p][1], p)), me) if roots else []
+
+
+def game_tree_of(t: dict, root: int, me: int | None = None) -> list:
+    """`root` and everything under it, parents first; never this process. [] when it is gone."""
+    if root not in t:
         return []
+    me = os.getpid() if me is None else me
     kids: dict = {}
     for p, (pp, _, _) in t.items():
         kids.setdefault(pp, []).append(p)
-    order, todo = [], [max(roots, key=lambda p: (t[p][1], p))]
+    order, todo = [], [root]
     while todo:
         p = todo.pop(0)
         if p != me:
@@ -193,7 +199,68 @@ def runs(pid, proc: str = "/proc") -> bool:
     return os.path.exists(os.path.join(proc, str(pid))) and not in_state([pid], "Z", proc)
 
 
-def close(t: dict, tree: list, kill=os.kill, alive=None, wait_s: float = 4.0, sleep=time.sleep) -> None:
+PORT_WAIT_S = 8.0          # a port's launcher may clean up this long after its Quit
+SWAPOFF_WAIT_S = 30.0      # longer while its swapoff runs: a signal would end that half-way and leave the swap on
+CLOSE_WAIT_S = 4.0         # TERM, then kill -9 to what is still there after this
+
+
+def launchers(t: dict, tree: list) -> list:
+    """The port's own .sh (bash right under emulatorlauncher) and the `tee` its log goes through (exec > >(tee log.txt))."""
+    if not tree:
+        return []
+
+    def script(argv):
+        names = [os.path.basename(a) for a in argv[:3]]
+        return bool(names) and names[0] in ("bash", "sh", "busybox", "ash", "dash") and any(n.lower().endswith(".sh") for n in names[1:])
+    shells = [p for p in tree[1:] if t[p][0] == tree[0] and script(t[p][2])]
+    return shells + [p for p in tree[1:] if t[p][0] in shells and t[p][2] and os.path.basename(t[p][2][0]) == "tee"]
+
+
+def swapoffs(t: dict, tree: list, alive) -> list:
+    """The swapoffs running under the launcher."""
+    return [p for p in game_tree_of(t, tree[0])[1:] if any(os.path.basename(a) == "swapoff" for a in t[p][2][:2]) and alive(p)]
+
+
+def close_port(t: dict, tree: list, kill=os.kill, alive=None, wait_s: float = PORT_WAIT_S, hard_s: float = CLOSE_WAIT_S,
+               sleep=time.sleep, clock=time.monotonic, again=None) -> None:
+    """Quit for a port: the game and its helpers get TERM, but not the launcher's own shell, so it goes on after the game as it does when
+    the game ends by itself: swap off, clocks and Bluetooth back (SP 4 2026-12-28: TERM to all at once left a game's 512 MB of zram on,
+    and the next game ran out of memory). Its `tee` stays too: without it the clean-up's first echo ends the shell (SIGPIPE). A game
+    still there after hard_s gets kill -9; a launcher that isn't done after wait_s is closed the old way, with all that is under it
+    by then (`again`: the processes read once more). Over as soon as the launcher has ended."""
+    alive = alive or runs
+    home = launchers(t, tree)
+    shells = [p for p in home if t[p][0] == tree[0]]
+    if not shells:
+        return close(t, tree, kill=kill, alive=alive, sleep=sleep)
+    off = swapoffs(t, tree, alive)
+    game = [p for p in reversed(tree[1:]) if p not in home and p not in off]
+    send(list(reversed(tree[1:])), SIGCONT, kill)
+    send(game, SIGTERM, kill)
+    start, hard = clock(), False
+    while any(alive(p) for p in shells):
+        if clock() - start >= wait_s and (clock() - start >= SWAPOFF_WAIT_S or not swapoffs(again() if again is not None else t, tree, alive)):
+            break
+        if not hard and clock() - start >= hard_s:
+            hard = True
+            rest = [p for p in game if alive(p)]
+            if rest:
+                log.info("close: kill -9 to %s", rest)
+                send(rest, SIGKILL, kill)
+        sleep(0.05)
+    late = any(alive(p) for p in shells)
+    if late:
+        log.info("close: the port's launcher is still busy after %.0f s: ended", clock() - start)
+    now = again() if again is not None else t
+    seen = {p for p in tree[1:] if p in now and now[p][1] == t[p][1]}                # (the same process: not a pid used again)
+    # (this launcher's own tree, never the newest one's: that may be the next game's already)
+    under = game_tree_of(now, tree[0])[1:] if tree[0] in now and now[tree[0]][1] == t[tree[0]][1] else []
+    left = [p for p in dict.fromkeys(under + [p for p in tree[1:] if p in seen]) if alive(p)]
+    if left:                              # a helper that outlived the launcher, or all of a launcher that didn't end
+        close(now, [tree[0]] + left, kill=kill, alive=alive, wait_s=hard_s if late else 1.0, sleep=sleep)
+
+
+def close(t: dict, tree: list, kill=os.kill, alive=None, wait_s: float = CLOSE_WAIT_S, sleep=time.sleep) -> None:
     """Close the game as Knulli's emukill does: TERM to everything under the launcher, deepest first, then kill -9 to what is still
     there after `wait_s`. The launcher itself ends when its game does."""
     alive = alive or runs

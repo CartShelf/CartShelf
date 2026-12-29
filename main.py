@@ -166,8 +166,8 @@ def quick_exit(code) -> None:
     elif not isinstance(code, int):
         code = 1
     try:
-        from cartshelf import sounds
-        stuck = sounds.stuck()
+        from cartshelf import ending, sounds
+        stuck = sounds.stuck() if ending.SKIP[0] else not sounds.let_go()
     except BaseException:  # noqa: BLE001
         stuck = False
     from cartshelf import ending

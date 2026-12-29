@@ -60,6 +60,7 @@ KERNEL_CRASH = re.compile(r"segfault|unhandled|out of memory|oom-kill|killed pro
                           r"unable to handle|potentially unexpected fatal signal", re.I)
 ROOT = "/"
 PATTERN_FILE = None             # tests: another core_pattern file
+DEVICE_NAMES = ("snum", "mac_addr", "wifi_mac", "bt_mac", "specialstr")      # as in crash_report.py (not loaded beside a game)
 EXIT_PRESSED = "/tmp/cartshelf_exit_pressed"   # game-exit-key.sh: the last MENU + START press (in RAM)
 
 
@@ -912,7 +913,8 @@ def _supervise(run: Run, cmd: list, data: str, sample_s: float, own_process: boo
     old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGCHLD})
     old_handlers = {}
     try:
-        pid = os.posix_spawnp(cmd[0], cmd, dict(os.environ),
+        # (Knulli's launcher prints its whole environment into the log: not this handheld's serial number and addresses, 2026-12-29)
+        pid = os.posix_spawnp(cmd[0], cmd, {k: v for k, v in os.environ.items() if k not in DEVICE_NAMES},
                               file_actions=[(os.POSIX_SPAWN_DUP2, run.out, 1), (os.POSIX_SPAWN_DUP2, run.out, 2),
                                             (os.POSIX_SPAWN_CLOSE, run.out)],
                               setsigmask=(), setsigdef=(signal.SIGPIPE, signal.SIGXFSZ, signal.SIGCHLD))

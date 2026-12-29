@@ -39,6 +39,12 @@ FOLDER = "crash-logs"
 
 PRIVATE_TEXT = re.compile(r"(?i)\b(password|passwd|passphrase|psk|wpa_?key|token|secret|api[_-]?key|store[_-]?key|access[_-]?key|"
                           r"authorization|ssid|serial(?:no|number)?|devpassword|ssopassword)(\s*[=:]\s*|\s+)(\"[^\"]*\"|'[^']*'|\S+)")
+# what tells one handheld from all others, as Knulli's launcher prints it into a game's log (its whole environment, 2026-12-29):
+# snum=..., 'snum': '...', any hardware address, any home network address
+DEVICE_NAMES = ("snum", "mac_addr", "wifi_mac", "bt_mac", "specialstr")
+DEVICE_TEXT = re.compile(r"(?i)\b(" + "|".join(DEVICE_NAMES) + r")(=|['\"]?[ \t]*:[ \t]*)('[^'\n]+'|\"[^\"\n]+\"|[^\s,'\"}]+)")
+HARDWARE = re.compile(r"(?i)(?<![0-9a-f:])(?:[0-9a-f]{2}:){5}[0-9a-f]{2}(?![0-9a-f:])")
+HOME_NET = re.compile(r"(?<![\d.])(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?![\d.])")
 PRIVATE_NAME = re.compile(r"(?i)pass|secret|token|psk|code|(^|[._-])key$|^key|api|account|ssid|login|user(name)?$|e-?mail|serial|"
                           r"wifi[0-9]*\.key|store")
 
@@ -46,8 +52,10 @@ PRIVATE_NAME = re.compile(r"(?i)pass|secret|token|psk|code|(^|[._-])key$|^key|ap
 # -- private values ------------------------------------------------------------------------------------------------------------------
 
 def blank_text(text: str) -> str:
-    """Free text: password=..., psk ..., token: ... as ***."""
-    return PRIVATE_TEXT.sub(lambda m: m.group(1) + m.group(2) + "***", text)
+    """Free text: password=..., psk ..., token: ..., the handheld's serial number and network addresses as ***."""
+    text = PRIVATE_TEXT.sub(lambda m: m.group(1) + m.group(2) + "***", text)
+    text = DEVICE_TEXT.sub(lambda m: m.group(1) + m.group(2) + "***", text)
+    return HOME_NET.sub("***", HARDWARE.sub("***", text))
 
 
 def blank_conf(text: str) -> str:

@@ -536,7 +536,7 @@ class Tests(unittest.TestCase):
         for ended, words in ((False, True), (True, False)):
             app, flow, _search = self.loaded(ended)
             tiles, c = [], pygame.Surface((720, 480))
-            with mock.patch.object(poster_pick, "_page", side_effect=lambda c, f, b, ti, n, t, *a: tiles.extend(t)), \
+            with mock.patch.object(poster_pick, "_page", side_effect=lambda c, f, b, ti, n, t, *a, **k: tiles.extend(t)), \
                     mock.patch.object(poster_look, "preview", side_effect=lambda p, s, side: pygame.Surface((side, side))):
                 poster_pick.draw_art(c, flow, c, lambda *a: None)
             self.assertEqual([cap for _pic, cap in tiles][-1] == "Load more", words)
@@ -641,8 +641,9 @@ class Tests(unittest.TestCase):
             flow.styles = [("square", pics)]
             with mock.patch.object(poster_pick, "text", side_effect=lambda size, t, col: words.append(t) or pygame.Surface((9, 9))):
                 poster_pick.draw_styles(c, flow, c, lambda *_a: None)
-        self.assertIn("Fan-made poster  -  the only picture for this style", words)
-        self.assertIn("Box art, Japan  -  the first of 2 pictures for this style", words)
+        said = " | ".join(words)                      # (under the large preview: wrapped, so the spaces are single)
+        self.assertIn("Fan-made poster - the only picture for this style", said)
+        self.assertIn("Box art, Japan - the first of 2 pictures for this style", said)
 
     def test_a_ports_own_picture_is_not_called_box_art(self):
         g = SimpleNamespace(key="ports:Game.sh", title="Game", label=self.wide, choices=(("art", self.wide),), system=None, path="/x/Game.sh")
@@ -1283,3 +1284,38 @@ class KeptPageTest(unittest.TestCase):
             flow.sel = 12                                              # scrolled a row: the whole page again
             poster_pick.draw_art(c, flow, back, lambda *a: None)
             self.assertEqual(drawn.count(False), 12)
+
+
+class PictureTilesTest(unittest.TestCase):
+    def test_picture_tiles_have_no_caption_and_a_larger_picture(self):
+        rect = pygame.Rect(0, 0, 400, 330)
+        tiles = [(lambda side: pygame.Surface((side, side)), "Picture 1")]
+        with_cap = poster_pick._layout(tiles, rect)[0][0]
+        without = poster_pick._layout(tiles, rect, captions=False, aspect=2 / 3)[0][0]
+        self.assertIsNone(without[2])
+        self.assertGreater(without[1].get_width(), with_cap[1].get_width())
+
+
+class BigPreviewTest(unittest.TestCase):
+    """owner 12-28: the hovered tile is shown large at the panel's right, on the styles page and the pictures page; the panel
+    stays the same size (as much wall in view as before)."""
+
+    def test_the_hovered_one_is_shown_large(self):
+        from unittest import mock
+        pygame.init()
+        flow = poster_pick.Flow(None, None, "shelf")
+        flow.game, flow.stage, flow.shape = SimpleNamespace(title="A game", key="k"), "art", "tall"
+        flow.cands = [(f"Picture {n}", f"/x/{n}.png", "From a site") for n in range(8)]
+        flow.sel = 3
+        asked = []
+        c = pygame.Surface((640, 480))
+        poster_pick._PAGE.clear()
+        with mock.patch.object(poster_look, "preview", side_effect=lambda p, s, side: asked.append((p, side)) or pygame.Surface((side, side))), \
+                mock.patch.object(poster_pick, "can_load_more", return_value=False):
+            poster_pick.draw_art(c, flow, pygame.Surface((640, 480)), lambda *a: None)
+        big = max(side for _p, side in asked)
+        self.assertEqual([p for p, side in asked if side == big], ["/x/3.png"])     # the hovered one, large
+        tile = min(side for _p, side in asked)
+        self.assertGreater(big, 2 * tile)
+        self.assertTrue(poster_pick.panel_rect(c).contains(poster_pick._big_rect(c)))
+        self.assertFalse(poster_pick._content(c).colliderect(poster_pick._big_rect(c)))

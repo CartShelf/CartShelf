@@ -34,6 +34,7 @@ HELP = {
     "save_missing": "Your last save may not have been written: check Load state, or save again.",
 }
 AGAIN = "Press A again"
+CLOSING = "Closing..."      # the Quit row from the press until the game is gone (a port's launcher may clean up for some seconds)
 REWIND_S = ((5, "5 seconds"), (10, "10 seconds"), (30, "30 seconds"))   # how far Rewind goes back (owner's mock-up A)
 REWIND_START = 10
 # Sleep (fix 2026-12-03, owner's OK): the menu closes and the game runs again first, then Knulli's own suspend, as the power
@@ -216,6 +217,7 @@ class Menu(_Plain):
         self.capture = capture          # A pressed on a button: the next button pressed is what it acts as
         self.rows, self.sel = rows, sel
         self.armed = armed              # Quit game asked once
+        self.closing = False            # Quit was chosen: the game is being closed (show_closing)
         self.changed = [] if changed is None else changed
         self.tab = tab
         self.ach = [] if ach is None else ach           # the achievements (extras.achievements' items)
@@ -596,11 +598,20 @@ class Menu(_Plain):
                 "help": f"{head}_{n(last)}" if head in ("press", "none") else self.ctl_help(),
                 "holds": {k: n(v) for k, v in (self.ctl.get("holds") or {}).items()}}
 
+    def show_closing(self) -> bool:
+        """Quit was chosen: its row says so at once (MENU + START can choose it from any tab). False: this menu has no such row."""
+        i = next((i for i, r in enumerate(self.rows) if r.key == "quit"), None)
+        if i is None:
+            return False
+        self.tab, self.sel, self.closing, self.rows[i].right = geom.TAB_MENU, i, True, CLOSING
+        return True
+
     def view(self) -> dict:
         """What the drawing needs, as plain data (sent to draw.py)."""
         return {"sel": self.sel, "armed": self.armed, "tab": self.tab, "asel": self.asel, "tabs": list(self.tabs),
                 "set": self.set_view() if self.tab == geom.TAB_SET else None,
                 "sc": self.sc_view() if self.tab == geom.TAB_SC else None,
+                "closing": self.closing,
                 "ctl": {"own": bool(self.ctl.get("own")), **self._ctl_shown(),
                         "scope": self.ctl.get("scope", "game"), "capture": self.capture, "extras": self.ctl_extras(),
                         "page": "extra" if self.csel in self.ctl_extras() or (self.csel == "reset" and self.ctl_extras())
