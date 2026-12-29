@@ -248,6 +248,9 @@ class App:
         if new:            # a new install starts with the built-in look (owner's theme, 2026-11-22); headless
             first_run.apply(cfg, new=True)   # runs (tests, previews, the self-test, diagnostics) keep the plain defaults
         self.state = State.load(cfg.data_dir / "state.json")
+        if not headless and on_device():
+            from . import sound_guard
+            sound_guard.begin()                 # does the sound system answer? On a thread, before the sounds open the device
         if not pygame.display.get_init():
             fb_layout.before_display(on_device())   # (config.load_config has usually done it already)
         pygame.display.init()
@@ -319,6 +322,8 @@ class App:
         if ingame.here(cfg):
             ingame.apply(cfg, self.device.conf)      # RetroArch listens for the in-game menu while it is On (knulli.conf)
             ingame.clear_layer()                     # (a menu layer a killed watcher left on over the screen: off)
+            ingame.swaps_back(cfg, start=True)       # (a game's swap CartShelf was closed over before it had gone off)
+            ingame.one_listener(cfg)                 # (games played while CartShelf was closed: each left one more listener on the pad)
         if self.device.live:                         # every game's rumble strength (Controls & Wi-Fi > Vibration, rumble.py)
             from . import rumble
             rumble.apply(self.device, cfg.vibration)
@@ -364,6 +369,7 @@ class App:
         self.redraw = redraw.Redraw(enabled=os.environ.get("CARTSHELF_REDRAW", "") != "all")
         from . import cpu_boost
         self.cpu_boost = cpu_boost.for_app(cfg)    # a short CPU floor after a still screen (RG SP only; cpu_boost.py)
+        self.cpu_boost.loading()                   # ... and a gentler clock from here until the shelf is up, while the chip is warm
         self.memory_keeper = None                  # (memory_keeper: likewise)
         self.heat = None                           # (heat_guard: made once the build and pointer are known, below)
         self._redraw_why = ""
@@ -2367,8 +2373,11 @@ class App:
         from .ingame import setting as ingame
         ingame.end_old_games(self.cfg)      # nothing of an old game left drawing beside this one (gift SP 3, 2026-12-14)
         ingame.prepare(self, game)          # the in-game menu's name line and pre-drawn pieces (SP; owner 2026-12-01)
-        from . import gamelog
+        from . import ds_window, gamelog
+        cmd = ds_window.wrap(cmd, game.path)      # (DS, handheld: a black screen when graphics memory has no large piece left)
         cmd = gamelog.wrap(self.cfg, game, cmd)   # every game's own log, temperatures, kernel lines, crash report (gamelog.py, 2026-12-21)
+        from . import sound_guard
+        sound_guard.before_game()                 # (WirePlumber gone: the game would stand still, sound_guard.py)
         if handoff.mode(self.cfg, game=game) == "exit":   # "Close CartShelf while playing" (owner 2026-11-29; per game 2026-12-01): the start loop runs it
             why = handoff.busy(self)
             if why:
@@ -2400,6 +2409,7 @@ class App:
         watcher = ingame.start(self)        # the in-game menu beside the game ("Stay open"; the start loop does it otherwise)
         if watcher is not None:
             ingame.use_copy(self.cfg, cmd)  # (the layer hides the real pad's node: the launch names its copy)
+        ingame.note_swaps(self.cfg)
         launcher.MARK[0] = mark = ingame.game_mark(self.cfg)   # (SP: the game's own mark: what outlives it is ended, leftovers.py)
         try:
             ok, message = launcher.run(cmd)
@@ -2408,6 +2418,8 @@ class App:
             ingame.stop(watcher)
             ingame.end_layer(self.cfg)       # the button layer (its own process) and the pad's nodes, back as they were
             ingame.end_leftovers(mark)
+            ingame.swaps_back(self.cfg)
+            ingame.one_listener(self.cfg)
             if ingame.quit_asked(self.cfg):  # closed from the in-game menu: a normal quit, not an error
                 ok, message = True, ""
             self.cpu_boost.game_over()       # the clocks as before it, whatever it (or its killed launcher) left
@@ -3922,6 +3934,8 @@ class App:
         self.renderer._centered(self.canvas, "Quit RetroArch saves your changes and brings you back.", 20, 246, (190, 190, 196))
         self.present()
         self.cpu_boost.for_game()
+        from . import sound_guard
+        sound_guard.before_game()
         from .gpu_carts import GPU
         GPU.lost()
         pygame.display.quit()
@@ -4464,8 +4478,8 @@ class App:
             report_zip.wait(3.0)                   # a scan's report and zip finish: no half-made RetroShelf-report.zip.part left behind  # RENAME-STEP2
         self.renderer.art.stop(3.0)     # the label threads and the preparation end: no half-written label file stays
         shell_store.BACKGROUND[0] = False       # (the kept shells written by now: art.stop waited for them)
-        if self.sounds.closing():
-            self.sounds.suspend()               # (waits CLOSE_WAIT_S for the mixer's close thread)
+        if on_device() or self.sounds.closing():
+            self.sounds.suspend()               # (on its own thread, CLOSE_WAIT_S at most: without WirePlumber the device never lets go, SP 4 12-29)
         if self.sounds.closing():
             log.warning("quitting without pygame.quit(): the sound device is stuck closing")   # (pygame.quit would wait for it for good)
         elif on_device() and (left := ending.busy()):

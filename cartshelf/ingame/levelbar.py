@@ -210,7 +210,11 @@ def volume_now():
                 out = subprocess.run([prog, "getSystemVolume"], capture_output=True, text=True, timeout=1.0).stdout.strip()
             except (OSError, subprocess.SubprocessError):
                 return None
-            return int(out) if out.isdigit() and int(out) <= 100 else None
+            if not out.isdigit() or int(out) > 100:
+                return None
+            from .. import sound_guard
+            sound_guard.note(out)
+            return int(out)
     return None
 
 

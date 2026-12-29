@@ -387,6 +387,9 @@ class LevelWatcher:
             if last is None or last[0] != kind or now - last[2] >= SHOW + FADE:      # a new card, not a step of the one shown
                 log.info("%s card: %d %% (%s)", kind, value, why)
             self.latest = (kind, int(value), now)
+            if kind == "volume":
+                from . import sound_guard
+                sound_guard.note(int(value))
             if self.on_post is not None:
                 self.on_post()
 

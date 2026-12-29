@@ -676,6 +676,7 @@ class Watcher:
                                                # it (1.8 MB less held while the game plays)
         self.run_now = False                   # Keep running, as read by this opening's gates (open() uses the same answer)
         self.tap_mem = None                    # MemAvailable MB at this opening's gate (the "memory:" line)
+        self.closing = None                    # after a Quit: the layer that still shows the menu, until the game is gone (closed())
         self.layer_open, self.layer_fails = layer_open, layer_fails     # (None: layer.Layer.open where /dev/disp exists)
         self.layer_split = None                # (the last _layer(): the import was its first, its ms, the open's ms)
         self.suspend_lock, self.locks = suspend_lock, locks
@@ -711,6 +712,8 @@ class Watcher:
         # tap). If its starter dies, the kernel sends SIGTERM (PR_SET_PDEATHSIG, main): nothing needs checking.
         # The volume / brightness card (levelbar.py) only adds wake-ups while it is up or a level read is due after a press.
         rule, tap_wall = taps.TapRule(), None
+        from . import stranded                             # (a killed start file: looked at after a press only, no wake-ups of its own)
+        look = stranded.Look(self.proc)
         self.mark()                                        # (once, as the game starts: config.json + two stats)
         try:
             while until is None or not until():
@@ -732,6 +735,7 @@ class Watcher:
                     self.bar.tick()
                     if self.marked and self.bar.disabled:
                         self.unmark()                      # (refused: RetroArch's own message shows the level again)
+                look.woke()
                 if rule.due(time.monotonic()):
                     self.open(tap_wall)
                 elif rule.wake_at() is None:
@@ -1026,8 +1030,21 @@ class Watcher:
         self._memory("menu closed")
         if m.value_of("rewind") in [v for v, _ in menu_mod.REWIND_S]:
             self.rewind_s = m.value_of("rewind")         # how far Rewind goes: kept for this game run's next openings
-        self.after(action, kind, t, tree, args, slot=m.value_of(action) if action in ("save", "load", "rewind") else None)
+        try:
+            self.after(action, kind, t, tree, args, slot=m.value_of(action) if action in ("save", "load", "rewind") else None)
+            if self.closing is not None:       # (Knulli's own clean-up after the game, about a second; the loop's TERM ends this too)
+                end = time.monotonic() + CLOSING_MORE_S
+                while time.monotonic() < end and procs.runs(tree[0], self.proc):
+                    time.sleep(0.05)
+        finally:
+            self.closed()
         return action
+
+    def closed(self) -> None:
+        """The game is gone after a Quit (or something failed before that): the menu that said "Closing..." goes off."""
+        lay, self.closing = self.closing, None
+        if lay is not None:
+            lay.close()
 
     def _on_fb0(self, m, kind, pieces, meta, header, info, state, levels, tap_wall, phases, t2):
         """The menu written into fb0 over the frozen game's own page, put back byte for byte at the end (stage 2; the fallback
@@ -1035,7 +1052,7 @@ class Watcher:
         action = None
         time.sleep(GPU_SETTLE_S)
         scr = screen.Screen(self.fb, info=self.screen_info)
-        off, saved, took = None, None, False
+        off, saved, took, stays = None, None, False, False
         try:
             off = scr.page_offset()
             saved = scr.page(off)
@@ -1091,6 +1108,9 @@ class Watcher:
                 self.pad.take()
                 took = True
             action = self.menu(m, kind, scr, off, saved, pieces, paint, levels, tap_wall, info=info, state=state)
+            if action == "quit" and paint is not None and m.show_closing():
+                paint()
+                stays = True                       # (the game ends: its old picture isn't put back)
             if paint is not None and closes(action, pieces, scr.info, info):
                 now = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
                                   apieces=state.pieces, ctl=self.ctl_pieces(m), sets=self.set_pieces(m))
@@ -1100,7 +1120,7 @@ class Watcher:
             if not self.pad.wait_all_up(ALL_UP_S):
                 log.warning("menu: a key is still held after %.0f s: giving the pad back anyway", ALL_UP_S)
         finally:
-            if saved is not None:
+            if saved is not None and not stays:
                 scr.write(off, saved)
             if took and self.pad.grabbed:
                 self.pad.release()
@@ -1241,6 +1261,13 @@ class Watcher:
                 self.pad.take()
                 took = True
             action = self.menu(m, kind, None, None, None, pieces, paint, levels, tap_wall, info=info, state=state)
+            if action == "quit":                       # the menu stays up, its Quit row says "Closing...", until the game is gone (open())
+                self.closing = lay
+                try:
+                    if m.show_closing():
+                        paint()
+                except Exception as exc:      # noqa: BLE001 - only the look: the game is closed all the same
+                    log.warning("layer: closing: %s", exc)
             if closes(action, pieces, geo, info):
                 try:
                     frame = kit.compose(base, stride, {**m.view(), "status": m.status}, kind, pieces, meta, ach=state.ach,
@@ -1255,7 +1282,8 @@ class Watcher:
                 log.warning("menu: a key is still held after %.0f s: giving the pad back anyway", ALL_UP_S)
             return True, action
         finally:
-            lay.close()                                # off, then freed: before the pad and the game are given back
+            if self.closing is not lay:
+                lay.close()                            # off, then freed: before the pad and the game are given back
             if took and self.pad.grabbed:
                 self.pad.release()
 
@@ -1902,7 +1930,12 @@ class Watcher:
             # signal waits until the sweep is done (bounded: procs.close's wait_s, then the kill -9).
             HOLD["on"] = True
             try:
-                procs.close(t, tree, kill=self.kill, alive=lambda p: procs.runs(p, self.proc))
+                if kind == "port":
+                    procs.close_port(t, tree, kill=self.kill, alive=lambda p: procs.runs(p, self.proc),
+                                     again=lambda: procs.table(self.proc))
+                else:
+                    procs.close(t, tree, kill=self.kill, alive=lambda p: procs.runs(p, self.proc))
+                self.end_stranded(t, tree)
             finally:
                 HOLD["on"] = False
                 if HOLD["pending"]:
@@ -1911,12 +1944,29 @@ class Watcher:
                     raise SystemExit(0)
 
 
+    def end_stranded(self, t, tree) -> None:
+        """After a Quit: emulatorlauncher still waits because its start file was killed earlier and the game runs on without it
+        (stranded.py): what carries this game's mark goes too, the game included."""
+        from . import stranded
+        root, end = tree[0], time.monotonic() + 1.0
+        while procs.runs(root, self.proc):
+            now = procs.table(self.proc)
+            if root not in now or now[root][1] != t[root][1]:
+                return
+            if time.monotonic() >= end:
+                if stranded.waits(now, [root] + [p for p in now if now[p][0] == root], self.proc):
+                    stranded.end(root, self.proc, everything=True)
+                return
+            time.sleep(0.1)
+
+
 def closes(action, pieces, geo, info) -> bool:
     """Whether the menu closes with the sweep: back to the game (Resume, B, MENU, a save / load, Sleep), with the themed look
     and CartShelf's Animations on; a Quit just ends (the game goes, nothing to sweep back to)."""
     return action != "quit" and kit.themed(pieces, geo) and (info or {}).get("animate", True) is not False
 
 
+CLOSING_MORE_S = 3.0        # "Closing..." stays up this long after the game at most, for emulatorlauncher to end
 HOLD = {"on": False, "pending": False}      # a stop signal held back while the Quit's close sweep runs (Watcher.after)
 
 

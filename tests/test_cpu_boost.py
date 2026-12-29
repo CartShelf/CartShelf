@@ -407,6 +407,145 @@ class BoostTests(unittest.TestCase):
         b.for_game()
         self.assertFalse(b.game_note.exists() or b.normal.exists())
 
+    # -- the warm cap: a gentler clock while a warm handheld loads (SP 4, 2026-12-28) --
+
+    def warm(self, temp, **kw):
+        (self.policy / "scaling_available_frequencies").write_text("480000 792000 1008000 1200000 1416000 1512000\n")
+        self.temp = temp
+        return self.boost(read_temp=lambda: self.temp, **kw)
+
+    def max(self) -> int:
+        return int((self.policy / "scaling_max_freq").read_text())
+
+    def test_warm_loading_is_capped_until_the_shelf_is_up_and_cooled(self):
+        b = self.warm(65.0)
+        b.loading(10.0)
+        self.assertEqual(self.max(), 1008000)
+        self.assertEqual(b.warm_mark.read_text(), "1512000 1008000")
+        self.temp = 58.0
+        b.loading(14.0)                                        # still loading: stays, cooler or not
+        self.assertEqual(self.max(), 1008000)
+        self.temp = 61.0
+        b.tick(16.0)
+        self.assertEqual(self.max(), 1008000)
+        self.temp = 59.9
+        b.tick(17.5)
+        self.assertEqual(self.max(), 1512000)
+        self.assertFalse(b.warm_mark.exists())
+        self.temp = 66.0
+        b.tick(30.0)                                           # only loading sets it, never a shelf in use
+        self.assertEqual(self.max(), 1512000)
+
+    def test_a_cool_or_unreadable_chip_loads_at_full_speed_and_warming_up_meanwhile_counts(self):
+        for temp in (61.9, None):
+            b = self.warm(temp)
+            b.loading(10.0)
+            self.assertEqual(self.max(), 1512000)
+        b = self.warm(60.0)
+        b.loading(10.0)
+        self.temp = 63.0
+        b.loading(10.5)                                        # (looked at once a second)
+        self.assertEqual(self.max(), 1512000)
+        b.loading(11.0)
+        self.assertEqual(self.max(), 1008000)
+
+    def test_a_chip_that_stays_warm_gets_its_clock_back_after_a_while(self):
+        b = self.warm(65.0)
+        b.loading(10.0)
+        b.tick(20.0)
+        b.tick(20.0 + cpu_boost.WARM_MOST_S - 1)
+        self.assertEqual(self.max(), 1008000)
+        b.tick(20.0 + cpu_boost.WARM_MOST_S)
+        self.assertEqual(self.max(), 1512000)
+
+    def test_the_frame_from_before_the_game_doesnt_count_as_the_shelf_being_up(self):
+        b = self.warm(65.0)
+        b.loading(130.0)
+        b.loading(133.0)
+        b.tick(10.0)                                           # the frame that started the game two minutes ago ends now
+        b.tick(133.1)
+        b.tick(134.2)
+        self.assertEqual(self.max(), 1008000)
+        self.temp = 59.0
+        b.tick(136.0)
+        self.assertEqual(self.max(), 1512000)
+
+    def test_a_press_keeps_the_warm_cap_and_still_gets_its_floor(self):
+        b = self.warm(65.0)
+        b.loading(10.0)
+        b.on_input(12.0)
+        self.assertEqual((self.min(), self.max()), (FLOOR_KHZ, 1008000))
+        b.tick(12.0 + HOLD_S)
+        self.assertEqual((self.min(), self.max()), (480000, 1008000))
+
+    def test_the_rest_cap_over_the_warm_cap(self):
+        for cooled_at_rest in (False, True):
+            with self.subTest(cooled_at_rest=cooled_at_rest):
+                b = self.warm(65.0)
+                b.loading(10.0)
+                b.rest(True)
+                self.assertEqual(self.max(), 792000)
+                if cooled_at_rest:
+                    self.temp = 55.0
+                    b.tick(40.0)
+                    self.assertEqual(self.max(), 792000)
+                    self.assertEqual(b.top_mark.read_text(), "1512000")
+                b.on_input(41.0)
+                self.assertEqual(self.max(), 1512000 if cooled_at_rest else 1008000)
+                b.drop()
+                self.assertEqual((self.min(), self.max()), (480000, 1512000))
+
+    def test_a_game_exit_or_sleep_lifts_it_and_the_games_note_has_the_real_maximum(self):
+        b = self.warm(65.0)
+        b.loading(10.0)
+        b.for_game()
+        self.assertEqual(self.max(), 1512000)
+        self.assertEqual(b.game_note.read_text(), "480000 1512000")
+        self.atexit.assert_called_with(b.drop)
+        b.game_over()
+        b.loading(12.0)                                        # stay open: loading again after the game
+        self.assertEqual(self.max(), 1008000)
+        b.rest(False, game=True)                               # a game from outside
+        self.assertEqual(self.max(), 1512000)
+
+    def test_a_killed_cartshelfs_warm_cap_is_taken_over_and_ends(self):
+        self.warm(65.0).loading(10.0)
+        b = self.warm(65.0)
+        self.assertEqual(self.pair(b.normal)[1], 1512000)
+        b.loading(20.0)
+        self.assertEqual(self.max(), 1008000)
+        self.temp = 50.0
+        b.tick(25.0)
+        self.assertEqual(self.max(), 1512000)
+
+    def pair(self, path):
+        return tuple(int(x) for x in path.read_text().split())
+
+    def test_someone_elses_maximum_is_left_alone(self):
+        b = self.warm(65.0)
+        (self.policy / "scaling_max_freq").write_text("792000")
+        b.loading(10.0)
+        self.assertEqual(self.max(), 792000)
+        (self.policy / "scaling_max_freq").write_text("1512000")
+        b.loading(12.0)
+        (self.policy / "scaling_max_freq").write_text("1200000")
+        b.drop()
+        self.assertEqual(self.max(), 1200000)
+
+    def test_the_test_note_turns_it_off_or_moves_it(self):
+        for word, want in (("off", 1512000), ("1200000", 1200000), ("rubbish", 1512000)):
+            with self.subTest(word=word):
+                b = self.warm(65.0)
+                b.warm_test.write_text(word)
+                b.loading(10.0)
+                self.assertEqual(self.max(), want)
+                b.drop()
+
+    def test_off_the_device_it_never_looks(self):
+        b = self.boost(enabled=False, read_temp=lambda: self.fail("looked"))
+        b.loading(10.0)
+        self.assertEqual(self.max(), 1512000)
+
     def test_for_app_is_on_only_for_the_sp_on_the_device(self):
         class Cfg:
             profile = "rg34xx-sp"

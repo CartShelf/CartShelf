@@ -122,6 +122,14 @@ class Loop(unittest.TestCase):
                 self.assertEqual(self.run_loop(["exit 139"], CARTSHELF_CPU=self.posix(cpu)), 139)
                 self.assertEqual((top.read_text().strip(), low.read_text().strip()), (want, "480000"))
                 self.assertFalse(any(n.exists() for n in notes))
+        warm = self.tmpdir / "cartshelf_cpu_warm"
+        for now, want in (("1008000", "1512000"), ("1200000", "1200000")):     # the gentler clock of a warm start (cpu_boost.py)
+            with self.subTest(warm=now):
+                top.write_text(now + "\n")
+                warm.write_text("1512000 1008000")
+                self.assertEqual(self.run_loop(["exit 139"], CARTSHELF_CPU=self.posix(cpu)), 139)
+                self.assertEqual(top.read_text().strip(), want)
+                self.assertFalse(warm.exists())
         top.write_text("792000\n")                                             # no note: not ours to touch
         self.assertEqual(self.run_loop(["exit 0"], CARTSHELF_CPU=self.posix(cpu)), 0)
         self.assertEqual(top.read_text().strip(), "792000")
@@ -182,6 +190,24 @@ class Loop(unittest.TestCase):
     def test_a_hang_after_an_early_start_is_seen(self):
         self.assertEqual(self.early(["game 0", "hang", "exit 0"], CARTSHELF_FIRST_FRAME_S="1"), 0)
         self.assertEqual(self.starts(), ["1 0", "1 1", "1 0"])
+
+    def test_the_graphics_chips_speeds_go_back_after_a_game(self):
+        gpu, note = self.tmp / "devfreq" / "gpu", self.tmpdir / "cartshelf_game_speeds"
+        gpu.mkdir(parents=True)
+        right = {"governor": "simple_ondemand", "min_freq": "0", "max_freq": "696000000"}
+        for plan, code, back in ((["game 143", "exit 0"], 0, True), (["exit 139"], 139, True), (["exit 143"], 143, False)):
+            with self.subTest(plan=plan):
+                (self.fake / "starts").unlink(missing_ok=True)
+                for n, v in (("governor", "performance"), ("min_freq", "696000000"), ("max_freq", "696000000")):
+                    (gpu / n).write_text(v + "\n")
+                (self.tmpdir / "other").write_text("mine\n")
+                note.write_text("".join(f"{self.posix(gpu / n)} {v}\n" for n, v in right.items()) + f"{self.posix(self.tmpdir / 'other')} x\n")
+                self.assertEqual(self.run_loop(plan), code)
+                self.assertEqual((gpu / "min_freq").read_text().strip(), "0" if back else "696000000")
+                self.assertEqual((gpu / "governor").read_text().strip(), "simple_ondemand" if back else "performance")
+                self.assertEqual(note.exists(), not back)
+                self.assertEqual((self.tmpdir / "other").read_text(), "mine\n")     # (only ever a speed or a governor)
+        self.assertIn("speed put back after the game: gpu/min_freq 0 (was left at 696000000)", (self.data / "boot.log").read_text())
 
     def test_the_clocks_go_back_after_a_game_however_it_ended(self):
         cpu = self.tmp / "policy0"
@@ -487,6 +513,46 @@ class Loop(unittest.TestCase):
                          ["stopped", f"sweep {marks[0]}", "stopped", f"sweep {marks[1]}"])     # the watcher first, then the sweep
         self.assertEqual(set((self.fake / "app_marks").read_text().split()), {"none"})
         self.assertEqual((self.data / "boot.log").read_text().count("500 SlayTheSpire2 (kill -9)"), 2)
+
+    HEAD = "Filename\t\t\t\tType\t\tSize\tUsed\tPriority\n"
+
+    def swaps_run(self, plan, before="", after="", note=None):
+        """The loop with a fake /proc/swaps: `before` is on until the game runs, `after` once it has. The python calls it made."""
+        ingame = self.app / "cartshelf" / "ingame"
+        ingame.mkdir(parents=True, exist_ok=True)
+        (ingame / "swaps.py").write_text("")
+        (self.proc / "swaps").write_text(self.HEAD + before)
+        (self.fake / "after").write_text(self.HEAD + after)
+        if note is not None:
+            (self.tmpdir / "cartshelf_swaps").write_text(self.HEAD + note)
+        self.py.write_text(FAKE_PY.replace("#!/bin/bash\n", """#!/bin/bash
+case "$*" in *ingame.swaps*) shift 3; cp "$1" "$FAKE/note"; echo "$(cat "$FAKE/games" 2>/dev/null | wc -l) $2" >> "$FAKE/swaps"
+	[ -n "$SLOW" ] && [ "$2" != --now ] && sleep 2; rm -f "$1"; echo "swap left on by a game turned off"; exit 0 ;; esac
+""", 1).replace("exit %s\\n' \"$2\"", "cp \"%s/after\" \"%s/swaps\"; exit %s\\n' \"$FAKE\" \"$CARTSHELF_PROC\" \"$2\"", 1))
+        self.assertEqual(self.run_loop(plan), 0)
+        end = time.time() + 5
+        while time.time() < end and after != before and not (self.fake / "swaps").exists():
+            time.sleep(0.05)
+        f = self.fake / "swaps"
+        return f.read_text().splitlines() if f.exists() else []
+
+    ZRAM = "/dev/zram0                              partition\t524284\t100\t100\n"
+
+    def test_a_swap_the_game_left_on_is_seen_to(self):
+        """SP 4, 2026-12-28: a port whose launcher was killed left 512 MB of zram on, and the next game took it for its own."""
+        self.assertEqual(self.swaps_run(["game 0", "exit 0"], after=self.ZRAM), ["1 "])
+        self.assertEqual((self.fake / "note").read_text(), self.HEAD)             # (it goes by what was on before the game)
+
+    def test_no_swap_of_the_game_s_nothing_starts(self):
+        file = "/swapfile                               file\t\t900000\t0\t-2\n"
+        self.assertEqual(self.swaps_run(["game 0", "exit 0"], before=self.ZRAM, after=self.ZRAM), [])       # the system's own
+        self.assertEqual(self.swaps_run(["game 0", "exit 0"], after=file), [])                               # a file: never ours
+        self.assertFalse((self.tmpdir / "cartshelf_swaps").exists())
+
+    def test_what_couldn_t_go_is_tried_again_before_the_next_game(self):
+        got = self.swaps_run(["game 0", "exit 0"], before=self.ZRAM, after=self.ZRAM, note="")
+        self.assertEqual(got, ["0 --now"])                                        # before the game, by the old note
+        self.assertEqual((self.fake / "note").read_text(), self.HEAD)
 
     def test_a_crash_ends_every_marked_game_before_anything_else_starts(self):
         """Gift SP 3, 2026-12-14 (reproduced on SP 4): CartShelf segfaulted (139) during a RetroArch game it had started itself

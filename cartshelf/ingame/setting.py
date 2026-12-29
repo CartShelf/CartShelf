@@ -252,7 +252,7 @@ def clear_layer(disp: str = DISP, clear=None) -> bool:
         return False
 
 
-STOP_WAIT_S = 8.0          # > the watcher's close sweep after its Quit (procs.close: TERM, 4 s, kill -9), which it finishes first
+STOP_WAIT_S = 15.0         # > the watcher's close sweep after its Quit (procs.close_port: 8 s for the launcher, then TERM, 4 s, kill -9)
 
 
 def stop(proc, clear=None, wait_s: float = STOP_WAIT_S) -> None:
@@ -312,6 +312,59 @@ def end_leftovers(mark, sweep=None) -> list:
         from . import leftovers
         log.warning("%s", leftovers.line(done, kept))
     return done
+
+
+def note_swaps(cfg) -> None:
+    """"Stay open", before a game: which swaps are on, once an earlier game's own is off (swaps.py; the start loop does it otherwise)."""
+    if not here(cfg):
+        return
+    try:
+        from . import swaps
+        for line in swaps.back(now=True):
+            log.warning("%s", line)
+        swaps.note()
+        log.info("swap before the game: %s", swaps.words(swaps.read()))
+    except Exception as exc:          # noqa: BLE001 - the launch goes on
+        log.warning("swaps weren't noted before the launch: %s", exc)
+
+
+def swaps_back(cfg, start: bool = False):
+    """"Stay open", after a game: the compressed swap it left on goes off, beside CartShelf's return. `start`: CartShelf's own start, only
+    when a note is still there: the one before was closed before it was done (SP 4 2026-12-28, very likely: a test restarted CartShelf
+    after a killed game, and its swap stayed on for 14 minutes without a word). Returns the thread, or None."""
+    if not here(cfg):
+        return None
+    from . import swaps
+    if start and not os.path.exists(swaps.NOTE):
+        return None
+
+    def run():
+        try:
+            swaps.back(say=lambda line: log.info("%s", line))
+        except Exception as exc:      # noqa: BLE001
+            log.warning("the game's swap wasn't checked: %s", exc)
+    import threading
+    th = threading.Thread(target=run, name="swaps-back", daemon=True)
+    th.start()
+    return th
+
+
+def one_listener(cfg):
+    """After a game, and at CartShelf's start: Knulli's key service listens to each button device once again, not once more per game
+    played (key_service.py). On a thread of its own, a few seconds later; returns it, or None."""
+    if not here(cfg):
+        return None
+
+    def run():
+        try:
+            from . import key_service
+            key_service.after(say=lambda line: log.info("%s", line))
+        except Exception as exc:      # noqa: BLE001
+            log.warning("the key service wasn't checked: %s", exc)
+    import threading
+    th = threading.Thread(target=run, name="key-service", daemon=True)
+    th.start()
+    return th
 
 
 def end_old_games(cfg, sweep=None) -> list:

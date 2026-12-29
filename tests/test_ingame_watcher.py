@@ -247,6 +247,8 @@ class Opening(Base):
         """SP timing test, 2026-12-01, ingame.log: "tap: keys still down [354]: not a tap" after real taps. The kernel still shows
         354 down 0.1 s after the MENU release (the pad lets it go ~180 ms later): the gate must not count it."""
         from unittest import mock
+        sys.path.insert(0, str(Path(__file__).resolve().parent))              # (found also when this module runs by itself)
+        self.addCleanup(sys.path.remove, sys.path[0])
         import test_ingame_parts as tp
         rule = __import__("cartshelf.ingame.taps", fromlist=["TapRule"]).TapRule()
         for t, code, value in ((45.270, pad.MENU, 1), (45.430, pad.MENU, 0), (45.440, pad.AFTER_MENU, 1)):   # the real order
@@ -1102,7 +1104,7 @@ class After(Base):
         self.assertEqual(watcher.suspend_stats((str(self.tmp / "missing"),)), {})
         self.assertEqual(watcher.refusal({}, {"fail": "1"})[0], None)
         s = watcher.slept_so_far()
-        self.assertTrue(s is None or s >= 0)
+        self.assertTrue(s is None or s > -0.01)                 # (two clocks read one after the other: up to a microsecond under 0)
 
 
 class Waiting(Base):
@@ -1264,11 +1266,13 @@ class Pieces(unittest.TestCase):
         page = bytes([200, 150, 100, 0]) * (W * H)
         info = {"stride": STRIDE, "xres": W, "yres": H}
         for kind, age, sel, armed in (("retroarch", "12 min ago", 1, False), ("retroarch", "None yet", 3, False),
-                                      ("port", "None yet", -1, True), ("retroarch", "Just now", 2, False)):
+                                      ("port", "None yet", -1, True), ("port", "None yet", -1, None), ("retroarch", "Just now", 2, False)):
             with self.subTest(kind=kind, sel=sel):
                 slots = [(1, time.time() - 12 * 60), (3, time.time() - 30)] if age != "None yet" else []
                 m = menu_mod.Menu(menu_mod.rows(kind, slots, 40, 65, now=time.time()))
-                m.sel, m.armed = sel % len(m.rows), armed                      # (-1: the last row, Quit game, with or without Sleep)
+                m.sel, m.armed = sel % len(m.rows), bool(armed)
+                if armed is None:
+                    self.assertTrue(m.show_closing())
                 if armed:
                     m.rows[m.sel].right = menu_mod.AGAIN
                 ours = kit.compose(kit.frame_base(page, info, pieces, header), STRIDE, m.view(), kind, pieces, meta)

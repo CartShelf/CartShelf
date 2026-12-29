@@ -115,6 +115,16 @@ class RunTest(Base):
         self.assertFalse(os.path.exists(os.path.join(self.data, gamelog.CRASH_FOLDER)))
         self.assertIsNone(gamelog.take_note(cfg(self.data)))
 
+    def test_the_game_does_not_get_what_names_this_handheld(self):
+        """Knulli's launcher prints all of its environment into the log (2026-12-29)."""
+        with mock.patch.dict(os.environ, {"snum": "dc12ab", "mac_addr": "a1b2c3", "SDL_NOMOUSE": "1"}):
+            self.run_game("env")
+        (run,) = self.runs()
+        out = open(os.path.join(run, "output.txt")).read()
+        self.assertIn("SDL_NOMOUSE=1", out)
+        self.assertNotIn("dc12ab", out)
+        self.assertNotIn("a1b2c3", out)
+
     def test_crash_makes_one_report(self):
         code = self.run_game("echo password=hunter2; echo wifi.key=abc; kill -SEGV $$")
         self.assertEqual(code, -signal.SIGSEGV)
@@ -343,6 +353,17 @@ class PrivateTest(unittest.TestCase):
         t = crash_report.blank_text('connect psk "my secret" token=abc123 password: pw ssid=Home')
         for bad in ("my secret", "abc123", " pw", "Home"):
             self.assertNotIn(bad, t)
+
+    def test_this_handheld(self):
+        """Knulli's launcher prints its whole environment into the log, twice: once as a command, once as Python prints it."""
+        self.assertEqual(gamelog.DEVICE_NAMES, crash_report.DEVICE_NAMES)
+        home = (".".join(("192", "168", "1", "23")), ".".join(("10", "0", "0", "7")))      # (put together: no home address stands in our files)
+        t = crash_report.blank_text("bt_mac= RUNLEVEL=S snum=dc12ab PWD=/x mac_addr=a1b2c3 {'bt_mac': '', 'RUNLEVEL': 'S', 'snum': 'dc12ab', "
+                                    "'wifi_mac': \"77fe\"} at %s:80 and %s, 4c:0a:3d:11:22:33 version 2.30.12 1.1.1.1 12:30:45" % home)
+        for bad in ("dc12ab", "a1b2c3", "77fe", "4c:0a") + home:
+            self.assertNotIn(bad, t)
+        for good in ("bt_mac= RUNLEVEL=S", "PWD=/x", "'bt_mac': ''", "'RUNLEVEL': 'S'", "2.30.12", "1.1.1.1", "12:30:45"):
+            self.assertIn(good, t)
 
     def test_conf(self):
         t = crash_report.blank_conf("wifi.key=hunter2\nwifi.ssid=MyHome\nglobal.retroachievements.password=pw\n"

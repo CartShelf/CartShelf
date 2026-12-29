@@ -127,13 +127,45 @@ def _shown(argv: list) -> str:
     return text if len(text) <= CMD_CHARS else text[:CMD_CHARS - 3] + "..."
 
 
+SWAPOFF = "swapoff"
+SWAP_WHY = "turning the game's swap off"
+SHELLS = frozenset(("bash", "sh", "dash", "ash", "busybox", "sudo", "doas"))
+
+
+def is_swapoff(argv: list) -> bool:
+    return any(os.path.basename(a) == SWAPOFF for a in argv[:2])
+
+
+def _turning_off(found: list, argvs: dict, proc: str) -> dict:
+    """{pid: name} of a running swapoff in `found`, the shells that wait for it (the port's start file) and their `tee`. A signal ends a
+    swapoff half-way and the swap stays on; hundreds of MB take a while (SP 4, 2026-12-28: a killed game's swap on for 14 minutes).
+    Left alone, the start file then ends by itself. A game is never among them: only shells and sudo count as waiting."""
+    pids = {p for p, _ in found}
+    out = {p: SWAPOFF for p in pids if is_swapoff(argvs[p])}
+    if not out:
+        return out
+    parent = {}
+    for p in pids:
+        f = _stat(p, proc)
+        parent[p] = int(f[1]) if len(f) > 1 and f[1].isdigit() else 0
+    names = dict(found)
+    for p in list(out):
+        p = parent[p]
+        while p in pids and p not in out and names[p] in SHELLS:
+            out[p] = names[p]
+            p = parent[p]
+    out.update({p: n for p, n in found if n == "tee" and parent[p] in out})
+    return out
+
+
 def find(tok: str, proc: str = "/proc", me: int | None = None, cmds: dict | None = None, kept: dict | None = None,
          runs=None) -> list:
     """[(pid, name)] of the processes whose environment holds KEY=tok, none of the spared ones (`cmds`: pid -> the command line
     for the log; `kept`: pid -> (name, why) of the marked ones spared as system daemons; both filled when given).
     A system daemon a game hands back (G3c: StS2's clean-up starts Knulli's Bluetooth agent again, with the game's mark) is never
     ended: one in another session than the game's (setsid; the game runs in this sweep's own session: the start loop's, or
-    CartShelf's), one named in a pidfile (start-stop-daemon), or one of Knulli's daemons by name."""
+    CartShelf's), one named in a pidfile (start-stop-daemon), or one of Knulli's daemons by name. Nor is a running swapoff with
+    what waits for it (_turning_off)."""
     if not tok or not os.path.isdir(proc):
         return []
     any_mark = tok == ANY
@@ -143,7 +175,7 @@ def find(tok: str, proc: str = "/proc", me: int | None = None, cmds: dict | None
     # ANY: an old game left by a CartShelf that crashed runs in that CartShelf's session (or EmulationStation's), not ours
     game_sid = None if any_mark else _session(me, proc)
     daemons = daemon_pids(runs)
-    out = []
+    out, argvs = [], {}
     for d in os.listdir(proc):
         if not d.isdigit() or int(d) in keep:
             continue
@@ -172,8 +204,13 @@ def find(tok: str, proc: str = "/proc", me: int | None = None, cmds: dict | None
                 kept[int(d)] = (os.path.basename(argv[0]), why)
             continue
         out.append((int(d), os.path.basename(argv[0])))
-        if cmds is not None:
-            cmds[int(d)] = _shown(argv)
+        argvs[int(d)] = argv
+    busy = _turning_off(out, argvs, proc)
+    if kept is not None:
+        kept.update({p: (n, SWAP_WHY) for p, n in busy.items()})
+    out = [f for f in out if f[0] not in busy]
+    if cmds is not None:
+        cmds.update({p: _shown(argvs[p]) for p, _ in out})
     return sorted(out)
 
 
@@ -202,7 +239,7 @@ LATE_AGE_S = 15.0      # long to end by itself before its TERM. Worst case kill 
 
 
 def sweep(tok: str, proc: str = "/proc", kill=None, me: int | None = None, grace: float = GRACE_S, sleep=None,
-          late: float = LATE_S, clock=None, kept: dict | None = None, runs=None) -> list:
+          late: float = LATE_S, clock=None, kept: dict | None = None, runs=None, spare=()) -> list:
     """What find() gives (system daemons the game handed back are not in it: `kept` gets them). One that started just now (in
     the game's own exit) first gets `late` s to end by itself; the others get CONT + TERM at once (one still saving can
     finish). Then the late ones still there get theirs, and `grace` s after that, kill -9 to anything left. Returns
@@ -211,7 +248,10 @@ def sweep(tok: str, proc: str = "/proc", kill=None, me: int | None = None, grace
     import time
     kill, sleep, clock = kill or os.kill, sleep or time.sleep, clock or time.monotonic
     cmds: dict = {}
-    first = find(tok, proc, me, cmds, kept, runs)
+
+    def there(*a):                             # (`spare`: pids that stay, e.g. the emulatorlauncher that is still to end by itself)
+        return [f for f in find(tok, proc, me, *a, runs=runs) if f[0] not in spare]
+    first = there(cmds, kept)
     if not first:
         return []
     age = ages([p for p, _ in first], proc)
@@ -231,14 +271,14 @@ def sweep(tok: str, proc: str = "/proc", kill=None, me: int | None = None, grace
         end = clock() + late
         while any(p in young for p, _ in left) and clock() < end:
             sleep(0.1)
-            left = find(tok, proc, me, runs=runs)
+            left = there()
         late_left = [p for p, _ in left if p in young]
         stop(late_left)
         termed |= set(late_left)
     end = clock() + grace
     while left and clock() < end:
         sleep(0.1)
-        left = find(tok, proc, me, runs=runs)
+        left = there()
     hard = []
     for pid, name in left:
         try:
@@ -257,8 +297,12 @@ def line(done, kept=None) -> str:
     if done:
         parts.append("the old game's processes still running after it ended: " + ", ".join(
             f"{d[0]} {d[1]} ({d[2]})" + (f" [{d[3]}]" if len(d) > 3 and d[3] else "") for d in done))
-    if kept:
-        parts.append("left running as system daemons: " + ", ".join(f"{p} {n} ({why})" for p, (n, why) in sorted(kept.items())))
+    swap = {p: n for p, (n, why) in (kept or {}).items() if why == SWAP_WHY}
+    daemons = {p: v for p, v in (kept or {}).items() if p not in swap}
+    if swap:
+        parts.append(f"left running, {SWAP_WHY}: " + ", ".join(f"{p} {n}" for p, n in sorted(swap.items())))
+    if daemons:
+        parts.append("left running as system daemons: " + ", ".join(f"{p} {n} ({why})" for p, (n, why) in sorted(daemons.items())))
     return "; ".join(parts)
 
 

@@ -506,6 +506,7 @@ def loading_screen(app, clock=time.monotonic) -> dict:
         part = (min(p.done, p.total) + ran) / max(1, p.total + max(pieces, ran + len(jobs)))
         if now - drawn >= DRAW_EVERY_S:
             drawn = now
+            app.cpu_boost.loading()                                           # (warm from a game: a gentler clock, cpu_boost.py)
             shown = max(shown or 0.0, part)
             app._boot_step(FROM + (1 - FROM) * shown, "Your shelves", mark=False)
             took["picture"] += clock() - now

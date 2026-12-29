@@ -310,7 +310,8 @@ class StayOpen(unittest.TestCase):
         """The watcher finishes a Quit's close sweep (TERM, 4 s, kill -9) before it ends on TERM: stop() waits longer than that."""
         from cartshelf.ingame import procs, setting
         import inspect
-        sweep_s = inspect.signature(procs.close).parameters["wait_s"].default
+        sweep_s = procs.PORT_WAIT_S + procs.CLOSE_WAIT_S                 # (a port: its launcher's time first)
+        self.assertEqual(inspect.signature(procs.close).parameters["wait_s"].default, procs.CLOSE_WAIT_S)
         self.assertGreater(setting.STOP_WAIT_S, sweep_s + 1)
         waits = []
 
